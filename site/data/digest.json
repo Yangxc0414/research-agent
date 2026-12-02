@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01T17:27:24.445Z",
+  "generated_at": "2026-12-02T22:47:39.673Z",
   "source": "OpenAlex /works",
   "mode": "CACHED",
   "license": "OpenAlex metadata; respect source licenses and attribution",
@@ -9,7 +9,7 @@
       "label": "钙钛矿太阳能电池稳定性",
       "query": "perovskite solar cell stability",
       "from_year": 2020,
-      "total_hits": 16628,
+      "total_hits": 16550,
       "returned": 6,
       "works": [
         {
@@ -17,7 +17,7 @@
           "doi": "https://doi.org/10.1038/s41586-021-03406-5",
           "title": "Pseudo-halide anion engineering for α-FAPbI3 perovskite solar cells",
           "year": 2021,
-          "cited_by": 3277,
+          "cited_by": 3281,
           "venue": "Nature",
           "authors": [
             "Jaeki Jeong",
@@ -32,7 +32,7 @@
           "doi": "https://doi.org/10.1038/s41560-019-0529-5",
           "title": "Consensus statement for stability assessment and reporting for perovskite photovoltaics based on ISOS procedures",
           "year": 2020,
-          "cited_by": 2129,
+          "cited_by": 2132,
           "venue": "Nature Energy",
           "authors": [
             "Mark Khenkin",
@@ -77,7 +77,7 @@
           "doi": "https://doi.org/10.1126/science.adm9474",
           "title": "Improved charge extraction in inverted perovskite solar cells with dual-site-binding ligands",
           "year": 2024,
-          "cited_by": 1497,
+          "cited_by": 1498,
           "venue": "Science",
           "authors": [
             "Hao Chen",
@@ -92,7 +92,7 @@
           "doi": "https://doi.org/10.1126/science.abc4417",
           "title": "Impact of strain relaxation on performance of α-formamidinium lead iodide perovskite solar cells",
           "year": 2020,
-          "cited_by": 1399,
+          "cited_by": 1400,
           "venue": "Science",
           "authors": [
             "Gwisu Kim",
@@ -109,7 +109,7 @@
       "label": "固态电池界面",
       "query": "solid-state battery interface",
       "from_year": 2020,
-      "total_hits": 6689,
+      "total_hits": 6632,
       "returned": 4,
       "works": [
         {
@@ -117,7 +117,7 @@
           "doi": "https://doi.org/10.1002/aenm.202203307",
           "title": "Lithium Batteries and the Solid Electrolyte Interphase (SEI)—Progress and Outlook",
           "year": 2023,
-          "cited_by": 943,
+          "cited_by": 945,
           "venue": "Advanced Energy Materials",
           "authors": [
             "Henry Adenusi",
@@ -157,18 +157,18 @@
           "abstract": ""
         },
         {
-          "openalex_id": "https://openalex.org/W4206988986",
-          "doi": "https://doi.org/10.1016/j.ensm.2022.01.042",
-          "title": "Recent progress and future perspective on practical silicon anode-based lithium ion batteries",
+          "openalex_id": "https://openalex.org/W4291124100",
+          "doi": "https://doi.org/10.1016/j.joule.2022.06.002",
+          "title": "Toward practical aqueous zinc-ion batteries for electrochemical energy storage",
           "year": 2022,
-          "cited_by": 797,
-          "venue": "Energy storage materials",
+          "cited_by": 759,
+          "venue": "Joule",
           "authors": [
-            "Lin Ning Sun",
-            "Yanxiu Liu",
-            "Rong Shao"
+            "Chang Li",
+            "Shuo Jin",
+            "Lynden A. Archer"
           ],
-          "open_access": false,
+          "open_access": true,
           "abstract": ""
         }
       ]
