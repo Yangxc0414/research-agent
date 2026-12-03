@@ -35,6 +35,10 @@ LAYOUT_PROFILES = {
 MAX_PAPERS = 80
 MAX_PAPER_CHARS = 48000
 MAX_CONTEXT_CHARS = 240000
+EXPERIMENT_SECTION = re.compile(
+    r"(?im)^\s*(?:\d+(?:\.\d+)*\.?\s+)?(?:methodology|study design|experimental setup|evaluation metrics|"
+    r"results?\s*$|finding\s+\d|discussion\s*$|threats to validity)|\bsensitivity analysis\b"
+)
 CELL_FIELDS = ("rq_id", "method", "dataset", "condition", "metric", "unit", "split_id")
 DEFAULT_SPLIT = "default"
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -162,6 +166,27 @@ def _identity(hit: dict) -> List[str]:
     return identities
 
 
+def _document_contexts(documents, full_sources):
+    contexts = {}
+    for document in documents:
+        source_id = document.get("source_id")
+        if source_id not in full_sources or document.get("full_text") is False:
+            continue
+        rows = []
+        for index, section in enumerate(document.get("sections") or [], 1):
+            text = (section.get("text") or "").strip()
+            if not text:
+                continue
+            page = section.get("page")
+            name = str(section.get("name") or "unknown")
+            locator = "P%d-" % page if page else ""
+            rows.append({"ref": "%s-%sDOC%04d" % (source_id, locator, index),
+                         "source_id": source_id, "page": page, "section": name, "start": 0, "text": text})
+        if rows:
+            contexts[source_id] = rows
+    return contexts
+
+
 def _paper_contexts(literature: dict):
     hits = literature.get("hits", literature.get("sources", []))
     spans = literature.get("spans", [])
@@ -212,6 +237,9 @@ def _paper_contexts(literature: dict):
                        "source_ids": source_ids, "evidence_refs": [], "identity_resolved": resolved})
     papers.sort(key=lambda row: row["paper_id"])
     contexts = {paper["paper_id"]: [] for paper in papers}
+    documents = _document_contexts(literature.get("documents") or [], full_sources)
+    for sid, rows in documents.items():
+        contexts[source_to_paper[sid]].extend(rows)
     seen = {}
     excluded = []
     for span in spans:
@@ -229,6 +257,8 @@ def _paper_contexts(literature: dict):
         if sid not in full_sources or span.get("full_text") is False:
             excluded.append(ref)
             continue
+        if sid in documents:
+            continue
         text = _text(span.get("text"), "span.text", 2000000)
         page = span.get("page")
         if page is not None and (type(page) is not int or page < 1):
@@ -241,11 +271,20 @@ def _paper_contexts(literature: dict):
                                               "start": start, "text": text})
     total = 0
     omitted_papers = []
+    paper_limit = min(MAX_PAPER_CHARS, MAX_CONTEXT_CHARS // min(
+        MAX_PAPERS, sum(bool(rows) for rows in contexts.values()) or 1)) if documents else MAX_PAPER_CHARS
+    def location(row):
+        return row["page"] or 0, row["section"], row["start"], row["ref"]
+
     for index, paper in enumerate(papers):
-        raw = sorted(contexts[paper["paper_id"]], key=lambda row: (row["page"] or 0, row["section"], row["start"], row["ref"]))
+        raw = sorted(contexts[paper["paper_id"]], key=location)
+        if documents:
+            raw.sort(key=lambda row: not EXPERIMENT_SECTION.search(row["section"] + "\n" + row["text"]))
+        excerpt_only = ("documents" in literature or "retrieval_receipt" in literature) and not any(
+            sid in documents for sid in paper["source_ids"])
         kept, omitted, size = [], [], 0
         for row in raw:
-            if index >= MAX_PAPERS or size + len(row["text"]) > MAX_PAPER_CHARS or total + len(row["text"]) > MAX_CONTEXT_CHARS:
+            if index >= MAX_PAPERS or size + len(row["text"]) > paper_limit or total + len(row["text"]) > MAX_CONTEXT_CHARS:
                 omitted.append(row["ref"])
                 continue
             kept.append(row)
@@ -253,21 +292,22 @@ def _paper_contexts(literature: dict):
             total += len(row["text"])
         if index >= MAX_PAPERS:
             omitted_papers.append(paper["paper_id"])
+        kept.sort(key=location)
         paper["evidence_refs"] = [row["ref"] for row in kept]
         omitted_set = set(omitted)
-        paper["coverage"] = {"state": "available_context" if kept and not omitted else "partial" if kept else "unknown",
+        paper["coverage"] = {"state": "unknown" if not kept else "partial" if omitted or excerpt_only else "available_context",
                              "input_span_count": len(raw), "included_span_count": len(kept),
                              "included_characters": size, "omitted_refs": omitted,
                              "omitted_characters": sum(len(row["text"]) for row in raw if row["ref"] in omitted_set),
                              "truncated": bool(omitted)}
         contexts[paper["paper_id"]] = kept
-        if not kept or omitted:
+        if paper["coverage"]["state"] != "available_context":
             warnings.append("reading_coverage_%s: %s" % (paper["coverage"]["state"], paper["paper_id"]))
     if excluded:
         warnings.append("abstract_only_spans_excluded: %d" % len(excluded))
     if not total:
         raise ValueError("no full-text evidence available")
-    disclosure = {"limits": {"papers": MAX_PAPERS, "paper_characters": MAX_PAPER_CHARS,
+    disclosure = {"limits": {"papers": MAX_PAPERS, "paper_characters": paper_limit,
                               "total_characters": MAX_CONTEXT_CHARS}, "included_characters": total,
                   "omitted_paper_ids": omitted_papers, "excluded_abstract_refs": excluded,
                   "truncated": any(p["coverage"]["truncated"] for p in papers)}

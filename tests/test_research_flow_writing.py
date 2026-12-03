@@ -328,6 +328,27 @@ class ResearchFlowRQTest(unittest.TestCase):
         row = next(r for r in result["matrix"] if r["paper_id"] == paper["paper_id"] and r["dimension_id"] == "RQ1")
         self.assertEqual(row["status"], "unknown")
 
+    def test_saved_body_supplies_page_evidence_without_counting_partial_absence(self):
+        lit = literature()
+        lit["documents"] = [{"source_id": "S2", "full_text": True, "sections": [
+            {"page": 1, "name": "Page 1", "text": "Introduction background. " * 25},
+            {"page": 8, "name": "Page 8", "text": "3.3 Evaluation Metrics\nThe study compares dense and sparse queries."},
+        ]}]
+        def use_page(reply):
+            reply["dimensions"][1]["supports"][0]["evidence_refs"] = ["S2-P8-DOC0002"]
+
+        model = FakeRQModel(use_page)
+        with patch(MODULE + ".MAX_PAPER_CHARS", 250):
+            result = generate_rq_matrix(lit, PROBLEM, SOLUTION, HARNESS, model=model)
+        paper_id = "doi:10.1234/diagnostic"
+        context = model.payloads[0]["contexts"][paper_id]
+        self.assertEqual([(row["ref"], row["page"]) for row in context], [("S2-P8-DOC0002", 8)])
+        paper = next(row for row in result["papers"] if row["paper_id"] == paper_id)
+        self.assertEqual(paper["coverage"]["state"], "partial")
+        self.assertEqual(paper["coverage"]["omitted_refs"], ["S2-P1-DOC0001"])
+        self.assertEqual({row["dimension_id"]: row["status"] for row in result["matrix"] if row["paper_id"] == paper_id},
+                         {"RQ1": "unknown", "RQ2": "present", "RQ3": "unknown"})
+
     def test_omitted_ref_cannot_be_cited(self):
         lit = literature()
         lit["spans"].append({"span_id": "OMITTED", "source_id": "S1", "section": "Discussion", "page": 9,
