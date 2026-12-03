@@ -119,6 +119,24 @@ def _path(root: Path, value: str) -> Path:
     return _inside(root, root / _relative(value))
 
 
+def workspace_root_path(value: str) -> Path:
+    if not isinstance(value, str) or not Path(value).is_absolute() or not Path(value).is_dir():
+        raise ResearchFlowExecutionError("实验工作目录不存在，请在设置中重新选择目录")
+    return Path(value).resolve()
+
+
+def _plan_workspace(project: Path, plan: dict) -> Path:
+    value = plan["paths"]["workspace"]
+    if plan.get("workspace_root"):
+        root = workspace_root_path(plan["workspace_root"])
+        owner = plan["attempt_id"] if plan["purpose"] == "validation" else plan["validation"]["attempt_id"]
+        expected = _inside(root, root / plan["run_id"] / owner / "workspace")
+        if Path(value) != expected:
+            raise ResearchFlowExecutionError("external workspace path drift")
+        return expected
+    return _path(project, value)
+
+
 def _context(project: Path, run_id: str, purpose: str):
     if purpose not in ("validation", "confirmatory"):
         raise ResearchFlowExecutionError("purpose must be validation or confirmatory")
@@ -385,6 +403,10 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
     attempt = _inside(project, base / attempt_id)
     output = attempt / "output"
     workspace = attempt / "workspace"
+    workspace_root = None
+    if purpose == "validation" and config.get("workspace_root"):
+        workspace_root = workspace_root_path(config["workspace_root"])
+        workspace = _inside(workspace_root, workspace_root / run_id / attempt_id / "workspace")
     warnings = [BOUNDARY]
     status = "prepared"
     repository = {}
@@ -407,7 +429,7 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
             raw = Path(local)
             source = _inside(source_root, raw if raw.is_absolute() else source_root / raw)
             # Avoid recursively copying a project/run into itself.
-            if source == project or source in run.parents or run == source or run in source.parents:
+            if source == project or source in run.parents or run == source or run in source.parents or source in workspace.parents:
                 raise ResearchFlowExecutionError("repository must be separate from the run/output tree")
             snapshot = _tree(source)
             repository = {"kind": "local", "path": str(source), "snapshot": snapshot}
@@ -445,9 +467,10 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
             status = "needs_input"
             warnings.append("a fresh verified validation receipt is required")
         else:
-            workspace = _path(project, previous["paths"]["workspace"])
             harness = previous["harness"]
             validated_plan = _json(_path(project, previous["paths"]["plan"]))
+            workspace = _plan_workspace(project, validated_plan)
+            workspace_root = validated_plan.get("workspace_root")
             validated_python = validated_plan["python"]
             if "python" in config and _resolve_executable(config["python"]) != _resolve_executable(validated_python):
                 raise ResearchFlowExecutionError("confirmatory python must match the verified validation environment")
@@ -512,10 +535,12 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
         "task_sha256": _file_hash(attempt / "task.json"), "harness": harness,
         "paths": {"plan": (attempt / "plan.json").relative_to(project).as_posix(),
                   "task": (attempt / "task.json").relative_to(project).as_posix(),
-                  "workspace": workspace.relative_to(project).as_posix(),
+                  "workspace": str(workspace) if workspace_root else workspace.relative_to(project).as_posix(),
                   "output_dir": output.relative_to(project).as_posix(),
                   "receipt": (attempt / "receipt.json").relative_to(project).as_posix()},
         "warnings": warnings}
+    if workspace_root:
+        plan["workspace_root"] = str(workspace_root)
     if static_validation:
         plan["validation_mode"] = "static"
     if dsh_files is not None:
@@ -546,13 +571,13 @@ def _load(project: Path, run_id: str, purpose: str, attempt_id: str = ""):
     for key, name in (("plan", "plan.json"), ("task", "task.json"), ("receipt", "receipt.json"), ("output_dir", "output")):
         if _path(project, plan["paths"][key]) != attempt / name:
             raise ResearchFlowExecutionError("execution plan path drift")
-    workspace = _path(project, plan["paths"]["workspace"])
-    if purpose == "validation" and workspace != attempt / "workspace":
+    workspace = _plan_workspace(project, plan)
+    if purpose == "validation" and not plan.get("workspace_root") and workspace != attempt / "workspace":
         raise ResearchFlowExecutionError("validation workspace path drift")
     if purpose == "confirmatory":
         validation_id = plan.get("validation", {}).get("attempt_id", "")
         if validation_id and (not re.fullmatch(r"ATT-[0-9a-f]{32}", validation_id) or
-                workspace != run / "execution" / "validation" / validation_id / "workspace"):
+                (not plan.get("workspace_root") and workspace != run / "execution" / "validation" / validation_id / "workspace")):
             raise ResearchFlowExecutionError("confirmatory workspace must belong to the bound validation attempt")
     if _file_hash(_inside(project, attempt / "task.json")) != plan["task_sha256"]:
         raise ResearchFlowExecutionError("task hash drift")
@@ -580,7 +605,7 @@ def _dependencies(project: Path, attempt: Path, plan: dict) -> None:
     else:
         bound = plan["validation"]
         validation = _ingest(project, plan["run_id"], "validation", bound.get("attempt_id", ""))
-        if not validation["verified"] or any(validation[key] != bound[key] for key in
+        if not validation["verified"] or validation["paths"]["workspace"] != plan["paths"]["workspace"] or any(validation[key] != bound[key] for key in
                 ("plan_sha256", "execution_sha256", "code_sha256")):
             raise ResearchFlowExecutionError("verified validation/code dependency drift")
         experimental = _json(_inside(project, attempt / "experiment-plan.json"))
@@ -715,7 +740,7 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
         if plan["status"] != "prepared":
             raise ResearchFlowExecutionError(plan["status"] + ": " + "; ".join(plan["warnings"]))
         _dependencies(project, attempt, plan)
-        workspace = _path(project, plan["paths"]["workspace"])
+        workspace = _plan_workspace(project, plan)
         output = _path(project, plan["paths"]["output_dir"])
         if output.exists():
             raise ResearchFlowExecutionError("stale output directory already exists; prepare a new attempt")
@@ -747,6 +772,8 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
         static_validation = purpose == "validation" and plan.get("validation_mode") == "static"
         if purpose == "validation":
             repo = plan["repository"]
+            if plan.get("workspace_root"):
+                workspace.parent.mkdir(parents=True, exist_ok=False)
             if repo["kind"] == "local":
                 _copy(Path(repo["path"]), workspace, repo["snapshot"])
                 receipt["source_snapshot_sha256"] = repo["snapshot"]["sha256"]
@@ -841,7 +868,7 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "") -> d
         if not receipt["verified"] or receipt["status"] != "verified":
             return result
         _dependencies(project, attempt, plan)
-        workspace = _path(project, plan["paths"]["workspace"])
+        workspace = _plan_workspace(project, plan)
         output = _path(project, plan["paths"]["output_dir"])
         if _tree(workspace)["sha256"] != receipt["code_sha256"]:
             raise ResearchFlowExecutionError("workspace code/data fingerprint drift")

@@ -250,7 +250,8 @@ export function ResearchFlowWorkspace() {
             </>}
           </div>}
           {viewedStage === "method" && stage?.id === session.current_stage && stage.status !== "completed" && stage.status !== "running" &&
-            <MethodSetup session={session} plan={method?.execution_plan} repositories={problem?.repositories ?? []} disabled={disabled} act={act} />}
+            <MethodSetup session={session} plan={method?.execution_plan} repositories={problem?.repositories ?? []} disabled={disabled} act={act}
+              settingsOpen={settingsOpen} openSettings={() => actions.openSettings("model")} />}
           {stage?.artifact && <div key={`${session.session_id}-${viewedStage}`} className="rf-stage-content">
             {viewedStage !== "paper" && confirmationNote}
             {viewedStage === "problem" && problem && <ProblemStep artifact={problem} session={session} disabled={disabled} act={act} />}

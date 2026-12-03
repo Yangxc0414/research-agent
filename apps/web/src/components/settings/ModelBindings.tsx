@@ -10,6 +10,7 @@ import {
 } from "../../adapters/modelRuntime";
 import type { RuntimeModelProvider, RuntimeModelSnapshot } from "../../adapters/modelRuntime";
 import { Icon } from "../Icon";
+import { MethodExecutorSettings } from "./MethodExecutorSettings";
 
 export function ModelBindings({ registryRevision, locked = false }: { registryRevision: number; locked?: boolean }) {
   const [snapshot, setSnapshot] = useState<RuntimeModelSnapshot | null>(null);
@@ -148,6 +149,7 @@ export function ModelBindings({ registryRevision, locked = false }: { registryRe
                   <div className="model-binding-label"><span className="settings-state">{module.stage}</span>
                     <b>{module.label}</b><small>{module.hint}</small>
                   </div>
+                  {module.stage === "M3" && <MethodExecutorSettings disabled={locked} />}
                 </div>
               );
               const id = module.binding;

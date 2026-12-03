@@ -72,6 +72,9 @@ async function mockFlow(page: Page, initial: ResearchSession | null = null) {
   await page.route("**/api/**", (route) => route.fulfill({ status: 503, json: { detail: "Unconfigured test fixture API" } }));
   await page.route("**/api/research/flows**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/settings/executor")) return route.fulfill({ json: {
+      backend: "command", command: ["python", "fixture-runner.py"], timeout_seconds: 600, allow_network: false
+    } });
     if (path.endsWith("/artifacts/artifact-1")) return route.fulfill({ body: "# Test fixture artifact", contentType: "text/markdown", headers: { "Content-Disposition": "attachment; filename=research-note.md" } });
     if (path.endsWith("/artifacts/paper-2-pre-experiment-paper.tex")) return route.fulfill({
       body: "Fixture TeX source",
@@ -169,16 +172,36 @@ test("DSH installation settings are submitted independently of the domain reposi
   initial.stages[2].artifact = { execution_plan: { ...plan, status: "needs_input" } };
   const mock = await mockFlow(page, initial);
   await mockBroker(page);
+  const endpoint = "**/api/research/flows/settings/executor";
+  let saved: Record<string, unknown> | null = null;
+  await page.route("**/api/models", route => route.fulfill({ json: { profiles: [], providers: [], bindings: {} } }));
+  await page.route(endpoint, route => {
+    if (route.request().method() === "POST") saved = route.request().postDataJSON();
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(saved) });
+  });
+  await page.route(endpoint + "/pick/entry", route => route.fulfill({ json: { path: "/opt/test-dsh/bin.js" } }));
+  await page.route(endpoint + "/pick/workspace_root", route => route.fulfill({ json: { path: "/experiment-work" } }));
   await page.goto("/");
   await page.getByLabel("或本地仓库路径").fill("inputs/domain");
-  await page.getByLabel("方法执行器").selectOption("dsh-headless");
-  await page.getByLabel("DSH 或 Node 可执行文件").fill("node");
-  await page.getByLabel("DSH 的 JS 入口").fill("/opt/test-dsh/bin.js");
-  await page.getByLabel("DSH overlay").fill("/opt/profile/test.yml");
-  await page.getByRole("button", { name: "生成执行计划" }).click();
-  await expect.poll(() => mock.posts.at(-1)?.payload.execution).toMatchObject({
-    backend: "dsh-headless", dsh: { executable: "node", entry: "/opt/test-dsh/bin.js", overlay: "/opt/profile/test.yml" }
+  await expect(page.getByRole("button", { name: "生成执行计划" })).toBeDisabled();
+  await page.getByRole("button", { name: "去设置" }).click();
+  await page.getByText("配置 M3 方法执行器", { exact: true }).click();
+  await page.getByRole("textbox", { name: "DSH 或 Node 可执行文件", exact: true }).fill("node");
+  await page.getByRole("button", { name: /选择DSH 的 JS 入口/ }).click();
+  const workspaceRoot = page.getByRole("textbox", { name: "实验工作目录" });
+  await expect(workspaceRoot).not.toBeEditable();
+  await page.getByRole("button", { name: "选择目录…" }).click();
+  await expect(workspaceRoot).toHaveValue("/experiment-work");
+  await page.getByRole("textbox", { name: /DSH overlay/ }).fill("/opt/profile/test.yml");
+  await page.getByRole("button", { name: "保存执行器" }).click();
+  await expect.poll(() => saved).toMatchObject({
+    backend: "dsh-headless", workspace_root: "/experiment-work",
+    dsh: { executable: "node", entry: "/opt/test-dsh/bin.js", overlay: "/opt/profile/test.yml" }
   });
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("新计划使用 dsh-headless · 600 秒")).toBeVisible();
+  await page.getByRole("button", { name: "生成执行计划" }).click();
+  await expect.poll(() => mock.posts.at(-1)?.payload).toEqual({ repository_path: "inputs/domain", repository_url: "" });
 });
 
 test("a fresh problem can be confirmed without a prior record or typed reason", async ({ page }) => {
@@ -217,8 +240,7 @@ test("default six-step research completes with explicit fixture mocks, separate 
   await expect(page.getByLabel("方法执行器")).toHaveCount(0);
   await page.getByRole("button", { name: "采用方案，进入方法准备" }).click();
   await expect(page.getByRole("button", { name: "授权准备代码并静态验收" })).toBeDisabled();
-  await page.getByLabel("方法执行器").selectOption("command");
-  await page.getByLabel("执行器命令", { exact: false }).fill("python\nfixture-runner.py");
+  await expect(page.getByText("新计划使用 command · 600 秒")).toBeVisible();
   await page.getByRole("button", { name: "生成执行计划" }).click();
   await expect(page.getByRole("button", { name: "授权准备代码并静态验收" })).toBeEnabled();
   expect(broker.executions).toHaveLength(0);
@@ -245,7 +267,7 @@ test("default six-step research completes with explicit fixture mocks, separate 
   expect(broker.executions[0]).toMatchObject({ plan_id: "broker-plan", plan_sha256: "a".repeat(64) });
   expect(mock.posts.map((post) => post.action)).toEqual(["select_problem", "select_plan", "retry", "ingest_execution", "confirm_rqs", "confirm_paper", "ingest_execution"]);
   expect(mock.posts[1].payload).toEqual({ proposal_id: "S1" });
-  expect(mock.posts[2].payload.execution).toMatchObject({ backend: "command", command: ["python", "fixture-runner.py"] });
+  expect(mock.posts[2].payload).toEqual({ repository_path: "fixture/repo", repository_url: "" });
   expect(mock.posts[5].payload).toEqual({ paper_sha256: workingPaper.paper_sha256, human_reason: "已核对占位稿、表格槽位与篇幅预算" });
   expect(mock.posts.map((post) => post.expected_revision)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   const download = page.waitForEvent("download");

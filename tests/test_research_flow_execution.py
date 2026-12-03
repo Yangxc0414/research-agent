@@ -137,6 +137,23 @@ print('experiment complete')
         self.assertFalse(result["verified"])
         self.assertTrue(any("Python entry syntax error" in warning for warning in result["warnings"]))
 
+    def test_external_workspace_is_bound_to_validation_and_reused_by_confirmatory(self):
+        external = self.root / "experiments"
+        external.mkdir()
+        plan = self.prepare(config=dict(self.config, validation_mode="static", workspace_root=str(external)))
+        workspace = external / self.run_id / plan["attempt_id"] / "workspace"
+        self.assertEqual(Path(plan["paths"]["workspace"]), workspace)
+        self.assertFalse(workspace.exists())
+        self.assertTrue(self.execute(plan)["verified"])
+        self.assertTrue((workspace / "harness.json").is_file())
+        self.assertTrue((self.project / plan["paths"]["receipt"]).is_file())
+        self.assertFalse((workspace.parent / "receipt.json").exists())
+        formal = self.prepare("confirmatory", config=dict(self.config, workspace_root=str(self.root / "changed")))
+        self.assertEqual(formal["paths"]["workspace"], str(workspace))
+        self.assertTrue(self.execute(formal)["verified"])
+        (workspace / "experiment.py").write_text("pass", encoding="utf-8")
+        self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+
     def test_dsh_two_installations_receive_task_on_stdin(self):
         for name in ("install one", "第二套"):
             with self.subTest(name=name):

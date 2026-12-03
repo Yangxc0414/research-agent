@@ -226,6 +226,7 @@ class ResearchFlowService:
                  gateway=None, executor=None):
         self.project = Path(project).resolve()
         self.source_root = Path(source_root).resolve()
+        self.executor_settings_path = self.source_root / "runtime_data" / "method-executor.json"
         self.local_corpus = Path(local_corpus) if local_corpus else None
         self.real_corpus = Path(real_corpus) if real_corpus else None
         self.gateway = gateway
@@ -1071,6 +1072,10 @@ class ResearchFlowService:
                 state["status"], next_stage = "waiting", target
             else:
                 raise ResearchFlowError("不支持此阶段动作")
+            if next_stage == "method" and "execution" not in payload:
+                defaults = read_json(self.executor_settings_path)
+                if defaults is not None:
+                    state["config"]["execution"] = defaults
             state.pop("pending_turn", None)
             state["generation_token"] = uuid.uuid4().hex
             self._commit(state, "research." + action)

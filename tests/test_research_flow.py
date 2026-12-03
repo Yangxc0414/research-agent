@@ -190,6 +190,16 @@ for cell in plan['cells']:
         self.assertEqual(self.artifact(revised, "method")["execution_plan"]["status"], "prepared")
         self.assertEqual(revised["decisions"]["plan"], state["decisions"]["plan"])
 
+        defaults = dict(execution, timeout_seconds=35)
+        write_json_atomic(self.service.executor_settings_path, defaults)
+        first = self.act(revised, "retry", {"repository_path": "input-repository"})
+        plan_path = self.project / self.artifact(first, "method")["execution_plan"]["plan_path"]
+        write_json_atomic(self.service.executor_settings_path, dict(defaults, timeout_seconds=60))
+        self.assertEqual(json.loads(plan_path.read_text(encoding="utf-8"))["timeout_seconds"], 35)
+        self.assertEqual(self.service.get(first["session_id"])["config"]["execution"], defaults)
+        second = self.act(first, "retry", {})
+        self.assertEqual(second["config"]["execution"]["timeout_seconds"], 60)
+
     def test_radar_uses_stage_card_and_reuses_confirmed_index_before_searching(self):
         prior = self.through_plan()
         state = self.create()

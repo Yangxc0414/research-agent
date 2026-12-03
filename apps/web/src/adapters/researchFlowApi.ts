@@ -20,6 +20,7 @@ export interface SolutionStageCard {
 type ProblemPool = NonNullable<ResearchFrame["problem_space"]>;
 type ProblemCandidate = NonNullable<ProblemPool["problems"]>[number];
 export interface ExecutionConfiguration {
+  workspace_root?: string;
   backend: "opencode" | "dsh-headless" | "command";
   command?: string[];
   dsh?: { executable: string; entry?: string; overlay?: string };
@@ -124,6 +125,11 @@ export type FlowAction = "select_problem" | "select_plan" | "ingest_execution" |
 const root = "/api/research/flows";
 const sessionPath = (id: string) => `${root}/${encodeURIComponent(id)}`;
 export const researchFlowApi = {
+  executor: () => request<ExecutionConfiguration | null>(`${root}/settings/executor`, undefined, 10000),
+  saveExecutor: (config: ExecutionConfiguration) => request<ExecutionConfiguration>(`${root}/settings/executor`,
+    { method: "POST", body: JSON.stringify(config) }, 10000),
+  pickExecutorPath: (field: "executable" | "entry" | "overlay" | "workspace_root") => request<{ path: string }>(
+    `${root}/settings/executor/pick/${field}`, { method: "POST" }, 600000),
   list: () => request<FlowIndex>(root, undefined, 10000),
   get: (id: string) => request<ResearchSession>(sessionPath(id), undefined, 10000),
   create: (input: CreateFlow) => request<ResearchSession>(root, { method: "POST", body: JSON.stringify(input) }, 120000),
