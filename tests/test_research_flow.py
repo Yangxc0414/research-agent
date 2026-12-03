@@ -7,7 +7,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from unittest import mock
 
-from research_agent.models import GatewayStore, ModelGateway, ModelProfile, ModelRequiredError, ModelTurnPending, SessionKeyStore
+from research_agent.models import GatewayStore, ModelGateway, ModelRequiredError, ModelTurnPending, SessionKeyStore
 from research_agent.research_flow import ResearchFlowConflict, ResearchFlowError, ResearchFlowService, _quote_spans, _source_context
 from research_agent.research_flow_execution import execute_prepared
 from research_agent.research_flow_reading import model_input_budget
@@ -244,6 +244,8 @@ for cell in plan['cells']:
         self.assertEqual(state["current_stage"], "results")
         state = self.execute_stage(state, "confirmatory")
         self.assertEqual(state["status"], "completed")
+        self.assertEqual([call.args[0] for call in self.service._model.call_args_list],
+                         ["literature", "idea", "experiment", "paper"])
         self.assertTrue(all(stage["status"] == "completed" for stage in state["stages"]))
         filled = self.artifact(state, "results")["paper"]
         self.assertEqual(filled["status"], "filled_unpublished")
@@ -284,20 +286,24 @@ for cell in plan['cells']:
         state = self.act(state, "retry")
         self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation")
 
-    def test_stage_model_accepts_only_official_deepseek_profiles(self):
+    def test_stage_models_honor_bindings_and_only_default_if_unbound(self):
         store, keys = GatewayStore(), SessionKeyStore()
-        keys.set("zhipu", "fixture-other-provider")
-        local_service = ResearchFlowService(self.project, source_root=self.root, gateway=ModelGateway(store, keys),
-                                            executor=InlineExecutor())
-        with mock.patch.dict("os.environ", {"DEEPSEEK_API_KEY": ""}):
-            with self.assertRaisesRegex(ModelRequiredError, "DeepSeek"):
-                local_service._model("literature", "test missing credential")
-            keys.set("deepseek", "fixture-deepseek")
+        store.set_binding("literature", "glm-flash")
+        keys.set("zhipu", "fixture-relay")
+        service = ResearchFlowService(self.project, source_root=self.root, gateway=ModelGateway(store, keys),
+                                      executor=InlineExecutor())
+        with mock.patch.dict("os.environ", {"DEEPSEEK_API_KEY": "", "ZHIPU_API_KEY": ""}):
+            self.assertEqual(service._model("literature", "M1").profile_id, "glm-flash")
+            with self.assertRaisesRegex(ModelRequiredError, "尚未绑定"):
+                service._model("idea", "M2")
+            keys.set("deepseek", "fixture-default")
             for module in ("idea", "experiment", "paper"):
-                self.assertEqual(local_service._model(module, "test fallback").profile_id, "deepseek")
-            store.upsert_profile(ModelProfile(profile_id="custom-deepseek", provider_id="deepseek", model="fixture-model"))
-            store.bindings["paper"] = "custom-deepseek"
-            self.assertEqual(local_service._model("paper", "test explicit binding").profile_id, "custom-deepseek")
+                self.assertEqual(service._model(module, "unbound").profile_id, "deepseek")
+                store.set_binding(module, "glm-flash")
+                self.assertEqual(service._model(module, "bound").profile_id, "glm-flash")
+            keys.clear("zhipu")
+            with self.assertRaisesRegex(ModelRequiredError, "glm-flash"):
+                service._model("literature", "unavailable bound model")
 
     def test_host_pending_preserves_task_boundary(self):
         with mock.patch.object(self.service, "_model", side_effect=ModelTurnPending("waiting", "MT-TEST", "a" * 64)):

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeRuntimeError, runtimeAvailable } from "../../domain/capabilities";
-import { RUNTIME_MODEL_STAGES } from "../../domain/runtimeModelStages";
+import { RESEARCH_FLOW_BINDINGS } from "../../domain/runtimeModelStages";
 import {
   bindRuntimeModule,
   clearRuntimeProviderKey,
@@ -73,8 +73,8 @@ export function ModelBindings({ registryRevision, locked = false }: { registryRe
     });
   };
 
-  const readiness = snapshot?.readiness;
-  const profiles = snapshot?.profiles ?? [];
+  const profiles = snapshot?.profiles.filter((profile) =>
+    snapshot.providers.find((provider) => provider.provider_id === profile.provider_id)?.kind !== "host_agent") ?? [];
   const keyProviders = snapshot?.providers ?? [];
   const controlsDisabled = Boolean(busy) || stale || locked;
 
@@ -124,7 +124,7 @@ export function ModelBindings({ registryRevision, locked = false }: { registryRe
         <div>
           <h2>运行服务的阶段绑定</h2>
           <p>
-            运行服务在执行各阶段时读取这些绑定。生产模式要求下列阶段均有可用绑定和密钥。
+            M1、M2、M4、M5 分别使用本阶段保存的 API 模型。未绑定时使用可用的官方 DeepSeek 默认配置。
           </p>
         </div>
         {runtimeAvailable && <button type="button" className="settings-btn" onClick={() => setRefreshRevision((value) => value + 1)} disabled={Boolean(busy)}>
@@ -142,17 +142,25 @@ export function ModelBindings({ registryRevision, locked = false }: { registryRe
       {snapshot && (
         <>
           <div className="model-binding-list">
-            {RUNTIME_MODEL_STAGES.map((module) => {
-              const saved = snapshot.bindings[module.id] ?? "";
-              const selected = draft[module.id] ?? saved;
+            {RESEARCH_FLOW_BINDINGS.map((module) => {
+              if (!("binding" in module)) return (
+                <div className="model-binding-row" key={module.stage}>
+                  <div className="model-binding-label"><span className="settings-state">{module.stage}</span>
+                    <b>{module.label}</b><small>{module.hint}</small>
+                  </div>
+                </div>
+              );
+              const id = module.binding;
+              const saved = snapshot.bindings[id] ?? "";
+              const selected = draft[id] ?? saved;
               const savedProfile = profiles.find((item) => item.profile_id === saved);
               const provider = savedProfile
                 ? snapshot.providers.find((item) => item.provider_id === savedProfile.provider_id)
                 : undefined;
-              const wired = snapshot.wired?.[module.id]?.wired;
+              const wired = snapshot.wired?.[id]?.wired;
               const changed = selected !== saved;
               return (
-                <div className="model-binding-row" key={module.id}>
+                <div className="model-binding-row" key={module.stage}>
                   <div className="model-binding-label">
                     <span className="settings-state" data-state={wired ? "active" : "draft"}>
                       {module.stage}
@@ -170,13 +178,13 @@ export function ModelBindings({ registryRevision, locked = false }: { registryRe
                         const picked = event.target.value;
                         setDraft((current) => {
                           const next = { ...current };
-                          if (picked === saved) delete next[module.id];
-                          else next[module.id] = picked;
+                          if (picked === saved) delete next[id];
+                          else next[id] = picked;
                           return next;
                         });
                       }}
                     >
-                      <option value="">不绑定模型</option>
+                      <option value="">使用默认配置</option>
                       {selected && !profiles.some((item) => item.profile_id === selected)
                         && <option value={selected} disabled>{selected}（档案不可用）</option>}
                       {profiles.map((item) => (
@@ -211,10 +219,10 @@ export function ModelBindings({ registryRevision, locked = false }: { registryRe
                       type="button"
                       className="settings-btn primary"
                       aria-label={`保存${module.label}绑定`}
-                      onClick={() => save(module.id, module.label, selected)}
+                      onClick={() => save(id, module.label, selected)}
                       disabled={controlsDisabled || !changed || Boolean(selected && !profiles.some((item) => item.profile_id === selected))}
                     >
-                      {busy === module.id ? "保存中…" : "保存绑定"}
+                      {busy === id ? "保存中…" : "保存绑定"}
                     </button>
                   </div>
                 </div>
@@ -288,32 +296,6 @@ export function ModelBindings({ registryRevision, locked = false }: { registryRe
             })}
           </div>
 
-          <div className={`model-readiness${readiness?.production_ready ? " is-ready" : ""}`}>
-            <Icon name={readiness?.production_ready ? "check" : "shield"} size={13} />
-            <div>
-              <b>
-                {readiness?.production_ready
-                  ? "生产模式配置齐备"
-                  : "生产模式配置未齐"}
-              </b>
-              <small>
-                {readiness?.blocking?.length
-                  ? readiness.blocking.join(" · ")
-                  : readiness?.production_ready ? "绑定和密钥状态已核对。实际调用记录可在使用统计中查看。" : "服务尚未提供完整的预检结果。"}
-              </small>
-            </div>
-          </div>
-          {!!readiness?.warnings?.length && (
-            <div className="model-independence">
-              <Icon name="shield" size={13} />
-              <div>
-                <b>独立性提醒</b>
-                {readiness.warnings.map((item) => (
-                  <small key={item}>{item}</small>
-                ))}
-              </div>
-            </div>
-          )}
           <p className="settings-note">
             绑定只写 provider/profile 标识；密钥可在上方运行时面板直接写入，仅进入本地 runtime
             会话内存，不写入 localStorage 或工作区导出。

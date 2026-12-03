@@ -37,7 +37,7 @@ export function NewResearch({ capabilities, busy, onCreate }: {
     <p className="rf-kicker">从一个领域开始</p>
     <h1 id="new-research-title">你想研究什么？</h1>
     <p className="rf-muted">先从全文中找到问题，再跨域寻找技术。代码通过静态检查后，确认 RQ 和整篇占位稿，最后执行并填表。</p>
-    <p className="rf-muted">开始研究后，领域、所选文献的相关片段和你填写的观察会发送给 DeepSeek 官方 API 处理。</p>
+    <p className="rf-muted">M1 会将研究领域、所选文献的相关片段和你填写的观察发送给本阶段使用的模型服务。</p>
     <form onSubmit={(event) => { event.preventDefault(); if (canStart && source && technologySource) onCreate({
       domain: domain.trim(), source, technology_source: technologySource, allow_network: needsNetwork && network,
       ...(source === "arxiv" && network ? { allow_publication_lookup: true } : {}),
@@ -60,7 +60,7 @@ export function NewResearch({ capabilities, busy, onCreate }: {
           <label>实验或讨论观察<textarea value={observations} onChange={(event) => setObservations(event.target.value)} rows={3} placeholder="这是用户观察，不会自动作为已验证证据" /></label>
           <label>已知 baseline 仓库 URL<input type="url" value={repository} onChange={(event) => setRepository(event.target.value)} /></label>
           <label>本地原论文仓库（可选）<input value={readingRepository} maxLength={500} onChange={(event) => setReadingRepository(event.target.value)} />
-            <small>填写后，系统将根据论文选取相关代码文件交给 DeepSeek 只读核对。</small></label>
+            <small>填写后，M1 使用的模型会根据论文只读核对相关代码文件。</small></label>
           <label>最多全文来源<input type="number" min={1} max={12} required value={maxSources} onChange={(event) => setMaxSources(Number(event.target.value))} /></label>
           <label>本次领域确认理由<textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="写明为何选择该领域；写入 H0 产品确认记录" /></label>
         </div></details>

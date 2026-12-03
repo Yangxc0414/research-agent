@@ -40,6 +40,10 @@ class ResearchFlowConflict(ResearchFlowError):
     pass
 
 
+class StageModelConfigError(ModelRequiredError):
+    """A configuration issue that can be shown directly in the stage UI."""
+
+
 def _require(condition, message):
     if not condition:
         raise ResearchFlowError(message)
@@ -424,8 +428,17 @@ class ResearchFlowService:
 
         gateway = self.gateway or ModelGateway(GatewayStore(default_store_path()))
         store = gateway.store
+        bound = store.bindings.get(module)
+        if bound:
+            profile = store.profiles.get(bound)
+            if profile and store.provider(profile.provider_id).kind == "host_agent":
+                raise StageModelConfigError("当前阶段绑定了宿主模型，请在阶段绑定中选择 API 模型。")
+            model, _ = model_for_profile(bound, module=module, purpose=purpose, gateway=gateway, strict=False)
+            if model is None:
+                raise StageModelConfigError("阶段绑定的模型 %s 不可用，请检查模型档案和供应商密钥。" % bound)
+            return model
         profile_ids = dict.fromkeys(
-            [store.bindings.get(module), "deepseek-flash-max", "deepseek"] + sorted(store.profiles)
+            ["deepseek-flash-max", "deepseek"] + sorted(store.profiles)
         )
         for profile_id in profile_ids:
             profile = store.profiles.get(profile_id)
@@ -439,7 +452,7 @@ class ResearchFlowService:
             model, _ = model_for_profile(profile_id, module=module, purpose=purpose, gateway=gateway, strict=False)
             if model is not None:
                 return model
-        raise ModelRequiredError("当前阶段需要可用的 DeepSeek 官方 API 配置")
+        raise StageModelConfigError("当前阶段尚未绑定模型，也没有可用的 DeepSeek 默认配置。请在阶段绑定中选择模型。")
 
     def _retrieve(self, state, role, query, model):
         from .adapters.research_models import _complete_json
@@ -512,7 +525,7 @@ class ResearchFlowService:
         from .research_frame_generic import compile_generic_research_frame
         from .research_flow_radar import solution_stage_card
         from .research_flow_reading import model_input_budget, repository_context, repository_matches
-        model = self._model("idea", "M1 domain problems from experimental/discussion context")
+        model = self._model("literature", "M1 domain problems from experimental/discussion context")
         literature = self._retrieve(state, "problem", state["domain"], model)
         reading_path = state["config"].get("reading_repository_path")
         input_budget = model_input_budget(model)
@@ -784,8 +797,10 @@ class ResearchFlowService:
         except ModelTurnPending as exc:
             artifact, inputs, status, error = None, {}, "needs_model", "等待宿主模型答卷后继续当前步骤"
             pending = {"turn_id": exc.turn_id, "messages_sha256": exc.messages_sha256}
+        except StageModelConfigError as exc:
+            artifact, inputs, status, error, pending = None, {}, "needs_model", str(exc), None
         except ModelRequiredError:
-            artifact, inputs, status, error, pending = None, {}, "needs_model", "DeepSeek API 未配置或未返回有效的阶段产物。请检查运行服务的模型设置后重试。", None
+            artifact, inputs, status, error, pending = None, {}, "needs_model", "阶段模型调用失败或返回的内容未通过校验，请检查模型连接后重试。", None
         except ValueError as exc:
             detail = str(exc).replace(str(self.source_root), ".").replace(str(self.project), self.project.name)
             artifact, inputs, status, error, pending = None, {}, "needs_input", detail[:600], None

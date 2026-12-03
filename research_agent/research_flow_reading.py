@@ -115,7 +115,7 @@ def repository_context(root, papers, model, *, byte_budget=32000):
         requests = response.get("requests")
         notes = response.get("notes")
         if not isinstance(requests, list) or len(requests) > 8 or not isinstance(notes, str) or len(notes) > 4000:
-            raise ValueError("DeepSeek 只读核对动作格式错误")
+            raise ValueError("阶段模型返回的只读核对动作格式错误")
         if not requests:
             break
         results = []

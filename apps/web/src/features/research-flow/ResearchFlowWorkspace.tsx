@@ -237,7 +237,7 @@ export function ResearchFlowWorkspace() {
           {pollNote && <p className="rf-notice" role="status">{pollNote}</p>}
           {stage?.status === "running" && <p role="status">{session.interrupted ? "上次处理已中断，可以从当前步骤重试。" : "服务端正在处理；完成后自动更新。无需再次确认或提交。"}</p>}
           {needsModel && <div className="rf-notice">
-            <p>请在模型与环境设置中检查 DeepSeek 官方 API 连接，再重试本步。</p>
+            <p>请在模型与环境设置中检查当前阶段的模型绑定与连接，再重试本步。</p>
             {Boolean(pendingModel) && <>
               <pre>{JSON.stringify(pendingModel, null, 2)}</pre>
               <button type="button" onClick={() => setHostOpen((value) => !value)}>{hostOpen ? "收起宿主模型答卷" : "打开宿主模型答卷"}</button>

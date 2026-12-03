@@ -138,6 +138,32 @@ async function start(page: Page) {
   await expect(page.getByRole("heading", { name: "问题空间", exact: true })).toBeVisible();
 }
 
+test("six-stage model bindings reuse the saved M1 profile and save M2 independently", async ({ page }) => {
+  await mockFlow(page);
+  const bindings: Record<string, string> = { literature: "relay" };
+  const snapshot = () => ({
+    bindings, providers: [{ provider_id: "ds", kind: "anthropic", configured: true }],
+    profiles: [{ profile_id: "relay", provider_id: "ds", label: "自定义中转", context_window: 64000, max_output_tokens: 4096 }],
+    wired: { literature: { wired: true }, idea: { wired: true } }
+  });
+  await page.route("**/api/models", route => route.fulfill({ json: snapshot() }));
+  await page.route("**/api/models/bindings", route => {
+    const { module, profile_id } = route.request().postDataJSON();
+    bindings[module] = profile_id;
+    return route.fulfill({ json: snapshot() });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "模型与环境设置" }).click();
+  const panel = page.getByRole("region", { name: "运行服务的阶段绑定" });
+  await expect(panel.locator(".model-binding-row .settings-state")).toHaveText(["M1", "M2", "M3", "M4", "M5", "M6"]);
+  await expect(panel.getByRole("combobox")).toHaveCount(4);
+  await expect(panel.getByLabel("问题空间的模型档案")).toHaveValue("relay");
+  await panel.getByLabel("技术雷达与改进方案的模型档案").selectOption("relay");
+  await panel.getByRole("button", { name: "保存技术雷达与改进方案绑定" }).click();
+  await expect(panel.getByRole("status")).toContainText("技术雷达与改进方案已保存");
+  expect(bindings).toEqual({ literature: "relay", idea: "relay" });
+});
+
 test("DSH installation settings are submitted independently of the domain repository", async ({ page }) => {
   const initial = sessionAt("method", "needs_input");
   initial.stages[2].artifact = { execution_plan: { ...plan, status: "needs_input" } };

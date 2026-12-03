@@ -71,18 +71,18 @@ test("stage saves preserve other drafts through a refusal and a failed refresh",
 
   await page.getByRole("button", { name: "打开模型设置", exact: true }).click();
   const bindings = settings(page).getByRole("region", { name: "运行服务的阶段绑定" });
-  const literature = bindings.getByRole("combobox", { name: "文献检索规划的模型档案" });
-  const idea = bindings.getByRole("combobox", { name: "候选假设生成的模型档案" });
-  const saveIdea = bindings.getByRole("button", { name: "保存候选假设生成绑定" });
+  const literature = bindings.getByRole("combobox", { name: "问题空间的模型档案" });
+  const idea = bindings.getByRole("combobox", { name: "技术雷达与改进方案的模型档案" });
+  const saveIdea = bindings.getByRole("button", { name: "保存技术雷达与改进方案绑定" });
   await literature.selectOption("profile-b");
   await idea.selectOption("profile-b");
-  await bindings.getByRole("button", { name: "保存文献检索规划绑定" }).click();
-  await expect(bindings.getByRole("status")).toContainText("文献检索规划已保存为「测试档案 b」");
+  await bindings.getByRole("button", { name: "保存问题空间绑定" }).click();
+  await expect(bindings.getByRole("status")).toContainText("问题空间已保存为「测试档案 b」");
   await expect(idea).toHaveValue("profile-b");
   await saveIdea.click();
   await expect(bindings.getByRole("alert")).toContainText("测试绑定拒绝");
   await expect(idea).toHaveValue("profile-b");
-  await expect(bindings.locator(".model-binding-row").filter({ hasText: "候选假设生成" })).toContainText("已保存 测试档案 a");
+  await expect(bindings.locator(".model-binding-row").filter({ hasText: "技术雷达与改进方案" })).toContainText("已保存 测试档案 a");
 
   failLoad = true;
   const reload = bindings.getByRole("button", { name: "重新读取" });
@@ -94,7 +94,7 @@ test("stage saves preserve other drafts through a refusal and a failed refresh",
   await reload.click();
   await expect(saveIdea).toBeEnabled();
   await saveIdea.click();
-  await expect(bindings.getByRole("status")).toContainText("候选假设生成已保存为「测试档案 b」");
+  await expect(bindings.getByRole("status")).toContainText("技术雷达与改进方案已保存为「测试档案 b」");
   await settings(page).getByRole("button", { name: "关闭设置" }).click();
   await expect(bindingsDetails).toContainText("profile-b · 密钥已配置");
   expect(writes).toEqual([
@@ -139,7 +139,7 @@ test("a failed profile sync can retry without duplicating the local profile", as
   rejectProfile = false;
   await providers.getByRole("button", { name: "同步 隔离测试档案 到运行服务" }).click();
   await expect(providers.getByRole("status")).toContainText("已同步到运行服务");
-  const literature = settings(page).getByRole("combobox", { name: "文献检索规划的模型档案" });
+  const literature = settings(page).getByRole("combobox", { name: "问题空间的模型档案" });
   await expect(literature.getByRole("option", { name: /隔离测试档案/ })).toHaveCount(1);
   expect(receivedProfileIds).toHaveLength(2);
   expect(new Set(receivedProfileIds).size).toBe(1);
