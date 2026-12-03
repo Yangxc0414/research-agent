@@ -233,6 +233,36 @@ for cell in plan['cells']:
         self.assertEqual(state["current_stage"], "paper")
         return state
 
+    def test_m2_arxiv_retries_empty_search_with_a_distinct_query_and_keeps_receipts(self):
+        from research_agent.arxiv_harvest import HarvestReceipt
+
+        state = self.create()
+        self.source_patch.stop()
+        state["config"].update(technology_source="arxiv", allow_network=True)
+        state["stages"][1]["attempt"] = 2
+        candidate = {"arxiv_id": "2401.00001"}
+        model_answer = json.dumps({"query": "odds ratio fixed effects regression",
+                                   "alternate_query": "interrupted time series"})
+        empty = HarvestReceipt(status="empty", question="odds ratio fixed effects regression",
+                               query_plan=[{"query_id": "variant-1"}])
+        success = HarvestReceipt(status="ok", question="interrupted time series",
+                                 downloaded=[candidate], literature=literature())
+        with mock.patch.object(self.model, "complete", return_value=model_answer):
+            with mock.patch("research_agent.arxiv_harvest.harvest", side_effect=[empty, success]) as harvest:
+                result = self.service._retrieve(state, "technology", "statistical methods", self.model)
+                self.assertEqual([call.args[0] for call in harvest.call_args_list],
+                                 ["odds ratio fixed effects regression", "interrupted time series"])
+            state["stages"][1]["attempt"] = 3
+            with mock.patch("research_agent.arxiv_harvest.harvest", return_value=HarvestReceipt(
+                    status="empty", candidates=[candidate], skipped=[{"reason": "HTTP Error 503"}])) as harvest:
+                with self.assertRaisesRegex(ResearchFlowError, "命中 1 篇候选"):
+                    self.service._retrieve(state, "technology", "statistical methods", self.model)
+                harvest.assert_called_once()
+        self.assertEqual(result["query"], "interrupted time series")
+        folder = self.project / "runs" / state["session_id"] / "inputs" / "technology" / "attempt-2"
+        self.assertTrue((folder / "alternate" / "harvest-receipt.json").is_file())
+        self.assertTrue((folder / "harvest-receipt.json").is_file())
+
     def test_all_six_tasks_run_in_order_without_claim_signatures(self):
         state = self.through_paper()
         paper = self.artifact(state, "paper")
