@@ -73,7 +73,7 @@ export interface WorkingPaper {
 export interface StageArtifacts {
   problem: { frame: Omit<ResearchFrame, "problem_space"> & { problem_evidence?: ProblemExcerpt[];
       problem_space?: Omit<ProblemPool, "problems"> & { problems?: Array<ProblemCandidate & { stage_card?: SolutionStageCard }> };
-      reading_coverage?: { omitted_refs: string[]; incomplete_refs?: string[] } };
+      reading_coverage?: { omitted_refs: string[]; incomplete_refs?: string[]; rejected_problem_citations?: number } };
     literature_summary: { source_count: number; span_count: number }; repositories: RepositoryReference[];
     publications?: Array<{ status: string; title: string; venue?: string; doi?: string }>;
     repository_reading?: { status: string; files: Array<{ path: string; start_line?: number; end_line?: number }>;

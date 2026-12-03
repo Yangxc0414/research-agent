@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.14.0
+version: 0.14.1
 status: pilot
 owner: research-agent
 inputs:
@@ -192,6 +192,7 @@ M3 可就地修改原论文仓库、命令及预算并重新生成计划，保�
 
 ## Changelog
 
+- 2026-12-03 · v0.14.1 · M1 引文校验容许 PDF 空白差异，保留原文位置，逐张筛选问题卡。
 - 2026-12-03 · v0.14.0 · 设置页按 M1–M6 展示；四个模型阶段分别使用各自绑定的 API 档案。
 - 2026-12-03 · v0.13.0 · status=pilot · M3 支持按执行机配置 DSH 入口与 overlay，通过标准输入交付任务，继续以静态回执向 M4 交接。
 

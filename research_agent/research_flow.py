@@ -189,9 +189,16 @@ def _quote_spans(quotes, context, prefix):
         _require(isinstance(quote, dict), "原文引用格式不正确")
         source = by_ref.get(str(quote.get("ref") or ""))
         text = str(quote.get("quote") or "").strip()
-        _require(source is not None and len(text) >= 12 and text in source["text"],
-                 "模型引用不属于已读取原文；请重试或补充资料")
-        position = source["text"].index(text)
+        _require(source is not None, "模型引用的来源编号不在本轮阅读材料中")
+        _require(len(" ".join(text.split())) >= 12, "模型引用的引文不足 12 个字符")
+        original = source["text"]
+        position = original.find(text)
+        if position == -1:
+            # PDF extraction can leave line breaks where the model copies a space.
+            pattern = r"\s+".join(re.escape(part) for part in text.split())
+            match = re.search(pattern, original)
+            _require(match is not None, "模型引文未在指定来源的已读文本中找到")
+            position, text = match.start(), match.group()
         location = next((section for section in reversed(source.get("sections", []))
                          if section["offset"] <= position), source)
         span_id = prefix + canonical_sha256({"ref": source["ref"], "quote": text})[:16]
@@ -550,6 +557,7 @@ class ResearchFlowService:
             '"quotes":[{"ref":"paper context ref","quote":"verbatim original text, at least 12 characters"}]}],'
             '"repository_matches":[{"paper_ref":"paper context ref","path":"examined file path",'
             '"quote":"verbatim code, at least 8 characters","detail":"explain the match or mismatch"}]}. '
+            'Copy each quote and its exact ref from the same contexts item. Keep its original language and punctuation. '
             'Return empty repository_matches when there are no supported matches. At most 5 distinct problems. '
             'Use Chinese for explanations and concise domain-independent technical terms for solution stages.',
             {"domain": state["domain"], "contexts": context, "coverage": coverage,
@@ -561,9 +569,14 @@ class ResearchFlowService:
         rows = (response or {}).get("problems")
         _require(isinstance(rows, list) and rows, "未发现有依据的未解决问题，请补充实验或讨论资料")
         spans, problems, stage_descriptions = [], [], {}
+        rejected_citations = []
         for row in rows[:5]:
             _require(isinstance(row, dict) and row.get("statement") and row.get("problem_stage"), "问题及一般解决阶段不能为空")
-            selected = _quote_spans(row.get("quotes"), context, "MODEL-")
+            try:
+                selected = _quote_spans(row.get("quotes"), context, "MODEL-")
+            except ResearchFlowError as exc:
+                rejected_citations.append(str(exc))
+                continue
             spans.extend(selected)
             refs = ["P:" + item["span_id"] for item in selected]
             statement, label = str(row["statement"]).strip(), str(row["problem_stage"]).strip()
@@ -571,6 +584,10 @@ class ResearchFlowService:
             solution_stage_card(label, row["stage_card"], "", refs)
             stage_descriptions[(statement, label)] = row["stage_card"]
             problems.append({"statement": statement, "problem_stage": label, "evidence_refs": refs})
+        if not problems:
+            reasons = "、".join(dict.fromkeys(rejected_citations))
+            raise ResearchFlowError("本轮问题卡的引文均未通过校验（%s）。请重试当前步骤。" % reasons)
+        coverage["rejected_problem_citations"] = len(rejected_citations)
         anchored = dict(literature, spans=spans)
         if state["config"]["observations"]:
             anchored["hits"] = list(literature.get("hits") or []) + [{"source_id": "OBS-USER", "title": "用户实验与讨论观察", "full_text": True}]

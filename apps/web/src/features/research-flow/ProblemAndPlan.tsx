@@ -76,6 +76,9 @@ export function ProblemStep({ artifact, session, disabled, act }: { artifact: St
     {coverage && (!!coverage.omitted_refs.length || !!coverage.incomplete_refs?.length) && <p className="rf-notice">
       {coverage.omitted_refs.length} 篇未纳入本轮阅读预算，{coverage.incomplete_refs?.length ?? 0} 篇仅有可用片段。
     </p>}
+    {!!coverage?.rejected_problem_citations && <p className="rf-notice">
+      {coverage.rejected_problem_citations} 张模型生成的问题卡因引文校验未通过而省略。
+    </p>}
     <RepositorySources title="领域仓库线索" repositories={artifact.repositories ?? []} />
     {reading && reading.status !== "no_local_repository" && <details className="rf-source">
       <summary>论文与代码核对（{reading.files.length} 个文件）</summary>

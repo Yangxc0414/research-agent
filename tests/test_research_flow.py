@@ -455,6 +455,36 @@ for cell in plan['cells']:
         self.assertEqual(len(context[0]["text"]), 210000)
         self.assertEqual(coverage["omitted_refs"], [])
 
+    def test_m1_preserves_grounded_problems_and_pdf_quote_locations(self):
+        original = "The test selection policy\nmisses some review-time changes."
+        literature = {"hits": [{"source_id": "P1", "title": "Review", "full_text": True}],
+                      "documents": [{"source_id": "P1", "sections": [
+                          {"name": "Methods", "page": 2, "text": "The study examines review history."},
+                          {"name": "Discussion", "page": 5, "text": original},
+                      ]}]}
+        card = {"problem_stage": "test selection",
+                "stage_card": {"purpose": "Select relevant tests", "inputs": ["code changes"],
+                               "outputs": ["test subset"], "constraints": ["review budget"]}}
+        problems = [
+            dict(card, statement="Incorrect source", quotes=[{"ref": "P9-FULL", "quote": original}]),
+            dict(card, statement="Changed wording", quotes=[
+                {"ref": "P1-FULL", "quote": original.replace("misses", "includes")}]),
+            dict(card, statement="Which review changes are missed?", quotes=[
+                {"ref": "P1-FULL", "quote": original.replace("\n", " ")}]),
+        ]
+        with mock.patch.object(self.service, "_retrieve", return_value=literature):
+            with mock.patch.object(self.model, "complete", return_value=json.dumps({"problems": problems})):
+                state = self.create()
+        self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation", state["stages"][0]["error"])
+        frame = self.artifact(state, "problem")["frame"]
+        self.assertEqual([row["statement"] for row in frame["problem_space"]["problems"]],
+                         ["Which review changes are missed?"])
+        self.assertEqual(frame["reading_coverage"]["rejected_problem_citations"], 2)
+        context, _ = _source_context(literature, whole_papers=True)
+        span = _quote_spans(problems[-1]["quotes"], context, "MODEL-")[0]
+        self.assertEqual((span["text"], span["page"]), (original, 5))
+        self.assertEqual(context[0]["text"][span["text_start"]:][:len(original)], original)
+
 
 if __name__ == "__main__":
     unittest.main()
