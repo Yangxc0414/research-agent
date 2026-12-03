@@ -3,11 +3,15 @@ import type { ReactNode } from "react";
 import type { Card } from "../domain/types";
 import { runtimeUrl } from "../adapters/runtimeApi";
 import { experimentApproveCommands, protocolFreezeCommand } from "../domain/gateCommands";
-import { claimSignatureLabel } from "../domain/claimSignature";
+import { gateIdForCard } from "../domain/gateContracts";
+import { claimSignatureIsVerified, claimSignatureLabel } from "../domain/claimSignature";
+import { canUseTeachingControls, runtimeAvailable } from "../domain/capabilities";
+import { runtimeRunState } from "../domain/runtimeSnapshot";
 import { selectCurrentTask, useWorkspaceStore } from "../state/workspaceStore";
 import { usePreviewStore } from "../state/previewStore";
 import { HumanGateCommand } from "./HumanGateCommand";
 import { Icon } from "./Icon";
+import { RuntimeHistory } from "./RuntimeHistory";
 
 function failureSuggestion(
   errorType: string,
@@ -152,9 +156,16 @@ export function ArtifactCard({ card }: { card: Card }) {
 
   if (card.type === "protocol") {
     const frozen = task?.protocolFrozen ?? false;
+    // The frozen state must follow the task's replay basis: a real run's
+    // protocol card is a real frozen artifact, not "演示已推进" (design/137's
+    // mislabeling class), and a genuinely frozen protocol is not 待人工冻结.
+    const realBasis = task?.replay?.basis === "real" || task?.replay?.basis === "fixture";
     return (
       <article className="artifact">
-        <CardHead label="PROTOCOL / S4" meta={frozen ? "DRAFT · 演示已推进" : "DRAFT"} />
+        <CardHead
+          label="PROTOCOL / S4"
+          meta={frozen ? (realBasis ? "FROZEN · 真实产物" : "FROZEN · 演示推进") : "DRAFT"}
+        />
         <p className="artifact-lede">{card.hypothesis}</p>
         <dl className="artifact-kv">
           <dt>Baseline</dt>
@@ -166,10 +177,21 @@ export function ArtifactCard({ card }: { card: Card }) {
           <dt>对照</dt>
           <dd>{card.controls.join(" · ")}</dd>
         </dl>
-        <div className="artifact-status-row">
-          <span className="badge warn">待人工冻结</span>
-          <span>G2 由人工在终端冻结；冻结后不得改写主指标、对照与 seeds</span>
-        </div>
+        {frozen ? (
+          <div className="artifact-status-row">
+            <span className="badge ok">已冻结</span>
+            <span>
+              {realBasis
+                ? "G2 已通过（真实产物，capsule 绑定 protocol sha256）；主指标、对照与 seeds 不得改写"
+                : "G2 已按演示推进冻结；主指标、对照与 seeds 不得改写，改协议须重新走 G2"}
+            </span>
+          </div>
+        ) : (
+          <div className="artifact-status-row">
+            <span className="badge warn">待人工冻结</span>
+            <span>G2 由人工在终端冻结；冻结后不得改写主指标、对照与 seeds</span>
+          </div>
+        )}
         <Actions>
           <ActionButton variant="primary" onClick={() => setGateRevealed((open) => !open)} disabled={autoBusy}>
             {gateRevealed ? "收起 G2 命令" : "G2 人工冻结命令"}
@@ -194,22 +216,27 @@ export function ArtifactCard({ card }: { card: Card }) {
   if (card.type === "run") {
     const claim = task?.evidence.find((item) => item.kind === "claim");
     const claimLabel = claimSignatureLabel(claim);
-    const delta = card.mean - card.baseline;
+    // Round to a readable precision: raw float subtraction leaks long tails
+    // like "+0.21200000000000002" into a demo card. A null baseline means the
+    // run compares two groups rather than beating a baseline, so there is no
+    // honest delta to print.
+    const delta = card.baseline == null ? null : Number((card.mean - card.baseline).toFixed(4));
+    const unit = card.unit ? <small> {card.unit}</small> : null;
     return (
       <article className="artifact">
         <CardHead label={`RUN / ${card.id}`} meta="EA SEALED" />
         <div className="metric-grid">
           <div>
-            <span>MEAN T80</span>
-            <b>{card.mean}<small> h</small></b>
+            <span title={card.metric}>MEAN · {card.metric}</span>
+            <b>{card.mean}{unit}</b>
           </div>
           <div>
             <span>BASELINE</span>
-            <b>{card.baseline}<small> h</small></b>
+            <b>{card.baseline == null ? "—" : card.baseline}{card.baseline == null ? null : unit}</b>
           </div>
           <div className="metric-delta">
             <span>DELTA</span>
-            <b>+{delta}<small> h</small></b>
+            <b>{delta == null ? "—" : `+${delta}`}{delta == null ? null : unit}</b>
           </div>
         </div>
         <dl className="artifact-kv compact">
@@ -222,10 +249,12 @@ export function ArtifactCard({ card }: { card: Card }) {
           <dt>Claim</dt>
           <dd>{claimLabel.short}</dd>
         </dl>
-        <p className="artifact-note">数值是演示数据，仅用于展示 EA → claim 的边界，不作为真实材料实验结论。</p>
+        <p className="artifact-note">
+          {card.note ?? "数值是演示数据，仅用于展示 EA → claim 的边界，不作为真实材料实验结论。"}
+        </p>
         <Actions>
           <ActionButton onClick={() => actions.setContextTab("evidence")}>查看 EA</ActionButton>
-          <ActionButton variant="primary" onClick={actions.signClaim}>
+          <ActionButton variant="primary" onClick={actions.openClaimGate}>
             {claimLabel.state === "unsigned" || claimLabel.state === "missing"
               ? "签署 claim · 人工门"
               : "查看 claim 签署来源"}
@@ -238,10 +267,45 @@ export function ArtifactCard({ card }: { card: Card }) {
   if (card.type === "gate") {
     const claim = task?.evidence.find((item) => item.kind === "claim");
     const claimLabel = claimSignatureLabel(claim);
-    const passed = claimLabel.state === "signed-cli" || claimLabel.state === "signed-import";
+    const passed = claimSignatureIsVerified(claim);
+    // Each gate card routes to ITS OWN human gate. Every card used to open the
+    // claim panel — a G1 card asking the viewer to "签署 claim" contradicted the
+    // backend, where G1 converges candidates and S5b signs claims.
+    const dialogGate = gateIdForCard(card.gate);
+    const isClaimGate = dialogGate === "S5b" || dialogGate === null;
+    const openOwnGate = () => {
+      if (dialogGate && dialogGate !== "S5b") actions.openGateDialog(dialogGate);
+      else actions.openClaimGate();
+    };
+    const primaryLabel = isClaimGate
+      ? claimLabel.state === "unsigned" || claimLabel.state === "missing"
+        ? "签署 claim · 人工门"
+        : "查看 claim 签署来源"
+      : dialogGate === "G1"
+        ? "G1 收敛候选 · 人工门"
+        : dialogGate === "G2"
+          ? "G2 冻结协议 · 人工门"
+          : "G5 闭合签署 · 人工门";
+    // The body must follow the card's own narrative (card.reason), not the claim
+    // status: a teaching S5b card above a sealed EA used to print "还没有 claim
+    // draft；先跑出 RunCapsule / EA" — contradicting the very message above it.
+    const gateStatusLabels: Record<string, string> = {
+      needs_human: "待人签",
+      blocked: "阻塞",
+      pass: "PASS",
+      not_started: "未开始"
+    };
+    const bodyText = claimLabel.demo
+      ? claimLabel.detail
+      : (card.reason ?? claimLabel.detail);
+    const metaText = claimLabel.demo
+      ? claimLabel.badge
+      : claim
+        ? claimLabel.badge
+        : (gateStatusLabels[card.status] ?? claimLabel.badge);
     return (
       <article className={`artifact gate-card${passed ? " is-pass" : ""}${claimLabel.demo ? " is-demo" : ""}`}>
-        <CardHead label={card.gate} meta={claimLabel.badge} />
+        <CardHead label={card.gate} meta={metaText} />
         <div className="gate-title">
           <span className="gate-icon">
             <Icon name={passed ? "check" : "lock"} size={16} />
@@ -254,14 +318,12 @@ export function ArtifactCard({ card }: { card: Card }) {
                   ? "claim 已签署（来源见证据面板）"
                   : card.title}
             </b>
-            <p>{claimLabel.detail}</p>
+            <p>{bodyText}</p>
           </div>
         </div>
         <Actions>
-          <ActionButton variant="primary" onClick={actions.signClaim}>
-            {claimLabel.state === "unsigned" || claimLabel.state === "missing"
-              ? "签署 claim · 人工门"
-              : "查看 claim 签署来源"}
+          <ActionButton variant="primary" onClick={openOwnGate}>
+            {primaryLabel}
           </ActionButton>
           <ActionButton onClick={() => actions.setContextTab("evidence")}>查看证据链</ActionButton>
         </Actions>
@@ -273,9 +335,11 @@ export function ArtifactCard({ card }: { card: Card }) {
     const candidate =
       task?.evolution.candidate?.id === card.candidate.id ? task.evolution.candidate : card.candidate;
     const status = candidate.status;
+    const canEdit = canUseTeachingControls(task) && task.access !== "read_only"
+      && task.evolution.candidate?.id === candidate.id;
     return (
       <article className="artifact evolution-card">
-        <CardHead label={`EVOLUTION / ${candidate.id}`} meta={status.toUpperCase()} />
+        <CardHead label={`教学候选 / ${candidate.id}`} meta={status.toUpperCase()} />
         <div className="evolution-target">
           <span>TARGET</span>
           <b>{candidate.target}</b>
@@ -297,19 +361,19 @@ export function ArtifactCard({ card }: { card: Card }) {
         </dl>
         <p className="artifact-note">不可写层：claim / evidence / gate / rubric / export / signature。候选只能改策略参数。</p>
         <Actions>
-          {status === "pending" && (
+          {canEdit && status === "pending" && (
             <>
               <ActionButton variant="primary" onClick={actions.approveCandidate}>
-                批准候选
+                演练批准候选
               </ActionButton>
               <ActionButton variant="danger" onClick={actions.rejectCandidate}>
-                拒绝并保留负结果
+                演练拒绝候选
               </ActionButton>
             </>
           )}
-          {status === "active" && (
+          {canEdit && status === "active" && (
             <ActionButton variant="danger" onClick={actions.rollbackHarness}>
-              撤销租约并回滚
+              演练撤销并回滚
             </ActionButton>
           )}
           <ActionButton onClick={() => actions.setContextTab("evolution")}>查看自进化</ActionButton>
@@ -447,8 +511,15 @@ export function ArtifactCard({ card }: { card: Card }) {
 
   if (card.type === "runtime-run") {
     const taskFailed = card.status === "failed" || card.taskStatus === "failed";
-    const taskNeedsHuman = !taskFailed && card.status === "completed" && card.taskStatus === "needs_human";
-    const statusTone = taskFailed ? "bad" : taskNeedsHuman ? "warn" : card.status === "completed" ? "ok" : "warn";
+    const runState = runtimeRunState(card);
+    const frontierReview = card.frontierReview;
+    const methodReceipt = card.artifacts.find((item) => /(?:^|\/)method-stage-receipts\.json$/.test(item.path))
+      ?? card.artifacts.find((item) => /(?:^|\/)method-context\.json$/.test(item.path));
+    const statusTone = taskFailed || runState === "BLOCKED" ? "bad" : runState === "COMPLETED" ? "ok" : "warn";
+    const statusLabel: Record<string, string> = {
+      FAILED: "运行失败", BLOCKED: "流程受阻", QUEUED: "等待运行", RUNNING: "运行中",
+      "NEEDS HUMAN": "待人工决定", "NEEDS EVIDENCE": "待补证据", COMPLETED: "已完成"
+    };
     const packages = card.evidencePackages ?? [];
     const readyPackages = packages.filter((item) => item.status === "ready").length;
     const actionPackages = packages.filter((item) =>
@@ -473,41 +544,58 @@ export function ArtifactCard({ card }: { card: Card }) {
           : card.fixtureMode
             ? "fixture（不可引用）"
             : "runtime";
+    const loadArtifact = async (artifact: { path: string; url: string }) => {
+      const response = await fetch(runtimeUrl(artifact.url));
+      if (!response.ok) throw new Error(String(response.status));
+      const blob = await response.blob();
+      const name = artifact.path.split("/").pop() || "artifact";
+      const extension = name.split(".").pop()?.toLowerCase() ?? "";
+      const type = extension === "md"
+        ? "text/markdown"
+        : extension === "json"
+          ? "application/json"
+          : extension === "svg"
+            ? "image/svg+xml"
+            : "text/plain";
+      return { blob: new File([blob], name, { type }), name };
+    };
     const openArtifact = async (artifact: { path: string; url: string }) => {
       try {
-        const response = await fetch(runtimeUrl(artifact.url));
-        if (!response.ok) throw new Error(String(response.status));
-        const blob = await response.blob();
-        const name = artifact.path.split("/").pop() || "artifact";
-        const extension = name.split(".").pop()?.toLowerCase() ?? "";
-        const type = extension === "md"
-          ? "text/markdown"
-          : extension === "json"
-            ? "application/json"
-            : extension === "svg"
-              ? "image/svg+xml"
-              : "text/plain";
-        usePreviewStore.getState().addFile(new File([blob], name, { type }), artifact.path);
+        const file = await loadArtifact(artifact);
+        usePreviewStore.getState().addFile(file.blob, artifact.path, { taskId: task?.id });
       } catch {
         actions.notify("产物预览失败；可直接打开链接或在本地 job 目录查看");
       }
     };
+    const saveArtifact = async (artifact: { path: string; url: string }) => {
+      try {
+        const file = await loadArtifact(artifact);
+        const url = URL.createObjectURL(file.blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = file.name;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+        actions.notify(`已开始下载 ${file.name}`);
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        actions.notify("产物保存失败；可直接打开链接或在本地 job 目录查看");
+      }
+    };
     return (
       <article className="artifact tool-card">
-        <CardHead label="LOCAL API / RUNTIME" meta={taskFailed ? "FAILED" : taskNeedsHuman ? "NEEDS HUMAN" : card.status.toUpperCase()} />
+        <CardHead label="LOCAL API / RUNTIME" meta={runState} />
         <div className="tool-head">
           <span className="tool-server"><Icon name="terminal" size={14} />local runtime</span>
           <code>{card.jobId || "queued"}</code>
         </div>
         <dl className="artifact-kv compact">
-          <dt>Status</dt>
-          <dd><span className={`badge ${statusTone}`}>{taskFailed ? "failed" : taskNeedsHuman ? "needs human" : card.status}</span></dd>
+          <dt>研究状态</dt>
+          <dd><span className={`badge ${statusTone}`}>{statusLabel[runState]}</span></dd>
           <dt>Source</dt>
           <dd>{sourceLabel}</dd>
           <dt>Task</dt>
           <dd>{card.taskType ?? "—"}{card.route ? ` → ${card.route}` : ""}</dd>
-          <dt>Task status</dt>
-          <dd>{card.taskStatus ?? "—"}</dd>
           <dt>Flow</dt>
           <dd>{card.flowMode ?? "—"}{card.stoppedAt ? ` · stopped at ${card.stoppedAt}` : ""}</dd>
           <dt>Run</dt>
@@ -518,6 +606,43 @@ export function ArtifactCard({ card }: { card: Card }) {
           <dd>{card.stage ?? "—"} · {card.events} events</dd>
           <dt>Provenance</dt>
           <dd>{provenanceLabel}</dd>
+          {card.methodId !== undefined && <>
+            <dt>运行声明的方法</dt>
+            <dd>{card.methodId || "未声明"}{methodReceipt && <>{" · "}
+              <a href={runtimeUrl(methodReceipt.url)} target="_blank" rel="noopener noreferrer">查看方法回执</a>
+            </>}</dd>
+          </>}
+          {card.frontierSelection && <>
+            <dt>采用的选题</dt>
+            <dd>{card.frontierSelection.title} · {card.frontierSelection.method_id}
+              {card.frontierSelection.fixture_mode && " · 固定样本"}{" "}
+              <a href={runtimeUrl(`/api/runs/${encodeURIComponent(card.jobId)}/artifacts/${encodeURIComponent(card.frontierSelection.artifact)}`)}
+                target="_blank" rel="noreferrer">查看评估回执</a>
+            </dd>
+            <dt>候选查新</dt>
+            <dd>{!frontierReview ? (taskFailed ? "运行中断，暂无查新回执" : card.status === "completed" ? "暂无查新回执" : "等待查新")
+              : frontierReview.status === "not_reached"
+                ? `未进入查新${frontierReview.stopped_at ? ` · 停在 ${frontierReview.stopped_at}` : ""}`
+                : <>
+                  {frontierReview.status === "found" ? `新增 ${frontierReview.hit_count} 条线索，${frontierReview.full_text_hits} 条有正文片段`
+                    : frontierReview.status === "search_failed" ? "本次查新未能读取资料" : "当前语料暂无新增近邻线索"}
+                  <details className="frontier-run-review">
+                    <summary>检索范围与线索</summary>
+                    <p>语料 {provenanceLabel} · 台账已有 {frontierReview.known_neighbours} 个近邻</p>
+                    {!!frontierReview.off_topic_sources && <p>{frontierReview.off_topic_sources} 条未通过主题匹配</p>}
+                    <p>{frontierReview.query}</p>
+                    {!!frontierReview.hits?.length && <ul>{frontierReview.hits.map((hit, index) => (
+                      <li key={`${hit.url}-${index}`}>{/^https:\/\//i.test(hit.url)
+                        ? <a href={hit.url} target="_blank" rel="noreferrer">{hit.title}</a>
+                        : hit.title}
+                        {" · "}{hit.full_text ? "有正文片段" : "书目信息或摘要"}{hit.fixture ? " · 固定样本" : ""}
+                      </li>
+                    ))}</ul>}
+                    <a href={runtimeUrl(`/api/runs/${encodeURIComponent(card.jobId)}/artifacts/${encodeURIComponent(frontierReview.artifact)}`)}
+                      target="_blank" rel="noreferrer">查看查新回执 JSON</a>
+                  </details>
+                </>}</dd>
+          </>}
           <dt>Evidence packages</dt>
           <dd>
             {packages.length
@@ -526,21 +651,7 @@ export function ArtifactCard({ card }: { card: Card }) {
           </dd>
         </dl>
         {card.lastEvent && <p className="artifact-note">最近事件：{card.lastEvent}</p>}
-        {card.eventLog && card.eventLog.length > 0 && (
-          <details className="runtime-events">
-            <summary>
-              事件流 · {card.eventLog.length} 条
-              <span>打开查看阶段边界</span>
-            </summary>
-            {card.eventLog.slice(-10).map((event) => (
-              <div className="runtime-event-row" key={event.seq}>
-                <code>#{event.seq}</code>
-                <span>{event.stage ?? event.type}</span>
-                <em>{event.message}</em>
-              </div>
-            ))}
-          </details>
-        )}
+        <RuntimeHistory card={card} onPreview={openArtifact} />
         {card.warnings.length > 0 && <p className="artifact-note">{card.warnings.slice(0, 4).join(" · ")}</p>}
         {card.error && !card.failure && <p className="artifact-note">{card.error}</p>}
         {card.failure && (
@@ -639,6 +750,9 @@ export function ArtifactCard({ card }: { card: Card }) {
             以文件中的 blockers 为准，不保证期刊录用）。
           </p>
         )}
+        {runtimeAvailable && card.jobId && <Actions>
+          <ActionButton onClick={() => actions.openSettings("lineage", card.jobId)}>查看本次运行沿袭</ActionButton>
+        </Actions>}
         {card.artifacts.length > 0 ? (
           <ul className="source-list">
             {card.artifacts.map((artifact, index) => (
@@ -646,6 +760,7 @@ export function ArtifactCard({ card }: { card: Card }) {
                 <span className="source-index">{String(index + 1).padStart(2, "0")}</span>
                 <a href={runtimeUrl(artifact.url)} target="_blank" rel="noopener noreferrer">{artifact.path}</a>
                 <small>{artifact.kind} · {Math.round(artifact.size / 1024)} KB</small>
+                <button type="button" className="artifact-preview-btn" onClick={() => void saveArtifact(artifact)}>保存到本地</button>
                 {(artifact.kind === "text" || artifact.kind === "data" || artifact.kind === "figure") && (
                   <button type="button" className="artifact-preview-btn" onClick={() => void openArtifact(artifact)}>
                     预览
@@ -671,7 +786,7 @@ export function ArtifactCard({ card }: { card: Card }) {
   const status = liveCall?.status ?? card.status;
   return (
     <article className="artifact tool-card">
-      <CardHead label="TOOL CALL / MCP" meta={status.toUpperCase()} />
+      <CardHead label="教学工具提议 / MCP" meta={status.toUpperCase()} />
       <div className="tool-head">
         <span className="tool-server">
           <Icon name="terminal" size={14} />
@@ -692,9 +807,9 @@ export function ArtifactCard({ card }: { card: Card }) {
         )}
       </dl>
       <Actions>
-        {status === "proposed" && (
+        {canUseTeachingControls(task) && status === "proposed" && (
           <ActionButton variant="primary" onClick={() => actions.openOverlay("pluginsOpen")}>
-            处理审批
+            查看教学审批
           </ActionButton>
         )}
         {status !== "proposed" && <span className="tool-outcome">状态：{status}</span>}

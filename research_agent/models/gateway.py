@@ -10,6 +10,7 @@ import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..ports import ModelPort
+from ..storage import sha256_bytes
 from .store import GatewayStore, SessionKeyStore
 from .types import (
     KEYLESS_PROVIDER_KINDS,
@@ -25,9 +26,9 @@ ANTHROPIC_VERSION = "2023-06-01"
 EFFORT_BUDGET = {"minimal": 1024, "low": 1024, "medium": 4096, "high": 8192, "max": 16384}
 
 
-def _messages_for_anthropic(messages: List[Dict[str, str]]) -> Tuple[str, List[Dict[str, str]]]:
+def _messages_for_anthropic(messages: List[Dict[str, Any]]) -> Tuple[str, List[Dict[str, Any]]]:
     system_parts: List[str] = []
-    kept: List[Dict[str, str]] = []
+    kept: List[Dict[str, Any]] = []
     for message in messages:
         role = str(message.get("role", "user"))
         content = str(message.get("content", ""))
@@ -134,7 +135,7 @@ class ModelGateway:
         self,
         profile: ModelProfile,
         provider: ProviderConfig,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         max_tokens_override: Optional[int],
         json_mode_override: Optional[bool],
     ) -> Tuple[Dict[str, Any], Dict[str, Any], bool]:
@@ -157,19 +158,24 @@ class ModelGateway:
         json_mode = profile.json_mode if json_mode_override is None else bool(json_mode_override)
 
         if provider.kind == "anthropic":
+            if any(isinstance(item.get("content"), list) for item in messages):
+                raise ModelConfigError("anthropic image content blocks are not supported by this gateway")
             system, kept = _messages_for_anthropic(messages)
             body["messages"] = kept
             if system:
                 body["system"] = system
         else:
+            if any(isinstance(item.get("content"), list) for item in messages) and not profile.vision_supported:
+                raise ModelConfigError("profile does not declare vision_supported for multimodal content")
             body["messages"] = [
-                {"role": str(item.get("role", "user")), "content": str(item.get("content", ""))}
+                {"role": str(item.get("role", "user")), "content": item.get("content", "")}
                 for item in messages
             ]
 
         if thinking.mode == "off":
-            for key in ("reasoning_effort", "thinking"):
-                body.pop(key, None)
+            body.pop("reasoning_effort", None)
+            if "thinking" not in (profile.extra_body or {}):
+                body.pop("thinking", None)
             body["max_tokens"] = requested_tokens
             if profile.temperature is not None:
                 body["temperature"] = profile.temperature
@@ -233,6 +239,7 @@ class ModelGateway:
         payload: Optional[Dict[str, Any]],
         provider_id: str,
         secret: str,
+        receipt: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
         last: Optional[ModelCallError] = None
@@ -240,13 +247,19 @@ class ModelGateway:
             request = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    raw = response.read().decode("utf-8", errors="replace")
+                    raw_bytes = response.read()
+                    raw = raw_bytes.decode("utf-8", errors="replace")
+                if receipt is not None:
+                    receipt["response_sha256"] = sha256_bytes(raw_bytes)
                 value = json.loads(raw)
                 if not isinstance(value, dict):
                     raise ModelCallError("provider returned a non-object JSON response", provider=provider_id)
                 return value
             except urllib.error.HTTPError as exc:
-                raw = exc.read(4096).decode("utf-8", errors="replace")
+                raw_bytes = exc.read(4096)
+                raw = raw_bytes.decode("utf-8", errors="replace")
+                if receipt is not None:
+                    receipt["response_sha256"] = sha256_bytes(raw_bytes)
                 try:
                     parsed = json.loads(raw)
                 except ValueError:
@@ -288,7 +301,7 @@ class ModelGateway:
     def complete(
         self,
         profile_id: str,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         max_tokens_override: Optional[int] = None,
         json_mode_override: Optional[bool] = None,
         host_module: str = "",
@@ -321,7 +334,7 @@ class ModelGateway:
     def _complete(
         self,
         profile_id: str,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         max_tokens_override: Optional[int] = None,
         json_mode_override: Optional[bool] = None,
         host_module: str = "",
@@ -344,6 +357,8 @@ class ModelGateway:
         )
         path = "/messages" if provider.kind == "anthropic" else "/chat/completions"
         started = time.monotonic()
+        request_sha256 = sha256_bytes(json.dumps(body, ensure_ascii=False).encode("utf-8"))
+        call_receipt: Dict[str, Any] = {"request_sha256": request_sha256}
         data = self._request_json(
             "POST",
             self._url(provider, path),
@@ -351,6 +366,7 @@ class ModelGateway:
             body,
             provider.provider_id,
             key,
+            receipt=call_receipt,
         )
         latency_ms = int((time.monotonic() - started) * 1000)
         if provider.kind == "anthropic":
@@ -368,7 +384,21 @@ class ModelGateway:
             finish = str(choices[0].get("finish_reason", "")) if choices else ""
             request_id = str(data.get("id", ""))
         if not text:
-            raise ModelCallError("provider returned no text content", provider=provider.provider_id)
+            # An empty message is almost always a token-budget problem on reasoning models
+            # (all completion tokens spent on reasoning, content never emitted). Say which
+            # finish_reason and whether the budget was hit, instead of a bare "no content".
+            usage = _usage_ints(data.get("usage"))
+            completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+            detail = "finish_reason=%s" % (finish or "unknown")
+            if finish == "length" or (completion and completion >= profile.max_tokens):
+                detail += ", completion_tokens=%d >= max_tokens=%d (raise the profile budget)" % (
+                    completion,
+                    profile.max_tokens,
+                )
+            raise ModelCallError(
+                "provider returned no text content (%s)" % detail,
+                provider=provider.provider_id,
+            )
         return ModelResponse(
             text=text,
             provider_id=provider.provider_id,
@@ -379,13 +409,15 @@ class ModelGateway:
             request_id=request_id,
             finish_reason=finish,
             json_mode_applied=json_mode_applied,
+            request_sha256=request_sha256,
+            response_sha256=str(call_receipt.get("response_sha256") or ""),
         )
 
     def _complete_host(
         self,
         profile: ModelProfile,
         provider: ProviderConfig,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         json_mode_override: Optional[bool],
         host_module: str = "",
         host_purpose: str = "",
@@ -473,7 +505,7 @@ class GatewayModelPort(ModelPort):
         self.provider_kind = str(gateway.store.provider(profile.provider_id).kind)
         self.model_name = str(profile.model)
 
-    def complete(self, messages: List[Dict[str, str]], json_mode: bool = True) -> str:
+    def complete(self, messages: List[Dict[str, Any]], json_mode: bool = True) -> str:
         return self.gateway.complete(
             self.profile_id, messages, json_mode_override=bool(json_mode)
         ).text

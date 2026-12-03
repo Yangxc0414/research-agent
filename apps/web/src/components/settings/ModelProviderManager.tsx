@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFormatLabel, syncProfileToRuntime, syncProviderToRuntime } from "../../adapters/modelRuntime";
+import { describeRuntimeError, runtimeAvailable } from "../../domain/capabilities";
 import { matchModelPreset } from "../../domain/modelCatalog";
 import type { ModelPreset } from "../../domain/modelCatalog";
 import type { ModelProfile } from "../../domain/types";
@@ -7,6 +8,8 @@ import { useAllModelProfiles, useModelRegistryStore } from "../../state/modelSto
 import type { ModelProviderEntry } from "../../state/modelStore";
 import { useWorkspaceStore } from "../../state/workspaceStore";
 import { Icon } from "../Icon";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { useDialogFocus } from "../useDialogFocus";
 
 type ProviderDraft = Omit<ModelProviderEntry, "builtin">;
 
@@ -45,7 +48,7 @@ function toDraft(provider: ModelProviderEntry): ProviderDraft {
   };
 }
 
-export function ModelProviderManager() {
+export function ModelProviderManager({ onRuntimeChanged }: { onRuntimeChanged: () => void }) {
   const providers = useModelRegistryStore((state) => state.providers);
   const addProvider = useModelRegistryStore((state) => state.addProvider);
   const updateProvider = useModelRegistryStore((state) => state.updateProvider);
@@ -57,9 +60,13 @@ export function ModelProviderManager() {
   const [selectedId, setSelectedId] = useState(providers[0]?.id ?? "");
   const selected = providers.find((item) => item.id === selectedId) ?? null;
   const [draft, setDraft] = useState<ProviderDraft>(() => (selected ? toDraft(selected) : emptyDraft()));
-  const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState("");
+  const [result, setResult] = useState("");
   const [addOpen, setAddOpen] = useState(false);
+  const [deleteProfile, setDeleteProfile] = useState<ModelProfile | null>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const modelIdRef = useRef<HTMLInputElement>(null);
+  useDialogFocus(dialogRef, modelIdRef, addOpen);
   const [modelDraft, setModelDraft] = useState(() => ({
     modelId: "",
     label: "",
@@ -77,17 +84,7 @@ export function ModelProviderManager() {
   useEffect(() => {
     if (!selected) return;
     setDraft(toDraft(selected));
-    setApiKey("");
   }, [selectedId]);
-
-  useEffect(() => {
-    if (!addOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setAddOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addOpen]);
 
   const providerProfiles = useMemo(
     () => allProfiles.filter((profile) => profile.providerId === selectedId),
@@ -97,7 +94,10 @@ export function ModelProviderManager() {
   const choosePreset = (value: string) => {
     const preset = matchModelPreset(value);
     setMatched(preset);
-    if (!preset) return;
+    if (!preset) {
+      setModelDraft((current) => ({ ...current, modelId: value }));
+      return;
+    }
     setModelDraft((current) => ({
       ...current,
       modelId: value,
@@ -119,6 +119,7 @@ export function ModelProviderManager() {
       return;
     }
     setBusy("provider");
+    setResult("");
     try {
       let id = selectedId;
       if (selectedId === NEW_PROVIDER) {
@@ -127,18 +128,42 @@ export function ModelProviderManager() {
       } else if (selected && !selected.builtin) {
         updateProvider(selected.id, draft);
       }
-      try {
-        await syncProviderToRuntime(
-          { ...draft, id, builtin: false },
-          providerProfiles.map((profile) => profile.modelId ?? profile.name),
-          apiKey
-        );
-        actions.notify(apiKey ? "供应商已保存并写入本地 runtime（密钥仅会话内存）" : "供应商已保存并写入本地 runtime");
-      } catch {
-        actions.notify("供应商已保存到本地；runtime 离线或未接受该配置");
+      if (!runtimeAvailable) {
+        setResult("供应商已保存到此浏览器的模型目录。");
+      } else {
+        try {
+          await syncProviderToRuntime(
+            { ...draft, id, builtin: false },
+            providerProfiles.map((profile) => profile.modelId ?? profile.name)
+          );
+          setResult("供应商已同步到运行服务。下一步添加模型档案。");
+        } catch (error) {
+          setResult(describeRuntimeError(error, "供应商已保存在浏览器，同步到运行服务失败"));
+        } finally {
+          onRuntimeChanged();
+        }
       }
-      setApiKey("");
     } finally {
+      setBusy("");
+    }
+  };
+
+  const syncModel = async (provider: ModelProviderEntry, profile: ModelProfile) => {
+    if (!runtimeAvailable) {
+      setResult(`「${profile.name}」已加入此浏览器的模型目录。`);
+      return;
+    }
+    setBusy("model");
+    setResult("");
+    try {
+      const models = [...new Set([...providerProfiles, profile].map((item) => item.modelId ?? item.name))];
+      await syncProviderToRuntime(provider, models);
+      await syncProfileToRuntime(profile);
+      setResult(`「${profile.name}」已同步到运行服务，可在下方绑定研究阶段。`);
+    } catch (error) {
+      setResult(describeRuntimeError(error, `「${profile.name}」已保存在浏览器，同步到运行服务失败`));
+    } finally {
+      onRuntimeChanged();
       setBusy("");
     }
   };
@@ -183,16 +208,7 @@ export function ModelProviderManager() {
       custom: true
     };
     addProfile(profile);
-    setBusy("model");
-    try {
-      await syncProviderToRuntime(selected, providerProfiles.map((item) => item.modelId ?? item.name).concat(profile.modelId ?? profile.name), apiKey);
-      await syncProfileToRuntime(profile);
-      actions.notify(`${profile.name} 已加入模型列表并写入本地 runtime`);
-    } catch {
-      actions.notify(`${profile.name} 已加入本地模型列表；runtime 离线或未接受该配置`);
-    } finally {
-      setBusy("");
-    }
+    await syncModel(selected, profile);
     setAddOpen(false);
   };
 
@@ -216,10 +232,11 @@ export function ModelProviderManager() {
             <h2>模型供应商</h2>
             <p>管理 Base URL、API 格式与模型目录；输入模型 ID 会自动匹配上下文/输出/推理参数。</p>
           </div>
-          <button type="button" className="settings-btn primary" onClick={() => { setSelectedId(NEW_PROVIDER); setDraft(emptyDraft()); }}>
+          <button type="button" className="settings-btn primary" disabled={Boolean(busy)} onClick={() => { setSelectedId(NEW_PROVIDER); setDraft(emptyDraft()); }}>
             <Icon name="plus" size={12} />添加供应商
           </button>
         </div>
+        {result && <p className="settings-note" role="status">{result}</p>}
         <div className="model-provider-grid">
           <div className="provider-list">
             {providers.map((provider) => {
@@ -228,6 +245,7 @@ export function ModelProviderManager() {
                 <button
                   key={provider.id}
                   type="button"
+                  disabled={Boolean(busy)}
                   className={`provider-row${provider.id === selectedId ? " is-on" : ""}`}
                   onClick={() => setSelectedId(provider.id)}
                 >
@@ -260,13 +278,12 @@ export function ModelProviderManager() {
                 </select>
               </label>
               <label className="field"><span>API Key 环境变量</span>
-                <input value={draft.apiKeyEnv} onChange={(event) => setDraft({ ...draft, apiKeyEnv: event.target.value })} spellCheck={false} />
+                <input value={draft.apiKeyEnv} disabled={Boolean(selected?.builtin)} onChange={(event) => setDraft({ ...draft, apiKeyEnv: event.target.value })} spellCheck={false} />
               </label>
             </div>
-            <label className="field"><span>API Key（仅本次会话 / runtime 内存）</span>
-              <input type="password" value={apiKey} placeholder={draft.apiKeyEnv} onChange={(event) => setApiKey(event.target.value)} autoComplete="off" />
-            </label>
-            <p className="settings-note">密钥不会写入 localStorage 或工作区导出；只有连接本地 runtime 时才会发送到会话内存。Responses 格式目前仅登记，runtime 网关仍走 Chat Completions。</p>
+            <p className="settings-note">{runtimeAvailable
+              ? "会话密钥在下方的运行服务绑定区管理。Responses 格式可登记到浏览器目录。"
+              : "公开演示将目录保存在此浏览器。"}</p>
             <div className="settings-actions">
               {selectedId !== NEW_PROVIDER && !selected?.builtin && (
                 <button type="button" className="settings-btn primary" onClick={() => void saveProvider()} disabled={busy === "provider"}>
@@ -279,7 +296,7 @@ export function ModelProviderManager() {
                 </button>
               )}
               {selected && (
-                <button type="button" className="settings-btn" onClick={() => setAddOpen(true)}>
+                <button type="button" className="settings-btn" disabled={Boolean(busy)} onClick={() => setAddOpen(true)}>
                   <Icon name="plus" size={12} />添加模型
                 </button>
               )}
@@ -295,8 +312,15 @@ export function ModelProviderManager() {
                     <small>{profile.modelId} · {Math.round(profile.contextWindow / 1000)}k ctx · {Math.round(profile.maxOutput / 1000)}k out</small>
                   </div>
                   <span className="settings-state" data-state={profile.kind === "unsupported" ? "draft" : "active"}>{profile.kind}</span>
+                  {profile.custom && selected && runtimeAvailable && (
+                    <button type="button" className="icon-button" disabled={Boolean(busy)} onClick={() => void syncModel(selected, profile)}
+                      aria-label={`同步 ${profile.name} 到运行服务`} title="同步到运行服务">
+                      <Icon name="refresh" size={11} />
+                    </button>
+                  )}
                   {profile.custom && (
-                    <button type="button" className="icon-button" onClick={() => removeProfile(profile.id)} aria-label={`删除 ${profile.name}`}>
+                    <button type="button" className="icon-button" onClick={() => setDeleteProfile(profile)}
+                      aria-label={`从浏览器目录移除 ${profile.name}`}>
                       <Icon name="trash" size={11} />
                     </button>
                   )}
@@ -309,14 +333,20 @@ export function ModelProviderManager() {
 
       {addOpen && selected && (
         <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setAddOpen(false); }}>
-          <section className="modal model-add-modal" role="dialog" aria-modal="true" aria-label="添加模型">
+          <section ref={dialogRef} className="modal model-add-modal" role="dialog" aria-modal="true" aria-label="添加模型"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              event.preventDefault();
+              setAddOpen(false);
+            }}>
             <header className="modal-head">
               <div><span className="eyebrow">MODEL / REGISTRY</span><h2>添加模型</h2></div>
               <button type="button" className="icon-button" onClick={() => setAddOpen(false)} aria-label="关闭添加模型"><Icon name="close" size={14} /></button>
             </header>
             <p className="modal-lede">输入模型 ID 会自动匹配已知参数；所有字段都可继续编辑。匹配不代表供应商端点已验证。</p>
             <label className="field"><span>模型 ID</span>
-              <input autoFocus value={modelDraft.modelId} spellCheck={false} placeholder="例如 glm-5.3-flash" onChange={(event) => choosePreset(event.target.value)} />
+              <input ref={modelIdRef} value={modelDraft.modelId} spellCheck={false} placeholder="例如 glm-5.3-flash" onChange={(event) => choosePreset(event.target.value)} />
             </label>
             {matched && (
               <div className="model-match-note">
@@ -378,6 +408,20 @@ export function ModelProviderManager() {
           </section>
         </div>
       )}
+      <ConfirmDialog
+        open={deleteProfile !== null}
+        eyebrow="DELETE / BROWSER CATALOG"
+        title={deleteProfile ? `从浏览器目录移除「${deleteProfile.name}」？` : "移除模型？"}
+        body="只移除当前浏览器中的自定义模型目录，不删除运行服务档案。若当前任务仍绑定该模型，浏览器可能回退到其他可用档案；运行服务绑定不会自动改变。"
+        confirmLabel="移除"
+        onConfirm={() => {
+          if (!deleteProfile) return;
+          removeProfile(deleteProfile.id);
+          setResult(`「${deleteProfile.name}」已从浏览器目录移除。`);
+          setDeleteProfile(null);
+        }}
+        onCancel={() => setDeleteProfile(null)}
+      />
     </>
   );
 }

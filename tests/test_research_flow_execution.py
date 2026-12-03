@@ -1,0 +1,472 @@
+"""Execution contract tests: only temporary repositories and controlled Python scripts."""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from research_agent.project import init_project, new_run_dir
+from research_agent.storage import write_json_atomic
+from research_agent import research_flow_execution as execution
+
+
+class ResearchFlowExecutionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        self.project = self.root / "project"
+        init_project(self.project)
+        self.run = new_run_dir(self.project)
+        self.run_id = self.run.name
+        self.repo = self.project / "inputs" / "repo"
+        self.repo.mkdir()
+        self.put("engine.py", """import json, os, pathlib, sys
+request = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+assert request['problem'] == 'controlled test'
+pathlib.Path('harness.json').write_text(pathlib.Path('harness-template.json').read_text(encoding='utf-8'), encoding='utf-8')
+print(os.environ.get('OPENAI_API_KEY', 'no-model-key'))
+""")
+        self.put("validate.py", """import json, os, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+(out / 'validation.json').write_text(json.dumps({'ok': True, 'model_key_present': 'OPENAI_API_KEY' in os.environ}), encoding='utf-8')
+print('validated')
+""")
+        self.put("experiment.py", """import json, os, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+plan = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))
+assert 'OPENAI_API_KEY' not in os.environ
+rows = [{'rq_id':'RQ-1','method':'baseline','dataset':'toy','condition':'default',
+         'metric':'score','unit':'ratio','seed':seed,'value':-0.25} for seed in plan['seeds']]
+(out / 'metrics.json').write_text(json.dumps({'rows':rows}), encoding='utf-8')
+print('experiment complete')
+""")
+        self.put("data.csv", "x,y\n1,2\n")
+        self.harness = {
+            "validation_command": [sys.executable, "validate.py", "{output_dir}"],
+            "experiment_command": [sys.executable, "experiment.py", "{output_dir}", "{experiment_plan}"],
+            "validation_outputs": ["validation.json"], "result_file": "metrics.json",
+            "methods": ["baseline"], "datasets": ["toy"], "metrics": [{"id": "score", "unit": "ratio"}],
+        }
+        self.save_harness()
+        self.config = {"backend": "command", "command": [sys.executable, "engine.py", "{task_file}"],
+                       "repository_path": "inputs/repo", "python": sys.executable, "timeout_seconds": 10}
+        self.task = {"problem": "controlled test", "solution": "read local data only"}
+        self.bindings = {"problem_sha256": "a" * 64, "nested": {"selected": [1, 2]}}
+        self.experiment_plan = {"seeds": [1, 2]}
+        self.experiment_plan["plan_sha256"] = execution._hash(self.experiment_plan)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, name, content):
+        with (self.repo / name).open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+
+    def save_harness(self):
+        write_json_atomic(self.repo / "harness-template.json", self.harness)
+
+    def prepare(self, purpose="validation", config=None):
+        bindings = self.bindings if purpose == "validation" else {
+            "experiment_plan_sha256": self.experiment_plan["plan_sha256"], "paper_sha256": "b" * 64}
+        task = dict(self.task)
+        if purpose == "confirmatory":
+            task["experiment_plan"] = self.experiment_plan
+        return execution.prepare_execution(self.project, self.run_id, purpose, config or self.config, bindings, task)
+
+    def execute(self, plan):
+        return execution.execute_prepared(self.project, self.run_id, plan["purpose"], plan["plan_sha256"], allow_execute=True)
+
+    def validated(self):
+        plan = self.prepare()
+        result = self.execute(plan)
+        self.assertTrue(result["verified"], result)
+        return plan, result
+
+    def test_prepare_and_ingest_never_launch_and_consent_is_required(self):
+        with patch.object(execution.subprocess, "Popen") as start:
+            plan = self.prepare()
+            self.assertEqual(plan["status"], "prepared")
+            self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+            with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "allow-execute"):
+                execution.execute_prepared(self.project, self.run_id, "validation", plan["plan_sha256"])
+            start.assert_not_called()
+        self.assertFalse((self.project / plan["paths"]["workspace"]).exists())
+        self.assertFalse((self.run / "research-session.json").exists())
+
+    def test_real_validation_and_confirmatory_negative_metrics(self):
+        original = execution._tree(self.repo)
+        _, validation = self.validated()
+        self.assertEqual(validation["bindings"], self.bindings)
+        self.assertEqual(validation["harness"]["methods"], ["baseline"])
+        plan = self.prepare("confirmatory")
+        result = self.execute(plan)
+        self.assertTrue(result["verified"], result)
+        self.assertEqual([row["value"] for row in result["metrics"]["rows"]], [-0.25, -0.25])
+        self.assertEqual(result["code_sha256"], validation["code_sha256"])
+        self.assertNotEqual(result["paths"]["output_dir"], validation["paths"]["output_dir"])
+        self.assertEqual(execution._tree(self.repo), original)
+        receipt = execution._json(self.project / result["paths"]["receipt"])
+        self.assertEqual(result["execution_sha256"], execution._unsigned(receipt, "execution_sha256"))
+        self.assertEqual([row["label"] for row in receipt["commands"]], ["confirmatory"])
+        self.assertFalse((self.run / "research-session.json").exists())
+        self.assertEqual(execution.ingest_prepared(self.project, self.run_id, "confirmatory"), result)
+
+    def test_static_validation_leaves_experiment_execution_to_confirmatory(self):
+        del self.harness["validation_command"]
+        del self.harness["validation_outputs"]
+        self.save_harness()
+        plan = self.prepare(config=dict(self.config, validation_mode="static"))
+        result = self.execute(plan)
+        self.assertTrue(result["verified"], result)
+        self.assertEqual(result["metrics"]["rows"], [])
+        self.assertEqual(result["static_checks"]["python_scripts_compiled"], ["experiment.py"])
+        self.assertFalse(result["static_checks"]["experiment_executed"])
+        receipt = execution._json(self.project / result["paths"]["receipt"])
+        self.assertEqual([row["label"] for row in receipt["commands"]], ["headless"])
+        self.assertEqual(set(receipt["outputs"]), {"static-check.json"})
+        formal = self.execute(self.prepare("confirmatory"))
+        self.assertTrue(formal["verified"], formal)
+        self.assertTrue(formal["metrics"]["rows"])
+
+    def test_static_validation_rejects_an_invalid_python_entry(self):
+        self.put("experiment.py", "def incomplete(")
+        result = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
+        self.assertFalse(result["verified"])
+        self.assertTrue(any("Python entry syntax error" in warning for warning in result["warnings"]))
+
+    def test_independent_attempts_and_replay_rejected(self):
+        first, receipt = self.validated()
+        second = self.prepare()
+        self.assertNotEqual(first["attempt_id"], second["attempt_id"])
+        self.assertTrue((self.project / receipt["paths"]["receipt"]).is_file())
+        with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "hash mismatch"):
+            self.execute(first)
+        second_result = self.execute(second)
+        self.assertTrue(second_result["verified"], second_result)
+        with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "already started"):
+            self.execute(second)
+        self.assertTrue((self.project / receipt["paths"]["output_dir"] / "validation.json").is_file())
+
+    def test_plan_hash_drift_and_wrong_hash_launch_nothing(self):
+        plan = self.prepare()
+        with patch.object(execution.subprocess, "Popen") as start:
+            with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "hash mismatch"):
+                execution.execute_prepared(self.project, self.run_id, "validation", "0" * 64, allow_execute=True)
+            path = self.project / plan["plan_path"]
+            stored = execution._json(path)
+            stored["timeout_seconds"] = 3600
+            write_json_atomic(path, stored)
+            with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "hash/identity drift"):
+                self.execute(plan)
+            start.assert_not_called()
+        self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+
+    def test_source_drift_leaves_failed_receipt_without_launch(self):
+        plan = self.prepare()
+        self.put("data.csv", "x,y\n9,8\n")
+        with patch.object(execution.subprocess, "Popen") as start:
+            result = self.execute(plan)
+            start.assert_not_called()
+        self.assertFalse(result["verified"])
+        self.assertIn("source repository drift", " ".join(result["warnings"]))
+        self.assertTrue((self.project / plan["paths"]["receipt"]).is_file())
+
+    def test_task_drift_launches_nothing(self):
+        plan = self.prepare()
+        write_json_atomic(self.project / plan["paths"]["task"], {"problem": "changed"})
+        with patch.object(execution.subprocess, "Popen") as start:
+            with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "task hash drift"):
+                self.execute(plan)
+            start.assert_not_called()
+
+    def test_project_and_run_validation(self):
+        with self.assertRaises(ValueError):
+            execution.prepare_execution(self.root, self.run_id, "validation", self.config, {}, {})
+        for run_id in ("../elsewhere", "RUN-../../elsewhere", "RUN-does-not-exist"):
+            with self.assertRaises(ValueError):
+                execution.prepare_execution(self.project, run_id, "validation", self.config, {}, {})
+        with self.assertRaisesRegex(ValueError, "purpose"):
+            execution.prepare_execution(self.project, self.run_id, "exploratory", self.config, {}, {})
+
+    def test_source_root_fence_and_no_recursive_project_copy(self):
+        for repository in (str(self.root), str(self.project), "../outside", str(self.run)):
+            with self.assertRaises(ValueError):
+                self.prepare(config=dict(self.config, repository_path=repository))
+        # Explicit server root authorizes a sibling source, never a request config root.
+        sibling = self.root / "sibling"
+        sibling.mkdir()
+        (sibling / "readme.txt").write_bytes(b"input")
+        config = dict(self.config, repository_path=str(sibling), source_root=str(self.root))
+        with self.assertRaises(ValueError):
+            self.prepare(config=config)
+        authorized = execution.prepare_execution(self.project, self.run_id, "validation", config, {}, self.task,
+                                                 source_root=self.root)
+        self.assertEqual(authorized["status"], "prepared")
+        with patch.dict(os.environ, {"RESEARCH_FLOW_BROKER_ROOT": str(self.project)}):
+            with self.assertRaises(ValueError):
+                execution.prepare_execution(self.project, self.run_id, "validation", config, {}, self.task,
+                                            source_root=self.root)
+            with patch.object(execution.subprocess, "Popen") as start:
+                result = self.execute(authorized)
+                start.assert_not_called()
+                self.assertFalse(result["verified"])
+
+    def test_symlink_escape_is_rejected(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        link = self.repo / "escape"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("OS does not permit symlink creation")
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.prepare()
+
+    def test_output_paths_cannot_escape(self):
+        for relative in ("../stale.json", "/tmp/result.json", "C:/metrics.json", "nested/../../bad", "a\\b", "metrics.json:stream"):
+            with self.subTest(relative=relative):
+                self.harness["validation_outputs"] = [relative]
+                self.save_harness()
+                result = self.execute(self.prepare())
+                self.assertFalse(result["verified"])
+                self.assertEqual(result["status"], "failed")
+
+    def test_old_validation_output_is_not_accepted(self):
+        self.put("validation.json", '{"ok":true}')
+        self.put("validate.py", "print('successful but no fresh output')\n")
+        result = self.execute(self.prepare())
+        self.assertFalse(result["verified"])
+        self.assertIn("missing fresh output", " ".join(result["warnings"]))
+
+    def test_prepopulated_attempt_output_is_refused_without_launch(self):
+        plan = self.prepare()
+        path = self.project / plan["paths"]["output_dir"]
+        path.mkdir()
+        (path / "validation.json").write_bytes(b"{}")
+        with patch.object(execution.subprocess, "Popen") as start:
+            result = self.execute(plan)
+            start.assert_not_called()
+        self.assertFalse(result["verified"])
+        self.assertIn("stale output", " ".join(result["warnings"]))
+
+    def test_coding_cannot_prepopulate_verified_output(self):
+        self.put("engine.py", """import json,pathlib,sys
+request=json.loads(pathlib.Path(sys.argv[1]).read_text())
+pathlib.Path('harness.json').write_text(pathlib.Path('harness-template.json').read_text())
+out=pathlib.Path(request['_execution']['output_dir']); out.mkdir()
+(out/'validation.json').write_text('{}')
+""")
+        result = self.execute(self.prepare())
+        self.assertFalse(result["verified"])
+        self.assertIn("output existed", " ".join(result["warnings"]))
+
+    def test_missing_harness_and_nonzero_command_fail_with_receipts(self):
+        for script, text in (("engine.py", "print('I succeeded')\n"),
+                             ("engine.py", "raise SystemExit(7)\n")):
+            self.put(script, text)
+            plan = self.prepare()
+            result = self.execute(plan)
+            self.assertFalse(result["verified"])
+            self.assertEqual(result["status"], "failed")
+            self.assertTrue((self.project / result["paths"]["receipt"]).is_file())
+
+    def test_nonzero_validation_is_not_verified_even_with_output(self):
+        with (self.repo / "validate.py").open("a", encoding="utf-8") as handle:
+            handle.write("\nraise SystemExit(3)\n")
+        result = self.execute(self.prepare())
+        self.assertFalse(result["verified"])
+        receipt = execution._json(self.project / result["paths"]["receipt"])
+        self.assertEqual(receipt["commands"][-1]["returncode"], 3)
+
+    def test_timeout_leaves_failed_receipt(self):
+        self.put("validate.py", "import time\ntime.sleep(30)\n")
+        result = self.execute(self.prepare())
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["status"], "timeout")
+        self.assertEqual(result["metrics"], {"rows": []})
+
+    def test_harness_requires_measurable_metrics(self):
+        self.harness["metrics"] = [{"id": "score"}]
+        self.save_harness()
+        result = self.execute(self.prepare())
+        self.assertFalse(result["verified"])
+        self.assertIn("id and unit", " ".join(result["warnings"]))
+
+    def test_code_drift_invalidates_validation_and_confirmatory(self):
+        _, validation = self.validated()
+        plan = self.prepare("confirmatory")
+        workspace = self.project / validation["paths"]["workspace"]
+        (workspace / "data.csv").write_bytes(b"different data")
+        self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+        with patch.object(execution.subprocess, "Popen") as start:
+            result = self.execute(plan)
+            start.assert_not_called()
+        self.assertFalse(result["verified"])
+        self.assertIn("dependency drift", " ".join(result["warnings"]))
+
+    def test_confirmatory_cannot_modify_workspace(self):
+        with (self.repo / "experiment.py").open("a", encoding="utf-8") as handle:
+            handle.write("\npathlib.Path('data.csv').write_text('modified')\n")
+        self.validated()
+        result = self.execute(self.prepare("confirmatory"))
+        self.assertFalse(result["verified"])
+        self.assertIn("drift during execution", " ".join(result["warnings"]))
+
+    def test_output_and_receipt_tamper_invalidate_ingest(self):
+        _, result = self.validated()
+        output = self.project / result["paths"]["output_dir"] / "validation.json"
+        output.write_bytes(b"changed")
+        self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+        _, result = self.validated()
+        path = self.project / result["paths"]["receipt"]
+        receipt = execution._json(path)
+        receipt["bindings"] = {"forged": True}
+        write_json_atomic(path, receipt)
+        self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+
+    def test_log_tamper_invalidates_ingest(self):
+        _, result = self.validated()
+        path = (self.project / result["paths"]["receipt"]).parent / "validation.stdout.log"
+        path.write_bytes(b"forged log")
+        result = execution.ingest_prepared(self.project, self.run_id, "validation")
+        self.assertFalse(result["verified"])
+        self.assertIn("log hash drift", " ".join(result["warnings"]))
+
+    def test_confirmatory_bindings_and_experiment_plan_drift(self):
+        self.validated()
+        with self.assertRaisesRegex(ValueError, "paper_sha256"):
+            execution.prepare_execution(self.project, self.run_id, "confirmatory", self.config,
+                {"experiment_plan_sha256": execution._hash(self.experiment_plan)}, {"experiment_plan": self.experiment_plan})
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            execution.prepare_execution(self.project, self.run_id, "confirmatory", self.config,
+                {"experiment_plan_sha256": "c" * 64, "paper_sha256": "b" * 64}, {"experiment_plan": self.experiment_plan})
+        plan = self.prepare("confirmatory")
+        write_json_atomic((self.project / plan["plan_path"]).parent / "experiment-plan.json", {"seeds": [999]})
+        with patch.object(execution.subprocess, "Popen") as start:
+            result = self.execute(plan)
+            start.assert_not_called()
+        self.assertFalse(result["verified"])
+
+    def test_missing_confirmatory_metrics_never_reuses_validation_files(self):
+        self.put("metrics.json", '{"rows":[{"value":99}]}')
+        self.put("experiment.py", "print('no new metrics')\n")
+        self.validated()
+        result = self.execute(self.prepare("confirmatory"))
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["metrics"], {"rows": []})
+
+    def test_invalid_json_rows_and_nonfinite_metrics_are_rejected(self):
+        for text in ("not json", '{"rows":[]}', '{"rows":[{"value":1}]}',
+                     '{"rows":[{"rq_id":"r","method":"m","dataset":"d","condition":"c","metric":"x","unit":"u","seed":1,"value":NaN}]}',
+                     '{"rows":[{"rq_id":"r","method":"m","dataset":"d","condition":"c","metric":"x","unit":"u","seed":1,"value":true}]}'):
+            with self.subTest(text=text):
+                self.put("experiment.py", "import pathlib,sys\n(pathlib.Path(sys.argv[1])/'metrics.json').write_text(%r)\n" % text)
+                self.validated()
+                result = self.execute(self.prepare("confirmatory"))
+                self.assertFalse(result["verified"])
+                self.assertEqual(result["metrics"], {"rows": []})
+
+    def test_missing_backends_and_repository_are_honest_and_never_probed_by_process(self):
+        with patch.object(execution.subprocess, "Popen") as start:
+            for backend in ("opencode", "dsh-headless"):
+                plan = self.prepare(config={"backend": backend, "repository_path": "inputs/repo"})
+                self.assertEqual(plan["status"], "needs_environment")
+                self.assertFalse(plan["executable_available"])
+                result = self.execute(plan)
+                self.assertFalse(result["verified"])
+            no_repo = self.prepare(config={"backend": "command", "command": [sys.executable, "--version"]})
+            self.assertEqual(no_repo["status"], "needs_input")
+            start.assert_not_called()
+
+    def test_explicit_github_only_and_no_prepare_clone(self):
+        for url in ("https://user:token@github.com/a/b", "https://github.com/a/b?x=1", "https://github.com/a/b#main",
+                    "http://github.com/a/b", "https://example.com/a/b", "https://github.com/a/b/tree/main"):
+            with self.assertRaises(ValueError):
+                self.prepare(config=dict(self.config, repository_path=None, repository_url=url))
+        with patch.object(execution.subprocess, "Popen") as start:
+            plan = self.prepare(config=dict(self.config, repository_path=None, repository_url="https://github.com/owner/repo"))
+            self.assertEqual(plan["status"], "needs_input")
+            result = self.execute(plan)
+            self.assertFalse(result["verified"])
+            start.assert_not_called()
+
+    def test_explicit_headless_model_environment_redacted_not_forwarded(self):
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "controlled-test-secret", "UNRELATED_SECRET": "must-not-leak"}):
+            plan = self.prepare(config=dict(self.config, headless_env_names=["OPENAI_API_KEY"]))
+            result = self.execute(plan)
+        self.assertTrue(result["verified"], result)
+        attempt = (self.project / result["paths"]["receipt"]).parent
+        log = (attempt / "headless.stdout.log").read_text(encoding="utf-8")
+        self.assertIn("[REDACTED]", log)
+        for path in attempt.glob("*.json"):
+            self.assertNotIn("controlled-test-secret", path.read_text(encoding="utf-8"))
+        validation = execution._json(self.project / result["paths"]["output_dir"] / "validation.json")
+        self.assertFalse(validation["model_key_present"])
+        with self.assertRaisesRegex(ValueError, "environment"):
+            self.prepare(config=dict(self.config, headless_env_names=["PYTHONPATH"]))
+
+    def test_actual_harness_hint_and_tree_limits(self):
+        write_json_atomic(self.repo / "harness.json", self.harness)
+        plan = self.prepare()
+        self.assertEqual(plan["harness"], self.harness)
+        with patch.object(execution, "MAX_TREE_FILES", 1):
+            with self.assertRaisesRegex(ValueError, "limits"):
+                self.prepare()
+        for timeout in (0, 9, 3601, "60", True):
+            with self.assertRaisesRegex(ValueError, "timeout_seconds"):
+                self.prepare(config=dict(self.config, timeout_seconds=timeout))
+
+    def test_shell_and_relative_executables_are_not_supported(self):
+        for command in (["bash", "-c", "true"], ["cmd.exe", "/c", "ver"], ["pip", "install", "example"]):
+            with self.assertRaises(ValueError):
+                self.prepare(config=dict(self.config, command=command))
+        plan = self.prepare(config=dict(self.config, command=["./python", "--version"]))
+        self.assertEqual(plan["status"], "needs_environment")
+
+    def test_declared_command_path_escape_fails(self):
+        self.harness["validation_command"] = [sys.executable, "../outside.py", "{output_dir}"]
+        self.save_harness()
+        result = self.execute(self.prepare())
+        self.assertFalse(result["verified"])
+        self.assertIn("path argument escapes", " ".join(result["warnings"]))
+
+    def test_gate_commands_cannot_be_registered_as_adapters(self):
+        for action in ("local-approve", "sweep-approve", "claim", "sign"):
+            with self.assertRaisesRegex(ValueError, "gate/signature"):
+                self.prepare(config=dict(self.config, command=[sys.executable, "-m", "research_agent", "experiment", action]))
+
+    def test_python_alias_is_resolved_without_cwd(self):
+        impostor = self.root / Path(sys.executable).name
+        impostor.write_bytes(b"impostor")
+        with patch.dict(os.environ, {"PATH": os.pathsep.join([".", str(Path(sys.executable).parent)])}), patch("pathlib.Path.cwd", return_value=self.root):
+            self.assertEqual(Path(execution._resolve_executable("python")), Path(sys.executable).resolve())
+
+    def test_executable_resolution_drift_is_not_authorized_by_basename(self):
+        plan = self.prepare()
+        original_expand = execution._expand
+        def changed(argv, variables):
+            result = original_expand(argv, variables)
+            result[0] = str(self.root / "different-python.exe")
+            return result
+        with patch.object(execution, "_expand", side_effect=changed), patch.object(execution.subprocess, "Popen") as start:
+            result = self.execute(plan)
+            start.assert_not_called()
+        self.assertFalse(result["verified"])
+        self.assertIn("resolution drift", " ".join(result["warnings"]))
+
+    def test_active_pointer_cannot_escape(self):
+        plan = self.prepare()
+        pointer = (self.project / plan["plan_path"]).parent.parent / "active-plan.json"
+        write_json_atomic(pointer, {"attempt_id": "../elsewhere", "plan_sha256": plan["plan_sha256"]})
+        with patch.object(execution.subprocess, "Popen") as start:
+            self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+            with self.assertRaises(ValueError):
+                self.execute(plan)
+            start.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

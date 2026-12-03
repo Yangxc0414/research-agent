@@ -94,8 +94,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-
 }
 .board::before { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(15,23,42,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(15,23,42,.05) 1px, transparent 1px); background-size: 24px 24px; }
 .board-lines { position: absolute; inset: 28px 10px; width: calc(100% - 20px); height: calc(100% - 56px); }
-.board-lines path { stroke: rgba(37,99,235,.3); stroke-width: 1.2; stroke-dasharray: 3 7; animation: dash 18s linear infinite; }
-.board-lines path.dash { stroke: rgba(124,58,237,.34); }
+.board-lines path { stroke: rgba(37,99,235,.42); stroke-width: 1.2; stroke-dasharray: none; }
+.board-lines path.dash { stroke: rgba(15,118,110,.55); stroke-dasharray: 6 5; animation: dash 18s linear infinite; }
 @keyframes dash { to { stroke-dashoffset: -100; } }
 .orbit-node {
   position: absolute; z-index: 2; display: inline-flex; align-items: center; gap: 7px;

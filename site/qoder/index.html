@@ -122,7 +122,7 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
     <a class="brand" href="../">RESEARCH AGENT <span>/ INTEGRATION</span></a>
     <nav class="nav">
       <a href="../app/">工作台 ↗</a>
-      <a href="../innovation/">六幕创新 ↗</a>
+      <a href="../innovation/">七幕创新 ↗</a>
       <a href="../live/">本地运行时 ↗</a>
       <a href="../">返回首页</a>
     </nav>
@@ -133,7 +133,7 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
   <div class="wrap">
     <p class="eyebrow">MCP / HOST MODEL / HUMAN GATES</p>
     <h1>换成任何 MCP 客户端，<br/>接的都是<em>同一套证据与门禁</em>。</h1>
-    <p class="lede">Qoder / Claude Code / Cursor / Cline / Codex CLI / Zed / Continue / 自建脚本，走同一份 <code>tools/list</code>（当前 46 个，随版本变化）。此外还有 HTTP、CLI、CI、文件夹与消息入口——入口不同，判据相同。模型负责判断与编排，运行时负责证据、产物与门禁；签名、冻结与导出永远留在本地 CLI。</p>
+    <p class="lede">MCP、HTTP、CLI 共用同一份工具表与门禁；签名、冻结与导出只在本地 CLI。消息监听仍为 roadmap。</p>
     <div class="actions">
       <a class="btn primary" href="../app/">打开工作台</a>
       <a class="btn" href="#clients">看客户端矩阵</a>
@@ -146,13 +146,13 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
   <div class="wrap">
     <p class="eyebrow">THE LOOP</p>
     <h2>不是“让模型写完整篇论文”。</h2>
-    <p class="sub">是把一次科研拆成可调用的工具、可回放的判断和可阻断的产物。客户端能推进，但不能替人签字。下面按主页《科研持续委托闭环》与《执行与路由架构》投影：授权范围前置、反馈回指触发、目标撤销即停。</p>
+    <p class="sub">客户端能推进研究，但不能替人签字。</p>
 
-    <div class="loop-auth"><b>授权范围前置 · 主页③</b>：希望证明什么 · 可读取什么 · 哪些动作需人签。收到新事件先做相关性检查，再决定是否进入循环；验收单位是「一段时间内的委托是否被妥善办完（签署 + 核验 + 维护）」，不是单轮回复质量。</div>
+    <div class="loop-auth"><b>授权范围前置</b>：先检查相关性与 scope，再决定是否行动。</div>
 
     <div class="flow">
       <div class="step"><span class="no">01 / TRIGGER</span><b>识别触发 <span class="gate auto">自动</span></b><small>新证据 / CI / 评审 / 邮件先做相关性检查；客户端提出研究问题、idea、实验设计与写作草案，保存为可回放的 host-model turn。</small></div>
-      <div class="step"><span class="no">02 / FILTER &amp; CALL</span><b>两级过滤 + MCP 调用 <span class="gate auto">自动</span></b><small>快层程序滤噪 → 慢层语义判候选（主页④）；project / run / study / writing / venue 工具做参数校验、路径限制、只读或受控写入。</small></div>
+      <div class="step"><span class="no">02 / FILTER &amp; CALL</span><b>程序过滤 + MCP 调用 <span class="gate auto">自动</span></b><small>快层滤噪后调用工具；语义慢层仍为 roadmap。</small></div>
       <div class="step"><span class="no">03 / BIND &amp; VERIFY</span><b>产物绑定 + 核验 <span class="gate auto">自动</span></b><small>study_sha256、claim 草稿、closure report、审计落在同一条哈希链；外部结果要回执与独立复核后才算完成（主页③ 05）。</small></div>
       <div class="step"><span class="no">04 / GATE</span><b>人签 <span class="gate human">人门</span></b><small>G1/G2、claim/closure 签名、publish/export；客户端只能停在门前，人只在门禁与验收交互（主页④）。</small></div>
     </div>
@@ -178,7 +178,7 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
   <div class="wrap">
     <p class="eyebrow">CLIENTS · ONE MCP SERVER</p>
     <h2>不只 Qoder：换客户端，接入方式不变。</h2>
-    <p class="sub">服务端只有一份 <code>mcp_server</code>（stdio / HTTP）；除此之外还有 CLI、CI、文件夹监听和消息通知四类入口。入口不同，判据相同：谁能推进、谁只能读、谁不能签，下面逐组标。</p>
+    <p class="sub">服务端只有一份 <code>mcp_server</code>（stdio / HTTP）；当前可用入口为 CLI、CI 与本地 PDF/TXT/MD 文件输入，文件夹常驻监听和消息通知尚未实现。入口不同，判据相同：谁能推进、谁只能读、谁不能签，下面逐组标。</p>
     <p class="client-group-label">MCP CLIENTS · 模型能调工具</p>
     <div class="client-grid">
       <article class="client-card"><span class="client-kind">TERMINAL AGENT</span><b>Claude Code</b><p>项目级 MCP 配置注册 stdio server；会话里直接调工具，结果进 transcript。</p><em>stdio · project scope</em></article>
@@ -188,15 +188,15 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
       <article class="client-card"><span class="client-kind">IDE AGENT</span><b>Qoder</b><p>仓库已附 <code>plugin/mcp.qoder.json</code>，复制即可用；改 <code>--root</code> 指向项目。</p><em>stdio · plugin manifest</em></article>
       <article class="client-card"><span class="client-kind">EDITOR</span><b>Zed</b><p>编辑器设置里的 context server 项；适合边写边查证据与 claim。</p><em>stdio · settings</em></article>
       <article class="client-card"><span class="client-kind">IDE EXT</span><b>Continue</b><p>扩展配置的 <code>mcpServers</code>；可与本地模型 profile 并存。</p><em>stdio · config</em></article>
-      <article class="client-card"><span class="client-kind">SCRIPT / CI</span><b>自建脚本</b><p>直接调 <code>framework_api.dispatch</code> 或 HTTP <code>/api</code>；适合批处理与回归。</p><em>python · http</em></article>
+      <article class="client-card"><span class="client-kind">SCRIPT / CI</span><b>自建脚本</b><p>调 <code>framework_api.dispatch</code> 或 HTTP 工具端点。</p><em>python · http</em></article>
     </div>
     <p class="client-group-label">OTHER ENTRY POINTS · 脚本 / CI / 文件 / 消息</p>
     <div class="client-grid client-grid--alt">
-      <article class="client-card"><span class="client-kind">HTTP</span><b>HTTP API</b><p><code>POST /api</code> + SSE 事件流；适合自建前端、常驻服务与自动化脚本。</p><em>http · sse</em></article>
+      <article class="client-card"><span class="client-kind">HTTP</span><b>HTTP API</b><p><code>POST /api/research/tools/{tool_name}</code> + SSE 事件流。</p><em>http · sse</em></article>
       <article class="client-card"><span class="client-kind">CLI</span><b>命令行</b><p><code>python -m research_agent …</code>；批量、复跑、人签都能脚本化，输出可归档。</p><em>cli · scriptable</em></article>
       <article class="client-card"><span class="client-kind">CI</span><b>GitHub Actions</b><p>定时跑自查、归档 artifact、比对 drift；只读，不写 claim、不签。</p><em>ci · read-only</em></article>
-      <article class="client-card"><span class="client-kind">FILES</span><b>文件夹监听</b><p><code>--corpus-dir</code> 读本地 PDF / JSON；Zotero、EndNote 导出后直接 drop。</p><em>files · local</em></article>
-      <article class="client-card"><span class="client-kind">WEBHOOK</span><b>消息通知</b><p>飞书 / Slack 只推送状态与门禁；不执行、不签，避免把提醒当批准。</p><em>webhook · notify only</em></article>
+      <article class="client-card"><span class="client-kind">FILES</span><b>本地文件输入</b><p><code>--corpus-dir</code> 显式读取本地 PDF / TXT / MD；保留页码或文档锚点。常驻监听未实现。</p><em>cli · explicit read</em></article>
+      <article class="client-card"><span class="client-kind">ROADMAP</span><b>消息通知（未实现）</b><p>飞书 / Slack 只推送状态与门禁是计划能力；当前仓库没有 webhook 执行面，不把提醒当批准。</p><em>roadmap · not available</em></article>
       <article class="client-card"><span class="client-kind">NOTES</span><b>笔记工具</b><p>Obsidian / Notion 导出 md 作写作素材；不产 claim，引用仍需回到证据链。</p><em>export · no claim</em></article>
     </div>
     <div class="config-block">
@@ -213,7 +213,7 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
     <div class="checklist">
       <b>接入成功的四个信号</b>
       <ol>
-        <li><code>initialize</code> 返回版本号（本次 smoke 为 0.29.7）</li>
+        <li><code>initialize</code> 返回版本号（以当前 <code>/api/health</code> 与插件 manifest 为准，不写死历史 smoke 版本）</li>
         <li><code>tools/list</code> 返回工具表（当前 46 个，随版本变化）</li>
         <li><code>research_project_init</code> 在项目内建出目录与 manifest</li>
         <li><code>research_venue_audit</code> 对空稿返回 <code>blocked</code>，而不是通过</li>
@@ -234,7 +234,7 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
       <tr><td>模型判断</td><td><code>research_model_profiles</code> · <code>research_model_turns</code> · <code>research_model_respond</code> · <code>research_model_void</code></td><td>turn 可回放；key 不进浏览器</td></tr>
       <tr><td>写作 / 审计</td><td><code>research_writing_pack</code> · <code>research_manuscript_audit</code> · <code>research_manuscript_draft</code> · <code>research_manuscript_review</code></td><td>submission_ready 恒 false</td></tr>
       <tr><td><b>中文期刊 / 基金</b></td><td><code>research_venue_audit</code>（kind=zh_journal|grant）· <code>research_grant_template</code></td><td>骨架/合规检查；不提交</td></tr>
-      <tr><td>实验 / 闭合</td><td><code>research_experiment_codegen</code> · <code>research_closure_status</code> · <code>research_lineage_status</code> · <code>research_support_panel</code></td><td>执行与签名留在 CLI</td></tr>
+      <tr><td>实验 / 闭合</td><td><code>research_experiment_codegen</code> · <code>research_closure_status</code> · <code>research_lineage_status</code> · <code>research_kernel_audit</code> · <code>research_evidence_graph</code> · <code>research_blueprint</code> · <code>research_support_panel</code></td><td>执行与签名留在 CLI</td></tr>
     </table>
     </div>
   </div>
@@ -249,8 +249,8 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
 {
   "name": "research_venue_audit",
   "arguments": {
-    "project_dir": "demo",
-    "file": "inputs/manuscript.json",
+    "project_dir": "runtime_data/manuscript-smoke",
+    "file": "manuscript.json",
     "kind": "zh_journal",
     "profile": "zh_core_journal"
   }
@@ -267,7 +267,7 @@ footer{padding:34px 0 50px;color:var(--faint);font-size:12px}
 }</pre>
     <div class="note"><b>检查什么：</b>中文摘要、关键词 3–8、章节、参考文献数量与中文文献、基金/资助、创新/贡献、数据/代码可用性。<b>不检查：</b>创新性、同行评审结论、官方模板页限——这些必须人工核对当年通知。</div>
     <pre><span class="dim"># same check without a client, for humans and scripts</span>
-python -m research_agent venue audit --kind zh_journal   --file inputs/manuscript.json --profile zh_core_journal
+python -m research_agent venue audit --kind zh_journal   --file runtime_data/manuscript-smoke/manuscript.json --profile zh_core_journal
 <span class="dim"># grant, with NSSFC anonymity confirmed</span>
 python -m research_agent venue audit --kind grant --scheme nssfc   --file inputs/grant.json --anonymous --identity-removed --ai-statement</pre>
   </div>
@@ -314,7 +314,7 @@ python -m research_agent venue audit --kind grant --scheme nssfc   --file inputs
       <div class="card"><span class="tag">EXPERIMENT</span><h3>design draft</h3><p><code>MT-ef31f2f4214c</code><br/>hypothesis / baseline / metric / controls / budget；不写数字。</p></div>
       <div class="card"><span class="tag">PAPER</span><h3>non-result sections</h3><p><code>MT-dfa4dfcc55ee</code><br/>8 sections；venue audit 仍 blocked（只有 1 篇参考文献）。</p></div>
     </div>
-    <div class="note"><b>RG-20261031T120202Z-2184bc</b> 的最终状态是 <code>needs_human</code>：Q0 pass，G1/G2 needs_human，G3/G5 blocked。没有 claim、没有签名；这就是“能自动化推进，但不能替人签字”的边界。<br/><b>STDIO SMOKE</b>：按 plugin 配置直接启动 <code>scripts/research_mcp_server.py</code>，initialize 返回 <b>0.29.7</b>、tools/list <b>41</b>（该版本当时；当前工具表 46 个，数字随版本变化，以 <code>mcp_tools.py</code> 为准），project_init → grant_template → venue_audit(blocked) 全部成功，进程 exit 0。</div>
+    <div class="note"><b>最终状态：</b><code>needs_human</code>；Q0 pass，G1/G2 待签，G3/G5 blocked，无 Claim/签名。<details><summary>历史 STDIO smoke</summary><p>旧版本 tools/list 为 41；当前数量以 <code>mcp_tools.py</code> 为准。</p></details></div>
   </div>
 </section>
 

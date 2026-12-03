@@ -1,0 +1,282 @@
+{
+  "schema_version": "research-blueprint-evidence-generation-0.1",
+  "boundary": "Plans evidence acquisition and API-assisted synthesis. API output is candidate material only and never becomes EA/Claim without raw artifacts, provenance and deterministic validation.",
+  "api_policy": {
+    "network": "disabled during blueprint compilation",
+    "model_binding": "required at execution time",
+    "secrets": "server-side environment or runtime memory only",
+    "fallback": "no silent template fallback in production",
+    "frozen_design": "API cannot modify data, split, seeds, baseline, metric, stopping rule or analysis plan"
+  },
+  "promotion_rule": "raw artifact hash + required provenance + deterministic validation -> EvidenceLedger; API summaries remain evidence_eligible=false",
+  "steps": {
+    "literature_scan": {
+      "acquisition_mode": "local_or_explicit_network",
+      "collector": "literature.scan",
+      "raw_outputs": ["source_document", "span"],
+      "api_assistance": [
+        {
+          "stage": "query_planning",
+          "module": "literature",
+          "purpose": "expand keywords into bounded subqueries",
+          "input_refs": ["question", "keywords", "year"],
+          "output_schema": "query_plan.v1",
+          "evidence_eligible": false,
+          "validation": ["query_count<=6", "source_scope_preserved", "no_new_factual_claims"]
+        },
+        {
+          "stage": "summarization",
+          "module": "literature",
+          "purpose": "summarize sourced spans without adding claims",
+          "input_refs": ["source_id", "span_ids", "span_sha256"],
+          "output_schema": "source_brief.v1",
+          "evidence_eligible": false,
+          "validation": ["every_statement_has_span_ref", "no_new_numbers", "summary_sha256_recorded"]
+        }
+      ],
+      "required_provenance": ["source_hash", "span_offsets", "full_text_flag"]
+    },
+    "controlled_run": {
+      "acquisition_mode": "approved_local_execution",
+      "collector": "experiment.run",
+      "raw_outputs": ["run_capsule", "metrics", "ea_rerun"],
+      "api_assistance": [
+        {
+          "stage": "design_review",
+          "module": "experiment",
+          "purpose": "critique protocol completeness before G2",
+          "input_refs": ["design_sha256", "method_contract"],
+          "output_schema": "design_review.v1",
+          "evidence_eligible": false,
+          "validation": ["frozen_fields_unchanged", "issues_have_field_paths"]
+        },
+        {
+          "stage": "result_interpretation",
+          "module": "paper",
+          "purpose": "interpret verified metrics within scope",
+          "input_refs": ["ea_sha256", "assertions", "scope"],
+          "output_schema": "result_interpretation.v1",
+          "evidence_eligible": false,
+          "validation": ["numbers_subset_of_allowed", "no_causal_upgrade", "uncertainty_preserved"]
+        }
+      ],
+      "required_provenance": ["assignment-recorded", "analysis-plan-frozen"]
+    },
+    "benchmark_iterative_run": {
+      "acquisition_mode": "approved_local_execution",
+      "collector": "experiment.run",
+      "raw_outputs": ["run_capsule", "metrics", "ea_rerun"],
+      "api_assistance": [
+        {
+          "stage": "design_review",
+          "module": "experiment",
+          "purpose": "check baseline, metric and budget matching",
+          "input_refs": ["design_sha256", "baseline", "primary_metric"],
+          "output_schema": "benchmark_design_review.v1",
+          "evidence_eligible": false,
+          "validation": ["budget_matched", "variance_plan_present"]
+        },
+        {
+          "stage": "result_interpretation",
+          "module": "paper",
+          "purpose": "summarize paired results and uncertainty",
+          "input_refs": ["ea_sha256", "comparison", "allowed_numbers"],
+          "output_schema": "benchmark_summary.v1",
+          "evidence_eligible": false,
+          "validation": ["paired_units_preserved", "no_new_numbers", "scope_preserved"]
+        }
+      ],
+      "required_provenance": ["budget-matched", "report-variance", "report-seed-variance"]
+    },
+    "iterative_ablation": {
+      "acquisition_mode": "approved_local_execution",
+      "collector": "experiment.run",
+      "raw_outputs": ["run_capsule", "metrics", "ea_rerun"],
+      "api_assistance": [
+        {
+          "stage": "ablation_planning",
+          "module": "experiment",
+          "purpose": "propose component removal plan",
+          "input_refs": ["method_modules", "design_sha256"],
+          "output_schema": "ablation_plan.v1",
+          "evidence_eligible": false,
+          "validation": ["components_trace_to_method", "budget_checked"]
+        },
+        {
+          "stage": "result_interpretation",
+          "module": "paper",
+          "purpose": "interpret component contribution",
+          "input_refs": ["ea_sha256", "ablation_results"],
+          "output_schema": "ablation_summary.v1",
+          "evidence_eligible": false,
+          "validation": ["no_new_numbers", "component_claim_only"]
+        }
+      ],
+      "required_provenance": ["ablation-required"]
+    },
+    "repository_mining": {
+      "acquisition_mode": "approved_local_execution",
+      "collector": "repository.scan",
+      "raw_outputs": ["repo_observation"],
+      "api_assistance": [
+        {
+          "stage": "code_summary",
+          "module": "judge",
+          "purpose": "summarize repository observations with paths",
+          "input_refs": ["repo_commit", "file_paths", "observation_ids"],
+          "output_schema": "repo_summary.v1",
+          "evidence_eligible": false,
+          "validation": ["repo_commit_preserved", "paths_resolve", "no_causal_language"]
+        },
+        {
+          "stage": "observation_classification",
+          "module": "judge",
+          "purpose": "classify observations using the frozen codebook",
+          "input_refs": ["observation_ids", "codebook_sha256"],
+          "output_schema": "repo_classification.v1",
+          "evidence_eligible": false,
+          "validation": ["labels_in_codebook", "evidence_ref_per_label"]
+        }
+      ],
+      "required_provenance": ["fixed-snapshot", "no-causal-claim"]
+    },
+    "observational_collection": {
+      "acquisition_mode": "human_or_local_collection",
+      "collector": "observational.collect",
+      "raw_outputs": ["grouped_measurement"],
+      "api_assistance": [
+        {
+          "stage": "identification_review",
+          "module": "experiment",
+          "purpose": "critique identification and sensitivity plan",
+          "input_refs": ["design_sha256", "groups", "covariates"],
+          "output_schema": "identification_review.v1",
+          "evidence_eligible": false,
+          "validation": ["identification_strategy_named", "sensitivity_analysis_planned"]
+        },
+        {
+          "stage": "summary",
+          "module": "paper",
+          "purpose": "summarize grouped measurements",
+          "input_refs": ["measurement_ids", "group_labels"],
+          "output_schema": "observational_summary.v1",
+          "evidence_eligible": false,
+          "validation": ["grouping_preserved", "no_causal_upgrade"]
+        }
+      ],
+      "required_provenance": ["sensitivity-analysis"]
+    },
+    "case_coding": {
+      "acquisition_mode": "human_or_local_collection",
+      "collector": "case.collect_and_code",
+      "raw_outputs": ["case_record"],
+      "api_assistance": [
+        {
+          "stage": "coding_assistance",
+          "module": "judge",
+          "purpose": "suggest codes for human review",
+          "input_refs": ["case_id", "quote_ids", "codebook_sha256"],
+          "output_schema": "case_coding_suggestions.v1",
+          "evidence_eligible": false,
+          "validation": ["quote_ref_per_code", "human_adjudication_required"]
+        },
+        {
+          "stage": "summary",
+          "module": "paper",
+          "purpose": "summarize mechanism and disconfirming cases",
+          "input_refs": ["case_ids", "coding_records", "disconfirming_search"],
+          "output_schema": "case_summary.v1",
+          "evidence_eligible": false,
+          "validation": ["negative_cases_preserved", "mechanism_scope_preserved"]
+        }
+      ],
+      "required_provenance": ["evidence-before-hypothesis", "triangulation", "chain-of-evidence", "disconfirming-case-search"]
+    },
+    "survey_collection": {
+      "acquisition_mode": "human_or_local_collection",
+      "collector": "survey.collect",
+      "raw_outputs": ["response_dataset"],
+      "api_assistance": [
+        {
+          "stage": "instrument_review",
+          "module": "experiment",
+          "purpose": "review instrument constructs and response options",
+          "input_refs": ["instrument_sha256", "constructs"],
+          "output_schema": "instrument_review.v1",
+          "evidence_eligible": false,
+          "validation": ["construct_mapping_present", "no_respondent_data_in_prompt"]
+        },
+        {
+          "stage": "summary",
+          "module": "paper",
+          "purpose": "summarize response distributions",
+          "input_refs": ["response_ids", "sampling_frame"],
+          "output_schema": "survey_summary.v1",
+          "evidence_eligible": false,
+          "validation": ["response_rate_preserved", "nonresponse_disclosed", "no_population_upgrade"]
+        }
+      ],
+      "required_provenance": ["response-rate"]
+    },
+    "design_cycle": {
+      "acquisition_mode": "human_or_local_collection",
+      "collector": "design.iterate",
+      "raw_outputs": ["design_artifact"],
+      "api_assistance": [
+        {
+          "stage": "design_critique",
+          "module": "judge",
+          "purpose": "critique artifact against frozen rubric",
+          "input_refs": ["artifact_sha256", "rubric_sha256"],
+          "output_schema": "design_critique.v1",
+          "evidence_eligible": false,
+          "validation": ["rubric_items_all_scored", "artifact_ref_per_issue"]
+        },
+        {
+          "stage": "reflection_summary",
+          "module": "paper",
+          "purpose": "summarize design cycle learning",
+          "input_refs": ["cycle_ids", "evaluations"],
+          "output_schema": "design_reflection.v1",
+          "evidence_eligible": false,
+          "validation": ["two_cycles_for_validity", "transfer_scope_preserved"]
+        }
+      ],
+      "required_provenance": ["artifact-evaluation-pair", "design-cycle-iterate"]
+    },
+    "action_cycle": {
+      "acquisition_mode": "human_or_local_collection",
+      "collector": "action.cycle",
+      "raw_outputs": ["design_artifact"],
+      "api_assistance": [
+        {
+          "stage": "reflection_summary",
+          "module": "paper",
+          "purpose": "summarize plan-act-observe-reflect cycle",
+          "input_refs": ["cycle_ids", "observations", "reflections"],
+          "output_schema": "action_reflection.v1",
+          "evidence_eligible": false,
+          "validation": ["cycle_sequence_preserved", "no_effect_size_invention"]
+        }
+      ],
+      "required_provenance": ["cycle-reflection"]
+    },
+    "cross_check": {
+      "acquisition_mode": "local_or_explicit_network",
+      "collector": "evidence.cross_check",
+      "raw_outputs": ["repo_observation"],
+      "api_assistance": [
+        {
+          "stage": "source_comparison",
+          "module": "judge",
+          "purpose": "compare independent sources and surface conflicts",
+          "input_refs": ["source_ids", "span_or_observation_ids"],
+          "output_schema": "cross_check.v1",
+          "evidence_eligible": false,
+          "validation": ["independent_sources>=2", "conflicts_preserved"]
+        }
+      ],
+      "required_provenance": ["independent-source"]
+    }
+  }
+}

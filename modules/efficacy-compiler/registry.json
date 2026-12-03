@@ -1,0 +1,426 @@
+{
+  "schema": "ese-efficacy-registry-0.2",
+  "boundary": "方法绑定的效力契约是 advisory 类型系统：它规定证据形态、独立单位、来源要求与推论范围，不生产证据、不创建 Claim、不改变人工门。",
+  "claim_strengths": [
+    "existence",
+    "association",
+    "causal",
+    "performance",
+    "mechanism",
+    "design_validity"
+  ],
+  "evidence_forms": {
+    "span": "已持有的全文片段；只能支持文献综合，不能冒充一手测量",
+    "ea_rerun": "冻结协议下的独立重跑执行证据",
+    "repo_observation": "仓库或制品的可复核观察记录",
+    "grouped_measurement": "准实验中带分组、协变量与识别策略的测量记录",
+    "case_record": "案例或访谈的编码记录与引文索引",
+    "response_dataset": "问卷版本、抽样框与应答记录构成的数据集",
+    "design_artifact": "设计产物与可追溯评估构成的周期记录"
+  },
+  "inference_rules": {
+    "statistical": {
+      "requires": ["ea_rerun"],
+      "min_independent_sources": 1,
+      "licenses": ["performance", "causal", "association"],
+      "threats": ["selection", "confound"]
+    },
+    "observational-statistical": {
+      "requires_any": ["repo_observation", "grouped_measurement"],
+      "min_independent_sources": 1,
+      "licenses": ["existence", "association", "causal"],
+      "threats": ["selection", "confound", "construct"]
+    },
+    "pattern-match": {
+      "requires": ["case_record"],
+      "min_independent_sources": 2,
+      "licenses": ["existence", "association", "mechanism"],
+      "threats": ["construct", "base_rate", "coder_bias"]
+    },
+    "thematic-synthesis": {
+      "requires": ["span"],
+      "min_independent_sources": 2,
+      "licenses": ["existence", "association"],
+      "threats": ["coverage", "publication_bias"]
+    },
+    "design-cycle": {
+      "requires": ["design_artifact"],
+      "min_independent_sources": 1,
+      "licenses": ["existence", "design_validity", "mechanism"],
+      "threats": ["rubric", "transfer"]
+    },
+    "descriptive": {
+      "requires": ["response_dataset"],
+      "min_independent_sources": 1,
+      "licenses": ["existence", "association"],
+      "threats": ["representativeness", "nonresponse_bias", "construct"]
+    }
+  },
+  "method_steps": [
+    {
+      "id": "literature_scan",
+      "name": "多源全文检索",
+      "consumes": [],
+      "produces": ["span"],
+      "produces_provenance": [],
+      "cost": 2,
+      "gate": "Q0"
+    },
+    {
+      "id": "controlled_run",
+      "name": "冻结协议重跑",
+      "consumes": [],
+      "produces": ["ea_rerun"],
+      "produces_provenance": ["assignment-recorded", "analysis-plan-frozen"],
+      "cost": 5,
+      "gate": "G2/S5b"
+    },
+    {
+      "id": "benchmark_iterative_run",
+      "name": "同预算基准或多随机种子运行",
+      "consumes": [],
+      "produces": ["ea_rerun"],
+      "produces_provenance": ["budget-matched", "report-variance", "report-seed-variance"],
+      "cost": 5,
+      "gate": "G2/S5b"
+    },
+    {
+      "id": "iterative_ablation",
+      "name": "组件消融与种子复核",
+      "consumes": ["ea_rerun"],
+      "produces": ["ea_rerun"],
+      "produces_provenance": ["ablation-required"],
+      "cost": 3,
+      "gate": "G2/S5b"
+    },
+    {
+      "id": "repository_mining",
+      "name": "仓库快照与观察采集",
+      "consumes": [],
+      "produces": ["repo_observation"],
+      "produces_provenance": ["fixed-snapshot", "no-causal-claim"],
+      "cost": 3,
+      "gate": ""
+    },
+    {
+      "id": "observational_collection",
+      "name": "分组测量与识别策略数据采集",
+      "consumes": [],
+      "produces": ["grouped_measurement"],
+      "produces_provenance": ["sensitivity-analysis"],
+      "cost": 4,
+      "gate": "G2"
+    },
+    {
+      "id": "case_coding",
+      "name": "案例资料采集与编码",
+      "consumes": [],
+      "produces": ["case_record"],
+      "produces_provenance": ["evidence-before-hypothesis", "triangulation", "chain-of-evidence", "disconfirming-case-search"],
+      "cost": 4,
+      "gate": "G1"
+    },
+    {
+      "id": "survey_collection",
+      "name": "问卷发放与应答记录",
+      "consumes": [],
+      "produces": ["response_dataset"],
+      "produces_provenance": ["response-rate"],
+      "cost": 4,
+      "gate": ""
+    },
+    {
+      "id": "design_cycle",
+      "name": "设计产物与评估周期",
+      "consumes": [],
+      "produces": ["design_artifact"],
+      "produces_provenance": ["artifact-evaluation-pair", "design-cycle-iterate"],
+      "cost": 4,
+      "gate": "G2"
+    },
+    {
+      "id": "action_cycle",
+      "name": "计划-行动-观察-反思周期",
+      "consumes": [],
+      "produces": ["design_artifact"],
+      "produces_provenance": ["cycle-reflection"],
+      "cost": 4,
+      "gate": ""
+    },
+    {
+      "id": "cross_check",
+      "name": "独立第二来源核验",
+      "consumes": ["span", "repo_observation"],
+      "produces": ["repo_observation"],
+      "produces_provenance": [],
+      "cost": 1,
+      "gate": ""
+    }
+  ],
+  "generic_flip_tests": {
+    "performance": {
+      "step": "controlled_run",
+      "evidence_form": "ea_rerun",
+      "rule": "statistical",
+      "condition": "换基线重跑后区间跨零，则性能结论翻转"
+    },
+    "causal": {
+      "step": "controlled_run",
+      "evidence_form": "ea_rerun",
+      "rule": "statistical",
+      "condition": "控制混淆变量后效应消失，则因果结论翻转"
+    },
+    "association": {
+      "step": "repository_mining",
+      "evidence_form": "repo_observation",
+      "rule": "observational-statistical",
+      "condition": "第二个独立来源出现反例，则关联结论翻转"
+    },
+    "existence": {
+      "step": "literature_scan",
+      "evidence_form": "span",
+      "rule": "thematic-synthesis",
+      "condition": "新增两项独立来源均无支持记录，则存在性结论翻转"
+    },
+    "mechanism": {
+      "step": "case_coding",
+      "evidence_form": "case_record",
+      "rule": "pattern-match",
+      "condition": "出现偏离案例且无法用原机制解释，则机制结论翻转"
+    },
+    "design_validity": {
+      "step": "design_cycle",
+      "evidence_form": "design_artifact",
+      "rule": "design-cycle",
+      "condition": "第二轮评价未通过同一 rubric，则设计有效性结论翻转"
+    }
+  },
+  "methods": {
+    "systematic-literature-review": {
+      "purpose": "synthesize",
+      "canonical_evidence_form": "span",
+      "inference_rule": "thematic-synthesis",
+      "independence_key": "per-included-study",
+      "licenses": ["existence", "association"],
+      "min_independent_sources_by_strength": {
+        "existence": 2,
+        "association": 2
+      },
+      "required_provenance": ["protocol-before-search", "screening-reproducible"],
+      "conditional_provenance": {},
+      "collection_steps": ["literature_scan"],
+      "flip_test": {
+        "step": "literature_scan",
+        "evidence_form": "span",
+        "rule": "thematic-synthesis",
+        "condition": "补检两篇符合原协议的全文后主题消失或方向反转，则综合结论翻转"
+      },
+      "terminal_mode": "narrative_review",
+      "scope_reason": "综述只能综合已发表研究；不能产生新性能、因果效应或未发表实践的代表性结论"
+    },
+    "repository-mining": {
+      "purpose": "estimate_association",
+      "canonical_evidence_form": "repo_observation",
+      "inference_rule": "observational-statistical",
+      "independence_key": "per-repository-record",
+      "licenses": ["existence", "association"],
+      "min_independent_sources_by_strength": {
+        "existence": 1,
+        "association": 2
+      },
+      "required_provenance": ["fixed-snapshot", "no-causal-claim"],
+      "conditional_provenance": {},
+      "collection_steps": ["repository_mining", "cross_check"],
+      "flip_test": {
+        "step": "repository_mining",
+        "evidence_form": "repo_observation",
+        "rule": "observational-statistical",
+        "condition": "在第二个独立仓库或替代标签定义下关联消失/反向，则结论翻转"
+      },
+      "terminal_mode": "empirical_review",
+      "scope_reason": "仓库观察支持相关与预测；没有识别策略时不得写成因果机制"
+    },
+    "controlled-experiment": {
+      "purpose": "compare",
+      "canonical_evidence_form": "ea_rerun",
+      "inference_rule": "statistical",
+      "independence_key": "per-seed-metric",
+      "licenses": ["performance", "causal", "association"],
+      "min_independent_sources_by_strength": {
+        "performance": 1,
+        "causal": 1,
+        "association": 1
+      },
+      "required_provenance": ["hypothesis-before-data", "assignment-recorded", "analysis-plan-frozen"],
+      "conditional_provenance": {},
+      "collection_steps": ["controlled_run"],
+      "flip_test": {
+        "step": "controlled_run",
+        "evidence_form": "ea_rerun",
+        "rule": "statistical",
+        "condition": "换基线或按冻结分析计划重跑后区间跨零，则性能/因果结论翻转"
+      },
+      "terminal_mode": "empirical_claim",
+      "scope_reason": "因果许可依赖事前假设、分配记录与冻结分析计划；缺任一项都不能升级为因果"
+    },
+    "quasi-experiment": {
+      "purpose": "estimate_effect",
+      "canonical_evidence_form": "grouped_measurement",
+      "inference_rule": "observational-statistical",
+      "independence_key": "per-group-measurement",
+      "licenses": ["causal", "association"],
+      "min_independent_sources_by_strength": {
+        "causal": 2,
+        "association": 2
+      },
+      "required_provenance": ["identification-strategy", "sensitivity-analysis"],
+      "conditional_provenance": {},
+      "collection_steps": ["observational_collection"],
+      "flip_test": {
+        "step": "observational_collection",
+        "evidence_form": "grouped_measurement",
+        "rule": "observational-statistical",
+        "condition": "识别策略或敏感性分析改变后效应消失/跨零，则因果结论翻转"
+      },
+      "terminal_mode": "empirical_claim",
+      "scope_reason": "准实验的因果许可只限于声明的识别策略，且必须附敏感性分析"
+    },
+    "benchmark-evaluation": {
+      "purpose": "evaluate",
+      "canonical_evidence_form": "ea_rerun",
+      "inference_rule": "statistical",
+      "independence_key": "per-benchmark-run",
+      "licenses": ["performance", "association"],
+      "min_independent_sources_by_strength": {
+        "performance": 2,
+        "association": 2
+      },
+      "required_provenance": ["budget-matched", "report-variance"],
+      "conditional_provenance": {},
+      "collection_steps": ["benchmark_iterative_run"],
+      "flip_test": {
+        "step": "benchmark_iterative_run",
+        "evidence_form": "ea_rerun",
+        "rule": "statistical",
+        "condition": "同预算换基线或基准版本后排名/区间变化，则性能结论翻转"
+      },
+      "terminal_mode": "empirical_claim",
+      "scope_reason": "只在同预算、同基准版本和多次运行方差下比较；不能从基准排名直接推出因果"
+    },
+    "case-study": {
+      "purpose": "explore",
+      "canonical_evidence_form": "case_record",
+      "inference_rule": "pattern-match",
+      "independence_key": "per-case-coded-pattern",
+      "licenses": ["existence", "association", "mechanism"],
+      "min_independent_sources_by_strength": {
+        "existence": 1,
+        "association": 2,
+        "mechanism": 2
+      },
+      "required_provenance": ["evidence-before-hypothesis", "triangulation", "chain-of-evidence"],
+      "conditional_provenance": {
+        "mechanism": ["disconfirming-case-search"]
+      },
+      "collection_steps": ["case_coding"],
+      "flip_test": {
+        "step": "case_coding",
+        "evidence_form": "case_record",
+        "rule": "pattern-match",
+        "condition": "出现无法由原机制解释的偏离案例，则机制主张降级为案例内描述"
+      },
+      "terminal_mode": "narrative_review",
+      "scope_reason": "单案例只能报告机制假设；跨案例模式需独立案例与多类来源交叉印证"
+    },
+    "survey": {
+      "purpose": "describe",
+      "canonical_evidence_form": "response_dataset",
+      "inference_rule": "descriptive",
+      "independence_key": "per-respondent-record",
+      "licenses": ["existence", "association"],
+      "min_independent_sources_by_strength": {
+        "existence": 1,
+        "association": 2
+      },
+      "required_provenance": ["sampling-frame", "response-rate"],
+      "conditional_provenance": {},
+      "collection_steps": ["survey_collection"],
+      "flip_test": {
+        "step": "survey_collection",
+        "evidence_form": "response_dataset",
+        "rule": "descriptive",
+        "condition": "非应答调整或抽样框变化后分布/相关消失，则结论翻转"
+      },
+      "terminal_mode": "narrative_review",
+      "scope_reason": "问卷只支持样本内分布与相关；便利样本不得外推总体，也不支持因果或性能结论"
+    },
+    "design-science": {
+      "purpose": "design",
+      "canonical_evidence_form": "design_artifact",
+      "inference_rule": "design-cycle",
+      "independence_key": "per-design-cycle",
+      "licenses": ["design_validity", "mechanism"],
+      "min_independent_sources_by_strength": {
+        "design_validity": 2,
+        "mechanism": 2
+      },
+      "required_provenance": ["artifact-evaluation-pair", "design-cycle-iterate"],
+      "conditional_provenance": {},
+      "collection_steps": ["design_cycle"],
+      "flip_test": {
+        "step": "design_cycle",
+        "evidence_form": "design_artifact",
+        "rule": "design-cycle",
+        "condition": "第二轮同一 rubric 评价未通过，则设计有效性主张翻转"
+      },
+      "terminal_mode": "narrative_review",
+      "scope_reason": "设计产物与评估必须成对；首轮产物只能算完成一轮，不能算设计有效性已成立"
+    },
+    "action-research": {
+      "purpose": "improve_practice",
+      "canonical_evidence_form": "design_artifact",
+      "inference_rule": "design-cycle",
+      "independence_key": "per-intervention-cycle",
+      "licenses": ["existence", "mechanism"],
+      "min_independent_sources_by_strength": {
+        "existence": 1,
+        "mechanism": 2
+      },
+      "required_provenance": ["cycle-reflection"],
+      "conditional_provenance": {},
+      "collection_steps": ["action_cycle"],
+      "flip_test": {
+        "step": "action_cycle",
+        "evidence_form": "design_artifact",
+        "rule": "design-cycle",
+        "condition": "下一轮反思无法复现原机制或出现相反观察，则机制主张翻转"
+      },
+      "terminal_mode": "narrative_review",
+      "scope_reason": "行动研究支持特定情境中的机制与实践改进；单轮反思不得写成普适规律"
+    },
+    "ml-iterative-experiment": {
+      "purpose": "evaluate",
+      "canonical_evidence_form": "ea_rerun",
+      "inference_rule": "statistical",
+      "independence_key": "per-seed-metric",
+      "licenses": ["performance", "association"],
+      "min_independent_sources_by_strength": {
+        "performance": 2,
+        "association": 2
+      },
+      "required_provenance": ["report-seed-variance"],
+      "conditional_provenance": {
+        "component_claim": ["ablation-required"]
+      },
+      "collection_steps": ["benchmark_iterative_run", "iterative_ablation"],
+      "flip_test": {
+        "step": "iterative_ablation",
+        "evidence_form": "ea_rerun",
+        "rule": "statistical",
+        "condition": "移除组件或改变种子集后收益消失/区间跨零，则组件性能主张翻转"
+      },
+      "terminal_mode": "empirical_claim",
+      "scope_reason": "迭代 ML 只报告同配置多种子分布与消融；单次最优不能作为性能结论"
+    }
+  }
+}

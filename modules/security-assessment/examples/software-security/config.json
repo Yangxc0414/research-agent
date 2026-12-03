@@ -1,0 +1,6 @@
+{
+  "service": {
+    "debug": false,
+    "allowed_hosts": ["localhost"]
+  }
+}

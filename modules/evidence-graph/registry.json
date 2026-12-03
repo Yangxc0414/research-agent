@@ -1,0 +1,54 @@
+{
+  "schema_version": "evidence-graph-registry-0.1",
+  "node_kinds": {
+    "source_document": "A registered literature source with provenance and content identity.",
+    "span": "A locatable full-text excerpt bound to a source document.",
+    "idea": "A candidate hypothesis or mechanism selected for research.",
+    "design": "A pre-registration-shaped experiment design.",
+    "protocol": "A human-frozen protocol bound to a design hash.",
+    "run": "An execution capsule with dataset, code and protocol identity.",
+    "ea": "An evidence artifact produced by a run or approved local experiment.",
+    "claim": "A human-signed or draft claim with scope and assertions.",
+    "figure": "A result or schematic figure with a manifest.",
+    "manuscript_slot": "A manuscript slot bound to a claim or evidence item.",
+    "manuscript": "A draft document bound to a writing pack or claim set.",
+    "closure": "A closure report over a declared input set.",
+    "signature": "A local signature over a closure or export payload.",
+    "export": "A sealed export manifest or bundle."
+  },
+  "edge_kinds": {
+    "contains": "Structural containment, such as source document to span.",
+    "cites": "An explicit citation or evidence reference.",
+    "prior_art": "An explicit prior-art reference kept distinct from supporting evidence.",
+    "contrasts": "An explicit contrast reference kept distinct from supporting evidence.",
+    "grounds": "An idea or design is grounded in a span or source.",
+    "derives_from": "A deterministic derivation between research artifacts.",
+    "executes": "A run produced an evidence artifact.",
+    "supports": "Explicit support; never inferred from lexical overlap.",
+    "refutes": "Explicit counterevidence.",
+    "qualifies": "Explicit scope limitation or caveat.",
+    "binds": "A manuscript slot or figure is bound to a claim.",
+    "stale_from": "A current node supersedes an older content identity."
+  },
+  "origins": {
+    "explicit": "The source artifact directly declares the relation.",
+    "derived": "A stable ID, hash or field equality proves the relation."
+  },
+  "statuses": {
+    "clean": "Required nodes and edges resolve and no blocking issue is present.",
+    "needs_review": "The graph is structurally usable but has incomplete provenance or counterevidence.",
+    "blocked": "A claim path, identity, hash, reference or project boundary is invalid."
+  },
+  "audit_codes": {
+    "missing_node": "An expected artifact is absent.",
+    "unreadable_node": "An artifact cannot be parsed as the required JSON object.",
+    "unresolved_ref": "A declared evidence reference does not resolve to a graph node.",
+    "broken_edge": "An edge endpoint is missing or outside the current graph.",
+    "unsupported_claim_path": "A claim has no resolvable EA or Span derivation path.",
+    "span_provenance_incomplete": "A span lacks document hash, offset or text hash.",
+    "hash_mismatch": "Recorded content identity differs from the current bytes.",
+    "counterevidence": "A refutes or qualifies edge targets the claim or idea.",
+    "slot_binding_incomplete": "A manuscript slot declares a binding but retains no resolvable artifact ID.",
+    "path_escape": "A resolved path leaves the project root."
+  }
+}

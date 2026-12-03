@@ -2,7 +2,7 @@
 id: task-agent
 name: 任务路由与执行
 stage: S0–S12
-version: 0.7.0
+version: 0.9.0
 status: draft
 owner: research-agent
 inputs:
@@ -10,6 +10,9 @@ inputs:
   - success_criteria
   - source_scope
   - run_dataset
+  - security_domain
+  - security_input
+  - security_authorization
   - run_dir
   - g1_decision_file
   - protocol_file
@@ -52,6 +55,8 @@ invariants:
 
 ## Contract
 
+- `TaskRequest.frontier_context` 接收运行服务校验过的候选信息，并交给管线的 S2 查新。候选对照回执随同一次运行保存，当前研究说明继续作为任务目标。
+
 - 签核向导必须把它递出的命令的**后果**一起递出去（`loop_ledger.pending_study_actions`）：
   对已执行的研究，`study claim` 命令在满足条件时自带 `--baseline-file <路径>`——包内已绑定，
   或在该包与其父目录里找到 `tuned-baseline*.json` 且**数据集相同、种子有交集**（找不到就不写这个
@@ -73,7 +78,7 @@ invariants:
 - `source`: `fixture` / `real` / `openalex` / `local`；
 - `max_sources`、`run_dataset`、`run_dir`、`run_seeds`；
 - `constraints`、`success_criteria`；
-- 可选模型边界：`query_planner`、`section_writer`、`idea_proposer`、`experiment_designer`；均只通过模块构造函数注入；
+- 可选模型边界：`query_planner`、`section_writer`、`idea_proposer`、`experiment_designer`、`problem_proposer`；均只通过模块构造函数注入；`problem_proposer` 透传经典 pipeline，独立阅读领域问题，不隐式生成解空间；
 - `strict_models=true`（production）时，任一 required 模型缺失、调用失败或输出不可解析都会让任务失败，不回退规则模板；
 - `flow_mode=review|strict`：review 生成完整待审包（演示/回归）；strict 把 Q0/G1/G2 当控制流，分别在证据不足、未选 idea、未冻结协议时停止；
 - strict 续跑入口：`g1_decision_file`（selected_idea_id + human_reason）、`protocol_file`（frozen ProtocolCard，design_sha256 必须匹配当前 design）、`claim_file`（已签 ClaimRecord）、`bibliography_file`（verified DataCite snapshot）、`run_dir`（复用已完成 RunCapsule/EA，禁止为已签 claim 重跑 S5）；签署仍只能由 CLI/人工完成。
@@ -133,6 +138,9 @@ invariants:
 
 ## Changelog
 
+- 2026-12-02 · v0.9.0 · status=draft · 任务执行透传独立问题空间生成器到经典pipeline，问题阅读与解法提议分工；不增加签核权限或自动科研执行。
+- 2026-11-29 · v0.8.1 · status=draft · TaskRequest 透传安全测评领域、输入与授权；安全任务强制走完整 Pipeline，不让文献/假设专用分支忽略执行臂。
+- 2026-11-28 · v0.8.0 · status=draft · 任务运行向管线传递经过校验的选题上下文，并保留 S2 查新回执。
 - 2026-11-02 · v0.7.0 · status=draft · v0.7.0 makes the guidance own the consequences of the command it hands over. pending_study_actions now appends --baseline-file when a tuned baseline is bound inside the package or a matching report sits beside it (same dataset, overlapping seeds, verified before the path is printed), and when none exists it says so and points at study baseline instead of inventing an argument. The same action now states two things that were previously hidden until closure refused them: a stale code fingerprint means closure will block at code.unchanged and gives the verify-repro route, and a pre-registration without a baseline slot means closure will warn that the opponent was chosen after the run. Non-result actions carry no opponent language at all, because a claim that cannot be signed has no opponent to bind, and the first version of this change leaked an empty phrase, opponent available at colon, into exactly that branch. Actions carry tuned_baseline = bound/candidate/declared/bound_in_command and code_stale so a caller can branch on structure rather than reading prose. Still a read-only projection: it executes nothing and signs nothing. Five new cases in tests/test_loop_ledger.StudyGuidanceBaselineTest, 18 in the file.
 - 2026-10-30 · v0.6.3 · status=draft · 2026-10-29 · v0.6.3 · status=pilot · 修掉今天自己引入的一个闭环 bug：loop_ledger 只找 STUDY-<idea>，而 --datasets all 写的是 STUDY-<idea>-<dataset>，于是四环境都跑完的 IDEA-01 被报成 study_execution（让宿主 Agent 把四份研究重跑一遍）。新增 _idea_package(project, idea_id, declared_dataset)：精确名优先，否则按 STUDY-<idea>- 前缀收集已有包、优先返回想法声明的那个环境，都没有才返回 None。实测 runtime_data/idea-replication（4 个环境包）修复前 [(study_execution,IDEA-01),(study_execution,IDEA-02)]，修复后 [(human_gate,IDEA-01 → STUDY-IDEA-01-iris, signable=[memory_on_gate_off]),(study_execution,IDEA-02)]——已执行的进入签核门，未执行的才给重跑命令。新增回归测试。同时暴露一条真实限制（记入 55- §8）：overturn 判定只看同一个 studies/ 目录，因此这里被推荐签署的 memory_on_gate_off（iris@32 positive）在另一个项目里已被 iris@64 判为未判定——跨项目的证据目前互相看不见。
 - 2026-10-29 · v0.6.2 · status=draft · 2026-10-29 · v0.6.2 · status=pilot · study_replication 动作改为优先给出**带溯源**的复现命令：_replication_action 读取包的 study-origin.json，若绑了 idea_id+run_id 就产出 study from-idea --datasets <未试环境列表>（复现同时保留想法溯源），否则退回 study search --dataset <单个未试> 的因子式命令；study_execution 动作新增 replication_option="--datasets all" 与 replication_note，让宿主 Agent 第一次执行时就看到多环境选项。动作仍只是建议，执行与签核都在 CLI/人。

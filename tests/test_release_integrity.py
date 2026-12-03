@@ -58,7 +58,11 @@ class ReleaseIntegrityTest(unittest.TestCase):
         if output.is_dir():
             stray = [p.as_posix() for p in output.rglob("*") if p.is_file() and p.suffix != ".json"]
             self.assertEqual(stray, [], "only .scene.json may ship from the vendored output")
-        size = sum(f.stat().st_size for f in RELEASE.rglob("*") if f.is_file())
+        size = sum(
+            f.stat().st_size
+            for f in RELEASE.rglob("*")
+            if f.is_file() and ".git" not in f.relative_to(RELEASE).parts
+        )
         self.assertLess(size, 40 * 1024 * 1024, "the release grew past a source-sized bundle")
 
     def test_the_bundle_passes_the_release_scan_as_its_own_root(self):

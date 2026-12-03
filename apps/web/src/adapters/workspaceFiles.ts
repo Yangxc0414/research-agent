@@ -190,14 +190,15 @@ export const workspaceFiles = {
   },
 
   async restore(workspaceId: string): Promise<WorkspaceFileScan | null> {
+    let handle: FileSystemDirectoryHandle | null;
     try {
-      const handle = await idbGet(workspaceId);
-      if (!handle) return fallbackCache.get(workspaceId) ?? null;
-      return scanHandle(handle);
+      handle = await idbGet(workspaceId);
     } catch (caught) {
       if (fallbackCache.has(workspaceId)) return fallbackCache.get(workspaceId) ?? null;
       throw caught;
     }
+    if (!handle) return fallbackCache.get(workspaceId) ?? null;
+    return scanHandle(handle);
   },
 
   async fromFiles(workspaceId: string, files: File[]): Promise<WorkspaceFileScan> {

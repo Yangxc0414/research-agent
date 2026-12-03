@@ -2,11 +2,13 @@ import type { ChangeEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { APP_VERSION } from "../domain/catalog";
+import { DEMO_LABELS } from "../domain/seed";
 import { siteHref } from "../domain/links";
 import { formatShortcutLabel } from "../domain/shortcuts";
 import type { ResearchTask } from "../domain/types";
 import { formatBytes, isoNow, relativeTime } from "../domain/utils";
 import { requestAutomationPlan } from "../adapters/runtimeApi";
+import { workspaceFiles } from "../adapters/workspaceFiles";
 import { usePreviewStore } from "../state/previewStore";
 import { useWorkspaceStore } from "../state/workspaceStore";
 import { Icon } from "./Icon";
@@ -57,11 +59,14 @@ export function Sidebar() {
     }
     const name = (files[0].webkitRelativePath.split("/")[0] || "本地资料").slice(0, 40);
     const bytes = files.reduce((sum, file) => sum + file.size, 0);
-    addPreviewFiles(files);
-    actions.addWorkspace({
+    const workspaceId = actions.addWorkspace({
       name,
-      note: `本地文件夹 · ${files.length} 个文件 · ${formatBytes(bytes)} · 可预览`,
-      folder: { name, files: files.length, bytes, importedAt: isoNow() }
+      note: `本地文件夹 · ${files.length} 个文件 · ${formatBytes(bytes)} · 本次会话可预览`,
+      folder: { name, files: files.length, bytes, importedAt: isoNow(), source: "files" }
+    });
+    addPreviewFiles(files, workspaceId);
+    void workspaceFiles.fromFiles(workspaceId, files).catch(() => {
+      actions.notify("工作区已创建，但文件索引失败；请在文件面板重新选择文件夹");
     });
   };
 
@@ -101,7 +106,11 @@ export function Sidebar() {
         `后端运行计划 ${plan.fingerprint.slice(-8)} 已生成：${plan.stages.length} 阶段，停在 ${plan.stop_at}`
       );
     } catch {
-      actions.notify("已切换到全自动；runtime 离线，使用本地阶段计划");
+      actions.notify(
+        __STATIC_ONLY__
+          ? "已切换到全自动；静态演示构建不含 runtime，使用本地阶段计划推演"
+          : "已切换到全自动；runtime 离线，使用本地阶段计划"
+      );
     }
   };
 
@@ -124,18 +133,38 @@ export function Sidebar() {
 
   const taskStatus = (task: ResearchTask) => {
     if (task.auto.running) return task.auto.paused ? "暂停" : "运行中";
+    // Seeded demo sessions carry a role label so a viewer can tell them apart at a glance.
+    // But a demo role must not swallow a real gate state: the full-chain replay
+    // is blocked at the claim gate, and the right panel says so — the sidebar
+    // must not read as "finished normally".
+    const demo = DEMO_LABELS[task.id];
+    if (demo) {
+      // Short pill text keeps the task title readable. Full label + hint stay
+      // in the row tooltip, so no information is lost.
+      return task.status === "blocked" && !demo.short.includes("待签")
+        ? `${demo.short} · 待签`
+        : demo.short;
+    }
     if (task.status === "blocked") return "待签";
     return relativeTime(task.updatedAt);
   };
 
   const renderTask = (task: ResearchTask) => {
     const selected = !welcomeOpen && selectedTaskId === task.id;
+    const demo = DEMO_LABELS[task.id];
+    const statusTitle = demo
+      ? `${task.name}\n\n${demo.hint}`
+      : task.status === "blocked"
+        ? "待签：证据已齐，等待人工签署断言；签名只在本地 CLI 产生"
+        : undefined;
     return (
       <div className="task-row-wrap" key={task.id}>
         <button
           type="button"
           className={`task-row${selected ? " is-selected" : ""}`}
           data-status={task.status}
+          data-demo={demo ? "1" : undefined}
+          data-demo-tone={demo?.tone}
           data-auto={task.auto.running ? (task.auto.paused ? "paused" : "running") : "idle"}
           onClick={() => actions.selectTask(task.id)}
           aria-current={selected ? "page" : undefined}
@@ -143,7 +172,7 @@ export function Sidebar() {
         >
           <span className="task-dot" aria-hidden="true" />
           <span className="task-row-title">{task.name}</span>
-          <span className="task-row-time">{taskStatus(task)}</span>
+          <span className="task-row-time" title={statusTitle}>{taskStatus(task)}</span>
         </button>
         <button
           type="button"
@@ -176,6 +205,15 @@ export function Sidebar() {
             <kbd>{formatShortcutLabel(shortcuts.newSession)}</kbd>
           </button>
           <div className="quick-grid">
+            <button
+              type="button"
+              className={__STATIC_ONLY__ ? "quick-tile is-demo" : "quick-tile"}
+              onClick={() => actions.startDemoPlayer()}
+              title="一键演示完整流程：逐步回放教学版九阶段（可暂停/步进/切真实闭环）"
+            >
+              <span className="quick-tile-icon is-play"><Icon name="play" size={13} /></span>
+              <span>{__STATIC_ONLY__ ? "完整演示" : "教学回放"}</span>
+            </button>
             <button
               type="button"
               className="quick-tile"
@@ -309,7 +347,9 @@ export function Sidebar() {
                       </span>
                       <span className="workspace-folder"><Icon name="folder" size={13} /></span>
                       <span className="workspace-name">{workspace.name}</span>
-                      {workspace.folder && <span className="workspace-fs">FS</span>}
+                      {workspace.folder && <span className="workspace-fs" title={workspace.folder.source === "handle" ? "已授权目录句柄" : "本次会话临时文件"}>
+                        {workspace.folder.source === "handle" ? "FS" : "临时"}
+                      </span>}
                       <span className="workspace-count">{allCount}</span>
                     </button>
                     <span className="workspace-actions">
@@ -370,7 +410,7 @@ export function Sidebar() {
           <span className="profile-avatar"><Icon name="logo" size={15} /></span>
           <span className="profile-copy">
             <b>本地研究者</b>
-            <small>v{APP_VERSION} · LOCAL · 演示数据</small>
+            <small>v{APP_VERSION} · LOCAL · 研究工作台</small>
           </span>
         </button>
         <a className="profile-icon profile-link" href={siteHref()} title="返回站点" aria-label="返回站点">

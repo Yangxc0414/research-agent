@@ -4,15 +4,16 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const STAGE_LABELS = {
   literature: ["检索与阅读", "LITERATURE"],
   idea: ["假设收敛", "IDEA"],
-  experiment: ["设计冻结", "DESIGN"],
+  experiment: ["设计草案", "DESIGN"],
   run: ["复现执行", "RUN"],
   figure: ["科研绘图", "FIGURE"],
   paper: ["写作与槽位", "PAPER"],
   grant: ["基金骨架", "GRANT"],
 };
 const DEFAULT_STAGES = Object.keys(STAGE_LABELS);
+const DEFAULT_API = location.pathname.startsWith("/_site/") ? location.origin : "http://127.0.0.1:8787";
 const state = {
-  api: "http://127.0.0.1:8787",
+  api: DEFAULT_API,
   online: false,
   health: null,
   jobId: "",
@@ -78,7 +79,7 @@ function apiUrl(path) {
 
 function normalizeApi(value) {
   const trimmed = (value || "").trim().replace(/\/+$/, "");
-  return trimmed || "http://127.0.0.1:8787";
+  return trimmed || DEFAULT_API;
 }
 
 async function jsonFetch(path, options = {}, timeout = 8000) {
@@ -647,7 +648,7 @@ function applyPreset(name) {
 function init() {
   let saved = "";
   try { saved = localStorage.getItem("researchAgentRuntime") || ""; } catch (_) {}
-  state.api = normalizeApi(saved || refs.api.value);
+  state.api = normalizeApi(saved || DEFAULT_API);
   refs.api.value = state.api;
   refs.connect.addEventListener("click", connect);
   refs.form.addEventListener("submit", startRun);

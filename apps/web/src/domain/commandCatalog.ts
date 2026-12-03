@@ -43,6 +43,15 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     available: (task) => !isRunning(task) && !readOnly(task)
   },
   {
+    id: "harvest",
+    name: "arXiv 一键检索",
+    description: "查询扩展 → arXiv 检索 → 下载公开 PDF → 本地解析成 span（需显式联网）",
+    hint: "/harvest <研究问题>",
+    group: "run",
+    aliases: ["arxiv"],
+    available: (task) => !isRunning(task) && !readOnly(task)
+  },
+  {
     id: "pause",
     name: "暂停",
     description: "暂停当前运行，保留未完成阶段",

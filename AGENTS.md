@@ -186,6 +186,7 @@ python -m research_agent pipeline run --topic "..." --language en --venue en_con
 python -m research_agent protocol freeze --design research_agent/web/data/pipeline-chemlab/experiment.json --capsule research_agent/web/data/pipeline-chemlab/run/run-capsule.json --limitation "single public dataset" --human-reason "checked design/capsule" --output-dir research_agent/web/data/protocol
 python -m research_agent study replicate --project research-project   # 只读：按设计分组，只数判定的数据集
 python -m research_agent closure check --demo research_agent/web/data/pipeline-chemlab/demo.json --claim research_agent/web/data/run-claim/claim.json --output-dir research_agent/web/data/closure
+python -m research_agent kernel audit --project research_agent/web/data/closed-loop --run-id RUN-E2E-02 --signers-path runtime_data/signers.json  # 只读：证据归属/哈希/断言/签名审计
 python -m research_agent lineage build --bundle research_agent/web/data/closed-loop --output-dir research_agent/web/data/closed-loop/lineage
 python -m research_agent lineage verify --manifest research_agent/web/data/closed-loop/lineage/lineage.json --bundle research_agent/web/data/closed-loop --output-dir research_agent/web/data/closed-loop/impact-clean
 python -m research_agent lineage impact --baseline research_agent/web/data/closed-loop/lineage/lineage.json --bundle research_agent/web/data/closed-loop-changed --output-dir research_agent/web/data/closed-loop-changed-impact --fail-on-stale
@@ -273,6 +274,7 @@ python -m unittest discover -s tests -v
 - [ ] 目标模块测试通过，未破坏其他模块；
 - [ ] 输出仍遵守 `fixture_mode` / `span-only` / no-claim 边界；
 - [ ] 没有新增未使用依赖；
+- [ ] 跑过 `python scripts/docs_audit.py`（设计档案编号唯一、索引链接有效、计数一致）与 `python scripts/repo_hygiene.py`：站点生成副本与源一致、无浏览器/模型缓存目录、工作流路径筛选没有指向不存在的文件；
 - [ ] 改动文件清单与规格 changelog 能对上。
 
 ## 7. 不要做
@@ -321,6 +323,16 @@ python -m unittest discover -s tests -v
 | memory-port | META（记忆写入端口） | `research_agent/memory_port.py` | `modules/memory-port/SPEC.md` |
 | ccfa-audit | S4 | `research_agent/ccfa_audit.py` + `cli_design.py` | `modules/ccfa-audit/SPEC.md` |
 | exec-port | META（执行面接缝） | `research_agent/execport/exec_port.py` | `modules/exec-port/SPEC.md` |
+| method-registry | META（阶段×方法） | `research_agent/method_registry.py` + `modules/method-registry/registry.json` | `modules/method-registry/SPEC.md` |
+| ese-exec | S5（ESE 研究执行 + 探索循环） | `research_agent/ese_exec.py` + `research_agent/ese_explore.py` + `scripts/run_ese_study.py` + `scripts/ese_explore.py` | `modules/ese-exec/SPEC.md` |
+| efficacy-compiler | S0 draft（方法绑定效力契约） | `research_agent/efficacy_compiler.py` + `modules/efficacy-compiler/registry.json` + `research_agent/cli.py`（`efficacy` 命令组） | `modules/efficacy-compiler/SPEC.md` |
+| evidence-graph | S1–S16 draft（只读论证链） | `research_agent/evidence_graph.py` + `research_agent/cli.py`（`evidence graph` 命令组） | `modules/evidence-graph/SPEC.md` |
+| research-blueprint | S0–S12 draft（方法组合研究蓝图） | `research_agent/research_blueprint.py` + `research_agent/cli.py`（`blueprint` 命令组） | `modules/research-blueprint/SPEC.md` |
+| frontier-radar | S0–S3 draft（前沿信号与科研组合编译） | `research_agent/frontier_radar.py` + `research_agent/frontier_feeds.py` + `research_agent/research_frame_review.py` + `research_agent/security_research.py` + `research_agent/cli.py`（`frontier` 命令组） | `modules/frontier-radar/SPEC.md` |
+| security-assessment | S4–S16 draft（安全科研链） | `research_agent/security_assessment.py` + `modules/security-assessment/`（profile/research-profile） | `modules/security-assessment/SPEC.md` |
+| workflow | META draft（活动编排模型） | `research_agent/workflow_orchestration.py` + `modules/workflow/process-model.json` | `modules/workflow/SPEC.md` |
+| local-broker | META pilot（本地命令代理，独立进程） | `research_agent/local_broker.py` + `apps/web` LocalBrokerPanel | `modules/local-broker/SPEC.md` |
+| signal-distill | S0–S1 draft（语料→信号卡→台账） | `research_agent/signal_distill.py` + `research_agent/cli.py`（`signal` 命令组） | `modules/signal-distill/SPEC.md` |
 
 每个模块的测试在 `tests/`；完整纵切见 `research_agent/pipeline.py`。`research_agent/vendor/astradraw/` 是从本地完整复制的第三方绘图工作流，**不要改上游脚本**；需要适配时只改 `research_agent/adapters/astradraw_renderer.py` 与 `svg_audit.py`。
 

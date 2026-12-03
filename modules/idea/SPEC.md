@@ -2,7 +2,7 @@
 id: idea
 name: 假设收敛
 stage: S2–S3
-version: 0.26.0
+version: 0.29.0
 status: pilot
 owner: research-agent
 inputs:
@@ -58,6 +58,8 @@ invariants:
 
 ## Contract
 
+- 运行采用前沿候选时，用其目标问题与组成方法发起一次额外检索，复用该运行的文献适配器。剔除台账已列引用和 S1 已用来源，按候选的方法词与问题词筛查相关性。回执记录查询、已有近邻、被筛去的记录和新增线索。经典流程可以在 Q0 停点保留查新回执。到达 S2 时，查新结果供生成候选时对照，仍只允许本次 S1 片段进入 `evidence_refs`。无新增线索或检索失败时保留待核状态。
+
 - 评审方独立检索（反证先验文献）：`innovation review --prior-art-corpus <真实语料> [--prior-art-limit N]`
   让 novelty 审稿人在想法生成**之后**，用每个想法自己的 mechanism/novelty_claim 措辞另起检索，
   拿到与生成方证据集**分离**的候选先验文献，逐条带 `overlap`（词法重叠）与
@@ -68,7 +70,7 @@ invariants:
   边界：词法重叠是给人/模型看的指针，不是"已被做过"的证明；检索只用离线语料端口
   （`RetrieverPort.search`），不联网、不创建 Claim/EA/Verdict、不影响签核。
 
-- 输入：`topic`、`Span[]`、`max_candidates`；可选 `prior_art_searcher(query, limit)`；
+- 输入：`topic`、`Span[]`、`max_candidates`；可选 `prior_art_searcher(query, limit)`；可选 `method_context` 进入 proposer payload 与 warnings，候选仍须解析到输入 span 并经人工 G1；
 - 可选输入 `gap_pack`（`gaps` / `brief_gaps` / `facets` / `themes`，全部来自 S1 与 S1b 已有回执，不新增来源或数值）：S2 用它把候选绑定到**可验证的跨来源主题**，不得凭空贴标签；
 - 输出：`IdeaCard` 带 `gap_ref` 与 `relation_type`。`gap_ref` 仅在候选 `evidence_refs` 命中 S1b 跨来源主题（`source_count>=2` 且 `stances[].evidence` 能解析到输入 span）时取 `theme:<theme_id>`；否则为 `unbound`（有缺口但无法验证绑定）或 `none`（未提供 gap_pack）。禁止按 index 轮转分配或编造关联；
 - `relation_type` ∈ `single_source` / `contrast` / `theme_co_occurrence` / `unclassified`。离线确定性路径的 S1b `agreement` / `tension` 恒为空、`stance` 恒 `mixed`，因此**不得**据此输出 `tension` / `agreement`；`theme_co_occurrence` 只表示词法共现，不是语义综合；
@@ -141,6 +143,12 @@ invariants:
 
 ## Changelog
 
+- 2026-11-28 · v0.29.0 · status=pilot · 将用户采用的前沿组合及近邻证据缺口带入 S2 查新和模型候选提示。
+- 2026-11-24 · v0.28.0 · status=pilot · 方法执行上下文：IdeaRequest.method_context 进入 proposer payload 与 warnings；候选仍受 span/G1 约束，不自动 novelty/G1。
+- 2026-11-18 · v0.27.2 · status=pilot · pipeline run 暴露 --max-candidates（1-8，默认 3）：候选上限随文献宽度可调，仍由 G1 人签收敛；idea 模块输入不变
+- 2026-11-18 · v0.27.1 · status=pilot · 创新评审双写 innovation-review.json 到 runs/<id> 与 --output-dir（_review_destinations 去重），manuscript draft 不再依赖手动拷贝
+- 2026-11-18 · v0.27.0 · status=pilot · 创新评审的实验计划校验按 profile 分流：只有 search_factorial 才用 search_lab 因子词汇校验；protocol_run/local_tabular_experiment 的设计变量（如项目/提交大小分层）不再被误判为不可执行，标 deferred_design
+- 2026-11-18 · v0.26.1 · status=pilot · 词法预审扩展：ranking/rank/gap/outperform/better than/worse than/effect size/benchmark 计入 metric signal，避免把带比较的否证条件误判为 needs_metric；不改变推荐语义
 - 2026-11-11 · v0.26.0 · status=pilot · 消费侧改 kind-first：require_lens_diversity/demote_candidate/carry_falsification/carry_forward/require_falsification_binding 按类型分派，文本解析仅作旧输入回退；feedback_constraints_applied provenance 增 constraint_kind；未知 kind 不消费、不猜测。tests/test_idea 2 项。
 - 2026-11-11 · v0.25.0 · status=pilot · 反馈环回指消费：IdeaRequest.generation_constraints 消费 feedback 0.4.0 新鲜约束（homogeneity 强制 lens 多样性、belief_revision 对 revise-or-drop 候选 shortlist 降权、t6b 携带已执行否证条件进 falsification）；IdeaResult.feedback_constraints_applied 写 provenance（loop_id/subject/source sha256/effect），idea.json 可追溯哪条判定塑造了候选；无约束时逐字节不变；G1/Claim 边界不变。tests/test_idea 增消费侧断言。
 - 2026-11-07 · v0.24.1 · status=pilot · 模型/宿主供给面同步（patch）：0.24.0 让 IdeaCard 承载 prediction，但 IDEA_SYSTEM 仍要求模型只输出 5 个字段并禁止指标，导致真实 run 永远拿不到十槽位；且该提示词要求的是嵌套 prediction 对象，而 0.24.0 的 _model_cards 只读顶层扁平字段，二者不一致（上一轮测试用扁平 proposer 未暴露，本轮端到端测试抓到）。本 patch：IDEA_SYSTEM 声明十槽位、仅当研究对象确属已注册可执行档位时才填、不确定或不在册必须省略且禁止编造；_model_cards 优先读嵌套 prediction 并兼容旧扁平答案；新增 tests/test_idea_model_contract.py 4 例钉住提示词、gateway→IdeaCard→testable、宿主不给预测时 not_testable_here、档位外 cannot_test。host_model._validate 只检查 require_keys 不拒绝额外字段，故十槽位可穿过 WorkBuddy host-model 交接面。不改契约、不改门禁、不宣称质量提升。

@@ -18,6 +18,7 @@
 .dl-guide * { box-sizing: border-box; }
 
 .dl-guide-head {
+  cursor: pointer;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -207,7 +208,7 @@ main > .dl-commands {
 }
 
 @media (max-width: 640px) {
-  .dl-guide { margin: 8px; padding: 9px 10px; }
+  .dl-guide { margin: 8px; padding: 9px 10px; width: auto; max-width: calc(100% - 16px); }
   .dl-glossary > dl { grid-template-columns: minmax(0, 1fr); gap: 1px; }
   .dl-glossary dd { margin-bottom: 5px; }
 }

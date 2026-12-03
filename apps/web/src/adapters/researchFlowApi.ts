@@ -1,0 +1,140 @@
+import { request, runtimeUrl } from "./runtimeApi";
+import type { ResearchFrame, SolutionSpaceResult } from "./runtimeApi";
+import { authHeaders } from "./runtimeAuth";
+import { requireRuntime } from "../domain/capabilities";
+
+export type StageId = "problem" | "radar" | "method" | "experiment" | "paper" | "results";
+export type FlowSource = "local" | "real" | "arxiv" | "fixture";
+export type StageStatus = "pending" | "running" | "needs_input" | "needs_model" | "needs_execution" | "awaiting_confirmation" | "ready" | "failed" | "completed";
+export interface RepositoryReference { url: string; source_ref: string; role: string }
+interface ProblemExcerpt {
+  ref: string; source_id: string; section: string; page: number | null; text: string; truncated?: boolean;
+}
+interface StageTechnique {
+  id: string; name: string; input: string; output: string; mechanism: string; evidence_refs: string[]; source_domain?: string;
+}
+export interface SolutionStageCard {
+  label: string; purpose: string; inputs: string[]; outputs: string[]; constraints: string[];
+  status: string; sha256: string;
+}
+type ProblemPool = NonNullable<ResearchFrame["problem_space"]>;
+type ProblemCandidate = NonNullable<ProblemPool["problems"]>[number];
+export interface ExecutionConfiguration {
+  backend: "opencode" | "dsh-headless" | "command";
+  command?: string[];
+  timeout_seconds: number;
+  allow_network: boolean;
+}
+export interface ExecutionPlan {
+  status: string;
+  plan_sha256: string;
+  plan_path: string;
+  executable_available: boolean;
+  validation_mode?: string;
+  command_preview: string | string[];
+  warnings: string[];
+  paths?: { workspace?: string; output_dir?: string; receipt?: string };
+  broker_command: { argv: string[]; cwd: string; timeout_sec: number };
+}
+export interface RQDimension {
+  id: string; question: string; kind: "overall" | "diagnostic" | "ablation";
+  count: number; denominator: number; frequency: number;
+  paper_ids: string[]; evidence_refs: string[]; reason: string; selected: boolean;
+  design?: {
+    methods: string[]; datasets: string[]; metrics: PlanConfiguration["metrics"];
+    conditions: string[]; rationale: string;
+  } | null;
+  design_status?: "ready" | "needs_design";
+  design_gaps?: Array<{ code: string; detail: string }>;
+}
+export interface PlanConfiguration {
+  methods: string[]; datasets: string[]; metrics: Array<{ id: string; unit: string }>;
+  seeds: number[]; budget_seconds: number;
+}
+export interface WorkingPaper {
+  phase: string; status: string;
+  sections: Array<{ id: string; title: string; text: string; word_count: number; budget_min: number; budget_max: number }>;
+  tables: Array<Record<string, unknown>>;
+  slots: Array<{ slot_id: string; token: string; metric: string; [key: string]: unknown }>;
+  figures: Array<{ figure_id: string; kind: string; svg?: string; caption: string }>;
+  markdown: string; layout: Record<string, unknown>;
+  latex?: string;
+  contributions?: string[];
+  comparison_rows?: Array<{ reference_id: string; approach: string; gap: string }>;
+  result_notes?: Record<string, string>;
+  rq_details?: Record<string, { question: string; rationale: string }>;
+  audit: { ok: boolean; checks: unknown };
+  paper_sha256: string; submission_ready: false;
+  bindings?: unknown;
+  references?: Array<{ reference_id: string; title: string; paper_id: string }>;
+  [key: string]: unknown;
+}
+export interface StageArtifacts {
+  problem: { frame: Omit<ResearchFrame, "problem_space"> & { problem_evidence?: ProblemExcerpt[];
+      problem_space?: Omit<ProblemPool, "problems"> & { problems?: Array<ProblemCandidate & { stage_card?: SolutionStageCard }> };
+      reading_coverage?: { omitted_refs: string[]; incomplete_refs?: string[] } };
+    literature_summary: { source_count: number; span_count: number }; repositories: RepositoryReference[];
+    publications?: Array<{ status: string; title: string; venue?: string; doi?: string }>;
+    repository_reading?: { status: string; files: Array<{ path: string; start_line?: number; end_line?: number }>;
+      matches: Array<{ path: string; line: number; detail: string; paper_ref: string }>;
+      omitted_paths?: string[]; file_list_limited?: boolean; budget_reached?: boolean;
+      read_trace?: Array<{ op: string; ref?: string }> } };
+  radar: SolutionSpaceResult & { repositories?: RepositoryReference[]; stage_index?: StageTechnique[];
+    stage_card?: SolutionStageCard;
+    retrieval_trace?: { reused: Array<{ run_id: string; sha256: string }>; supplement: FlowSource | null; query: string; gap: string } };
+  method: { execution_plan?: ExecutionPlan; receipt?: Record<string, unknown> };
+  experiment: { matrix: { dimensions: RQDimension[]; [key: string]: unknown }; plan_config: PlanConfiguration };
+  paper: WorkingPaper;
+  results: { execution_plan?: ExecutionPlan; receipt?: Record<string, unknown>; paper?: WorkingPaper };
+}
+export interface FlowStage {
+  id: StageId; label: string; status: StageStatus; artifact: Record<string, unknown> | null;
+  error: string; attempt: number;
+  pending_host_model?: unknown; next_action?: unknown;
+}
+export interface FlowArtifact { id: string; name: string; stage: StageId; url: string; kind: string }
+export interface ResearchSession {
+  schema_version: "research-session-0.1";
+  session_id: string; domain: string; revision: number; status: string;
+  current_stage: StageId; updated_at: string; stages: FlowStage[];
+  config: { source: FlowSource; technology_source: FlowSource; allow_network: boolean; max_sources: number;
+    repository_url?: string; repository_path?: string; execution?: ExecutionConfiguration };
+  decisions: Record<string, unknown>; artifacts: FlowArtifact[]; warnings: string[];
+  pending_host_model?: unknown; pending_turn?: unknown; next_action?: unknown; interrupted?: boolean;
+}
+export type FlowSummary = Pick<ResearchSession, "session_id" | "domain" | "status" | "current_stage" | "updated_at" | "revision">;
+export interface FlowIndex {
+  sessions: FlowSummary[];
+  capabilities: { local_corpus: boolean; real_corpus: boolean; network_sources: string[];
+    stages: Array<{ id: StageId; label: string }>; project_label: string };
+}
+export interface CreateFlow {
+  domain: string; source: FlowSource; technology_source: FlowSource; allow_network: boolean;
+  max_sources: number; observations?: string; repository_url?: string; reading_repository_path?: string;
+  human_reason?: string; allow_publication_lookup?: boolean;
+}
+export type FlowAction = "select_problem" | "select_plan" | "ingest_execution" | "confirm_rqs" | "confirm_paper" | "retry" | "revise";
+const root = "/api/research/flows";
+const sessionPath = (id: string) => `${root}/${encodeURIComponent(id)}`;
+export const researchFlowApi = {
+  list: () => request<FlowIndex>(root, undefined, 10000),
+  get: (id: string) => request<ResearchSession>(sessionPath(id), undefined, 10000),
+  create: (input: CreateFlow) => request<ResearchSession>(root, { method: "POST", body: JSON.stringify(input) }, 120000),
+  act: (id: string, revision: number, action: FlowAction, payload: Record<string, unknown> = {}) =>
+    request<ResearchSession>(`${sessionPath(id)}/actions`, { method: "POST", body: JSON.stringify({ action, expected_revision: revision, payload }) }, 120000),
+  async download(id: string, artifact: FlowArtifact): Promise<void> {
+    // Use the registered ID, never an arbitrary URL or filesystem path from generated content.
+    const path = `${sessionPath(id)}/artifacts/${encodeURIComponent(artifact.id)}`;
+    requireRuntime(path);
+    const response = await fetch(runtimeUrl(path), { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new Error(`${response.status} 产物下载失败`);
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url; link.download = artifact.name; link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+};
+
+export function artifactFor<K extends StageId>(session: ResearchSession, id: K): StageArtifacts[K] | null {
+  return session.stages.find((stage) => stage.id === id)?.artifact as StageArtifacts[K] | null;
+}

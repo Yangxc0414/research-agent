@@ -1,0 +1,2369 @@
+{
+  "schema": "ese-method-registry-0.7",
+  "boundary": "方法注册表是数据不是门禁：它给出阶段×方法的任务卡、必填字段与检查项，检查结果只作 advisory，不改变任何 gate/claim/signature 语义。",
+  "stages": [
+    {
+      "id": "S0",
+      "name": "问题框定与路由"
+    },
+    {
+      "id": "S1",
+      "name": "多源检索与全文阅读"
+    },
+    {
+      "id": "S1b",
+      "name": "跨来源综合矩阵"
+    },
+    {
+      "id": "S2-S3",
+      "name": "缺口与创新评审"
+    },
+    {
+      "id": "S4",
+      "name": "实验/研究设计"
+    },
+    {
+      "id": "S5",
+      "name": "执行与证据"
+    },
+    {
+      "id": "S5b",
+      "name": "Claim 草稿与签核"
+    },
+    {
+      "id": "S6",
+      "name": "图表"
+    },
+    {
+      "id": "S8-S12",
+      "name": "写作与评审"
+    },
+    {
+      "id": "S13-S16",
+      "name": "闭包与签核"
+    }
+  ],
+  "methods": [
+    {
+      "id": "systematic-literature-review",
+      "name_zh": "系统文献综述（SLR）",
+      "name_en": "Systematic Literature Review",
+      "fit_stages": [
+        "S0",
+        "S1",
+        "S1b",
+        "S8-S12"
+      ],
+      "guidelines": [
+        {
+          "key": "kitchenham2007",
+          "citation": "Kitchenham & Charters (2007). Guidelines for Performing Systematic Literature Reviews in Software Engineering. EBSE Technical Report.",
+          "mandates": "研究问题、检索协议、检索式与数据库、纳入/排除标准、质量评估、数据抽取与综合"
+        },
+        {
+          "key": "wohlin2014",
+          "citation": "Wohlin (2014). Guidelines for Snowballing in Systematic Literature Studies and a Replication in Software Engineering. EASE.",
+          "mandates": "起始集（start set）的合理性、后向/前向滚雪球、与数据库检索的合并报告"
+        },
+        {
+          "key": "page2021",
+          "citation": "Page et al. (2021). The PRISMA 2020 statement. BMJ.",
+          "mandates": "识别/筛选/纳入的数量流与排除理由"
+        }
+      ],
+      "protocol_fields": [
+        "research_questions",
+        "search_strategy",
+        "databases",
+        "search_date",
+        "inclusion_criteria",
+        "exclusion_criteria",
+        "quality_assessment",
+        "data_extraction",
+        "synthesis_method"
+      ],
+      "threat_focus": [
+        "construct",
+        "external",
+        "reproducibility"
+      ],
+      "artifacts": [
+        "S1 文献台账",
+        "检索式与检索日期",
+        "纳入/排除清单",
+        "质量评估表",
+        "PRISMA 计数",
+        "综合矩阵"
+      ],
+      "cannot_support": [
+        "因果效应",
+        "新方法的性能",
+        "未发表工业实践的代表性"
+      ],
+      "checks": [
+        {
+          "id": "slr.protocol",
+          "severity": "blocker",
+          "requires": [
+            "research_questions",
+            "search_strategy",
+            "inclusion_criteria",
+            "exclusion_criteria"
+          ]
+        },
+        {
+          "id": "slr.reproducible_search",
+          "severity": "warn",
+          "requires": [
+            "databases",
+            "search_date"
+          ]
+        },
+        {
+          "id": "slr.quality",
+          "severity": "warn",
+          "requires": [
+            "quality_assessment"
+          ]
+        },
+        {
+          "id": "slr.screening_agreement",
+          "severity": "warn",
+          "requires": [
+            "screening_agreement"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "研究问题",
+        "协议与偏离",
+        "检索策略（数据库/检索式/日期）",
+        "纳入排除与筛选一致性",
+        "质量评估",
+        "数据抽取",
+        "综合与证据地图",
+        "效度威胁",
+        "复现入口"
+      ],
+      "stage_tasks": {
+        "S0": "把问题收成可检索的 RQ；声明综述类型（映射式/系统式）与更新策略",
+        "S1": "先写检索协议再检索；记录数据库、检索式、日期、命中数；滚雪球需给出 start set 依据",
+        "S1b": "按主题×来源建矩阵；标注一致点/张力/未使用来源；报告覆盖缺口",
+        "S8-S12": "按 PRISMA 与 Kitchenham 报告结构写；检索日期与计数必须可复现"
+      },
+      "inputs": [
+        "研究问题（RQ）",
+        "检索协议：检索式 / 数据库 / 检索日期",
+        "纳入与排除标准",
+        "质量评估清单"
+      ],
+      "evidence_sources": [
+        "已发表研究全文（期刊 / 会议）",
+        "预印本与灰色文献（显式声明）",
+        "各原始研究自身报告的数据（二手证据）"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "可复现性：检索与筛选可被他人重放",
+          "basis": "Kitchenham 2007 §协议与检索策略"
+        },
+        {
+          "dimension": "筛选一致性：多人按标准筛选并报告数量流",
+          "basis": "PRISMA 2020（识别/筛选/纳入）"
+        },
+        {
+          "dimension": "外部效度受原始研究集合限制",
+          "basis": "Wohlin 2014（滚雪球与数据库合并）"
+        }
+      ],
+      "tags": [
+        "预注册协议",
+        "筛选标准",
+        "质量评估",
+        "综合矩阵"
+      ],
+      "composition_id": "confirmatory",
+      "validity_focus": {
+        "primary": "reproducibility",
+        "secondary": [
+          "construct",
+          "external"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "fixed",
+        "detail": "检索协议、数据库与截止日期冻结后不再改动；不得按结果补检索"
+      },
+      "selection_signals": [
+        {
+          "phrase": "系统综述",
+          "weight": 3
+        },
+        {
+          "phrase": "文献综述",
+          "weight": 3
+        },
+        {
+          "phrase": "PRISMA",
+          "weight": 3
+        },
+        {
+          "phrase": "检索策略",
+          "weight": 2
+        },
+        {
+          "phrase": "纳入排除",
+          "weight": 2
+        },
+        {
+          "phrase": "研究空白",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "repository-mining",
+      "name_zh": "软件仓库挖掘",
+      "name_en": "Mining Software Repositories",
+      "fit_stages": [
+        "S1",
+        "S4",
+        "S5",
+        "S5b"
+      ],
+      "guidelines": [
+        {
+          "key": "kalliamvakou2014",
+          "citation": "Kalliamvakou et al. (2014). The Promises and Perils of Mining GitHub. MSR.",
+          "mandates": "项目筛选偏倚、镜像/复刻、活跃度与许可差异的显式披露"
+        },
+        {
+          "key": "bird2009",
+          "citation": "Bird et al. (2009). Fair and Balanced? Bias in Bug-Fix Datasets. ESEC/FSE.",
+          "mandates": "bug-fix 归属偏差、数据清洗与替代数据源核对"
+        },
+        {
+          "key": "hassan2009",
+          "citation": "Hassan (2009). The Road Ahead for Mining Software Repositories.",
+          "mandates": "研究问题与数据源的匹配、可复现的抽取管线"
+        }
+      ],
+      "protocol_fields": [
+        "sampling_frame",
+        "project_selection",
+        "time_window",
+        "time_split",
+        "dedup_policy",
+        "label_source",
+        "license_check",
+        "extraction_script"
+      ],
+      "threat_focus": [
+        "construct",
+        "internal",
+        "external"
+      ],
+      "artifacts": [
+        "抽样框与项目清单",
+        "时间切分说明",
+        "去重与标签来源",
+        "抽取脚本与快照哈希"
+      ],
+      "cannot_support": [
+        "因果机制",
+        "跨生态泛化",
+        "实时预测"
+      ],
+      "checks": [
+        {
+          "id": "mining.sampling_frame",
+          "severity": "blocker",
+          "requires": [
+            "sampling_frame",
+            "project_selection"
+          ]
+        },
+        {
+          "id": "mining.time_split",
+          "severity": "blocker",
+          "requires": [
+            "time_window",
+            "time_split"
+          ]
+        },
+        {
+          "id": "mining.dedup",
+          "severity": "blocker",
+          "requires": [
+            "dedup_policy"
+          ]
+        },
+        {
+          "id": "mining.license",
+          "severity": "warn",
+          "requires": [
+            "license_check"
+          ]
+        },
+        {
+          "id": "mining.label_source",
+          "severity": "warn",
+          "requires": [
+            "label_source"
+          ]
+        },
+        {
+          "id": "mining.analysis",
+          "severity": "warn",
+          "requires": [
+            "analysis.stratification",
+            "analysis.permutation"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "抽样框与筛选",
+        "时间窗与切分",
+        "去重与标签",
+        "许可与伦理",
+        "抽取管线与快照",
+        "效度威胁（尤其生态与时间漂移）"
+      ],
+      "stage_tasks": {
+        "S1": "确定抽样框（哪些项目、为何排除）；核对镜像仓库与复刻",
+        "S4": "时间切分必须先于建模；去重策略与标签来源写进预注册",
+        "S5": "记录抽取脚本、快照哈希与许可证；重复运行必须得到同一快照",
+        "S5b": "claim 的 scope 必须写清语言/生态/时间窗；不得外推为因果"
+      },
+      "inputs": [
+        "抽样框与项目选择规则",
+        "时间窗与时间切分定义",
+        "标签来源（path/message 启发式）",
+        "抽取脚本与许可证核对"
+      ],
+      "evidence_sources": [
+        "代码仓库历史（commit / issue / PR 记录）",
+        "仓库元数据与镜像快照（sha 固定）"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "构造效度：标签启发式是否测到目标构念",
+          "basis": "threat_focus=construct；capsule warning"
+        },
+        {
+          "dimension": "可复现性：重复运行必须得到同一快照",
+          "basis": "run contract：evidence.hash / artifacts.required"
+        },
+        {
+          "dimension": "外部效度：语言 / 生态 / 时间窗范围",
+          "basis": "threat_focus=external；claim scope 规则"
+        },
+        {
+          "dimension": "内部因果效度不可支持（观察性）",
+          "basis": "cannot_support：因果机制"
+        }
+      ],
+      "tags": [
+        "预注册协议",
+        "抽样框",
+        "时间切分",
+        "去重策略",
+        "标签启发式声明",
+        "许可核对",
+        "快照哈希"
+      ],
+      "composition_id": "exploratory",
+      "validity_focus": {
+        "primary": "construct",
+        "secondary": [
+          "reproducibility",
+          "external"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "fixed",
+        "detail": "仓库快照与时间切分固定；不得按结果重新切分"
+      },
+      "selection_signals": [
+        {
+          "phrase": "仓库",
+          "weight": 3
+        },
+        {
+          "phrase": "commit",
+          "weight": 3
+        },
+        {
+          "phrase": "提交历史",
+          "weight": 3
+        },
+        {
+          "phrase": "缺陷修复",
+          "weight": 3
+        },
+        {
+          "phrase": "版本历史",
+          "weight": 2
+        },
+        {
+          "phrase": "代码库",
+          "weight": 2
+        },
+        {
+          "phrase": "挖掘",
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "controlled-experiment",
+      "name_zh": "受控实验",
+      "name_en": "Controlled Experiment",
+      "fit_stages": [
+        "S2-S3",
+        "S4",
+        "S5",
+        "S5b",
+        "S8-S12"
+      ],
+      "guidelines": [
+        {
+          "key": "wohlin2012",
+          "citation": "Wohlin et al. (2012). Experimentation in Software Engineering. Springer.",
+          "mandates": "假设、因子与水平、随机化、区组、样本量与功效、分析计划"
+        },
+        {
+          "key": "kitchenham2002",
+          "citation": "Kitchenham et al. (2002). Preliminary Guidelines for Empirical Research in Software Engineering. IEEE TSE.",
+          "mandates": "研究设计、测量、分析与报告的最小规范"
+        },
+        {
+          "key": "jedlitschka2008",
+          "citation": "Jedlitschka et al. (2008). Reporting Experiments in Software Engineering.",
+          "mandates": "实验报告结构：背景/假设/设计/执行/分析/效度"
+        },
+        {
+          "key": "ralph2020",
+          "citation": "Ralph et al. (2020). Empirical Standards for Software Engineering Research.",
+          "mandates": "按方法给出最小报告要求与常见缺陷"
+        }
+      ],
+      "protocol_fields": [
+        "hypothesis",
+        "factors",
+        "levels",
+        "randomization",
+        "blocking",
+        "sample_size",
+        "power_analysis",
+        "primary_metric",
+        "analysis_plan",
+        "stopping_rule"
+      ],
+      "threat_focus": [
+        "internal",
+        "conclusion",
+        "construct"
+      ],
+      "artifacts": [
+        "预注册协议",
+        "随机化/分配记录",
+        "功效计算",
+        "分析脚本",
+        "原始数据与区组记录"
+      ],
+      "cannot_support": [
+        "大规模工业外推",
+        "长期效应",
+        "未操控变量的因果"
+      ],
+      "checks": [
+        {
+          "id": "experiment.hypothesis",
+          "severity": "blocker",
+          "requires": [
+            "hypothesis"
+          ]
+        },
+        {
+          "id": "experiment.design",
+          "severity": "blocker",
+          "requires": [
+            "factors",
+            "levels",
+            "primary_metric"
+          ]
+        },
+        {
+          "id": "experiment.power",
+          "severity": "blocker",
+          "requires": [
+            "sample_size",
+            "power_analysis"
+          ]
+        },
+        {
+          "id": "experiment.analysis_plan",
+          "severity": "blocker",
+          "requires": [
+            "analysis_plan",
+            "stopping_rule"
+          ]
+        },
+        {
+          "id": "experiment.randomization",
+          "severity": "warn",
+          "requires": [
+            "randomization"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "背景与假设",
+        "因子/水平/对象",
+        "随机化与区组",
+        "测量与工具",
+        "执行与偏离",
+        "分析（效应量+区间）",
+        "效度威胁",
+        "复现材料"
+      ],
+      "stage_tasks": {
+        "S2-S3": "把假设写成可操控的因子与水平；先做功效预判再承诺样本量",
+        "S4": "预注册：随机化、区组、主指标、分析计划、停止规则；设计冻结后才执行",
+        "S5": "执行记录分配与偏离；不得事后改主指标",
+        "S5b": "claim 只能来自预注册主比较；区间跨零即 undecidable",
+        "S8-S12": "按 Wohlin/Jedlitschka 结构报告，效度威胁单列"
+      },
+      "inputs": [
+        "可操控因子与水平的假设",
+        "随机化与区组计划",
+        "样本量与功效分析",
+        "分析计划与停止规则"
+      ],
+      "evidence_sources": [
+        "受控环境下对实验单元的一手测量",
+        "分配与偏离记录（随机化留痕）"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "内部效度：因果来自控制 + 随机",
+          "basis": "Cook & Campbell 1979；Wohlin 2014 效度框架"
+        },
+        {
+          "dimension": "统计结论效度：功效与检验",
+          "basis": "experiment.power / experiment.analysis_plan 检查"
+        },
+        {
+          "dimension": "构念效度：任务是否代表目标构念",
+          "basis": "threat_focus=construct"
+        },
+        {
+          "dimension": "外部效度：单元与情境的推广范围",
+          "basis": "threat_focus=external"
+        }
+      ],
+      "tags": [
+        "预注册协议",
+        "随机化",
+        "对照组",
+        "区组",
+        "功效分析",
+        "停止规则"
+      ],
+      "composition_id": "confirmatory",
+      "validity_focus": {
+        "primary": "internal",
+        "secondary": [
+          "statistical",
+          "construct",
+          "external"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "fixed",
+        "detail": "预注册的 seeds 与停止规则固定；不得看结果后延长或加点"
+      },
+      "selection_signals": [
+        {
+          "phrase": "随机",
+          "weight": 3
+        },
+        {
+          "phrase": "对照实验",
+          "weight": 3
+        },
+        {
+          "phrase": "A/B",
+          "weight": 3
+        },
+        {
+          "phrase": "因果",
+          "weight": 2
+        },
+        {
+          "phrase": "干预",
+          "weight": 2
+        },
+        {
+          "phrase": "实验组",
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "quasi-experiment",
+      "name_zh": "准实验",
+      "name_en": "Quasi-Experiment",
+      "fit_stages": [
+        "S4",
+        "S5",
+        "S5b"
+      ],
+      "guidelines": [
+        {
+          "key": "shadish2002",
+          "citation": "Shadish, Cook & Campbell (2002). Experimental and Quasi-Experimental Designs for Generalized Causal Inference.",
+          "mandates": "识别策略与威胁：选择偏差、成熟、历史、回归到均值、attrition"
+        },
+        {
+          "key": "ralph2020",
+          "citation": "Ralph et al. (2020). Empirical Standards for Software Engineering Research.",
+          "mandates": "准实验的最小报告要求"
+        }
+      ],
+      "protocol_fields": [
+        "treatment",
+        "comparison_group",
+        "assignment_rule",
+        "confounders",
+        "identification_strategy",
+        "sensitivity_analysis",
+        "primary_metric"
+      ],
+      "threat_focus": [
+        "internal",
+        "external",
+        "conclusion"
+      ],
+      "artifacts": [
+        "分组规则",
+        "混杂清单",
+        "识别策略",
+        "敏感性分析"
+      ],
+      "cannot_support": [
+        "超出识别策略的因果主张",
+        "未观测混杂下的强因果"
+      ],
+      "checks": [
+        {
+          "id": "quasi.identification",
+          "severity": "blocker",
+          "requires": [
+            "identification_strategy"
+          ]
+        },
+        {
+          "id": "quasi.confounders",
+          "severity": "blocker",
+          "requires": [
+            "confounders"
+          ]
+        },
+        {
+          "id": "quasi.sensitivity",
+          "severity": "warn",
+          "requires": [
+            "sensitivity_analysis"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "处理与对照",
+        "分配机制",
+        "识别假设",
+        "混杂与敏感性",
+        "因果声称边界"
+      ],
+      "stage_tasks": {
+        "S4": "先写识别策略与识别假设，再选数据；混杂必须逐条列",
+        "S5": "记录处理暴露与时间；不得按结果挑对照组",
+        "S5b": "因果主张不得超出识别策略；写清不可识别的部分"
+      },
+      "inputs": [
+        "处理定义与对照条件",
+        "分配规则（非随机）",
+        "混杂变量清单",
+        "识别策略"
+      ],
+      "evidence_sources": [
+        "自然发生分组条件下的一手测量",
+        "处理前后 / 组间可比数据"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "内部效度：选择偏倚是首要威胁",
+          "basis": "Cook & Campbell 1979"
+        },
+        {
+          "dimension": "识别策略的有效性",
+          "basis": "threat_focus=internal；quasi.identification 检查"
+        },
+        {
+          "dimension": "敏感性分析",
+          "basis": "quasi.sensitivity 检查"
+        }
+      ],
+      "tags": [
+        "对照组",
+        "识别策略",
+        "混杂清单",
+        "敏感性分析"
+      ],
+      "composition_id": "confirmatory",
+      "validity_focus": {
+        "primary": "internal",
+        "secondary": [
+          "statistical",
+          "construct"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "fixed",
+        "detail": "识别策略与样本窗口预注册后固定；敏感性分析不改变主分析"
+      },
+      "selection_signals": [
+        {
+          "phrase": "准实验",
+          "weight": 3
+        },
+        {
+          "phrase": "无法随机",
+          "weight": 3
+        },
+        {
+          "phrase": "自然实验",
+          "weight": 3
+        },
+        {
+          "phrase": "政策",
+          "weight": 2
+        },
+        {
+          "phrase": "前后对比",
+          "weight": 2
+        },
+        {
+          "phrase": "选择偏倚",
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "benchmark-evaluation",
+      "name_zh": "基准评测",
+      "name_en": "Benchmark Evaluation",
+      "fit_stages": [
+        "S4",
+        "S5",
+        "S5b",
+        "S8-S12"
+      ],
+      "guidelines": [
+        {
+          "key": "sim2003",
+          "citation": "Sim, Easterbrook & Holt (2003). Using Benchmarking to Advance Research: A Challenge to Software Engineering. ICSE.",
+          "mandates": "基准选择、可比性、预算与度量对齐"
+        },
+        {
+          "key": "ralph2020",
+          "citation": "Ralph et al. (2020). Empirical Standards for Software Engineering Research.",
+          "mandates": "基准评测的最小报告要求"
+        },
+        {
+          "key": "sainz2023",
+          "citation": "Sainz et al. (2023). NLP Evaluation in Trouble: On the Need to Measure LLM Data Contamination for Each Benchmark.",
+          "mandates": "数据污染检查与披露"
+        }
+      ],
+      "protocol_fields": [
+        "benchmark",
+        "benchmark_version",
+        "contamination_check",
+        "budget_matching",
+        "baselines",
+        "primary_metric",
+        "multiple_comparison_policy",
+        "saturation_note"
+      ],
+      "threat_focus": [
+        "construct",
+        "conclusion",
+        "external"
+      ],
+      "artifacts": [
+        "基准版本与哈希",
+        "污染检查记录",
+        "预算匹配说明",
+        "基线复现",
+        "饱和/headroom 分析"
+      ],
+      "cannot_support": [
+        "真实开发效率",
+        "未污染的一般能力",
+        "跨基准的无条件排名"
+      ],
+      "checks": [
+        {
+          "id": "benchmark.version",
+          "severity": "blocker",
+          "requires": [
+            "benchmark",
+            "benchmark_version"
+          ]
+        },
+        {
+          "id": "benchmark.contamination",
+          "severity": "blocker",
+          "requires": [
+            "contamination_check"
+          ]
+        },
+        {
+          "id": "benchmark.budget",
+          "severity": "warn",
+          "requires": [
+            "budget_matching"
+          ]
+        },
+        {
+          "id": "benchmark.baselines",
+          "severity": "blocker",
+          "requires": [
+            "baselines"
+          ]
+        },
+        {
+          "id": "benchmark.saturation",
+          "severity": "warn",
+          "requires": [
+            "saturation_note"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "基准与版本",
+        "污染检查",
+        "预算与算力",
+        "基线复现",
+        "多比较与饱和",
+        "可宣称边界"
+      ],
+      "stage_tasks": {
+        "S4": "先写污染检查与预算匹配；基线必须可复现",
+        "S5": "固定基准版本与哈希；记录算力与预算",
+        "S5b": "主张必须说明是「在该基准该预算下」，并报告 headroom",
+        "S8-S12": "报 headroom 归一化曲线；不得只报绝对分"
+      },
+      "inputs": [
+        "基准数据集及版本（哈希）",
+        "被评系统与配置",
+        "预算匹配策略",
+        "基线与复现记录"
+      ],
+      "evidence_sources": [
+        "标准化任务上的自动评分（固定任务集）",
+        "污染检查记录"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "构造效度：基准是否测到宣称的能力",
+          "basis": "threat_focus=construct"
+        },
+        {
+          "dimension": "污染控制",
+          "basis": "benchmark.contamination 检查"
+        },
+        {
+          "dimension": "饱和 / headroom",
+          "basis": "benchmark.saturation 检查"
+        },
+        {
+          "dimension": "跨基准的无条件排名不可支持",
+          "basis": "cannot_support"
+        }
+      ],
+      "tags": [
+        "污染控制",
+        "饱和分析",
+        "多重比较策略"
+      ],
+      "composition_id": "confirmatory",
+      "validity_focus": {
+        "primary": "construct",
+        "secondary": [
+          "statistical",
+          "external"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "fixed",
+        "detail": "基准版本、污染检查与多重比较策略固定"
+      },
+      "selection_signals": [
+        {
+          "phrase": "基准",
+          "weight": 3
+        },
+        {
+          "phrase": "榜单",
+          "weight": 3
+        },
+        {
+          "phrase": "SOTA",
+          "weight": 3
+        },
+        {
+          "phrase": "评测集",
+          "weight": 3
+        },
+        {
+          "phrase": "排行榜",
+          "weight": 2
+        },
+        {
+          "phrase": "污染",
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "case-study",
+      "name_zh": "案例研究",
+      "name_en": "Case Study",
+      "fit_stages": [
+        "S0",
+        "S1",
+        "S4",
+        "S5",
+        "S8-S12"
+      ],
+      "guidelines": [
+        {
+          "key": "runeson2009",
+          "citation": "Runeson & Höst (2009). Guidelines for Conducting and Reporting Case Study Research in Software Engineering. EMSE.",
+          "mandates": "研究问题、案例选择、数据收集、分析、链式证据、报告结构"
+        },
+        {
+          "key": "yin2018",
+          "citation": "Yin (2018). Case Study Research and Applications: Design and Methods.",
+          "mandates": "单案例/多案例设计、证据三角、模式匹配、成员核查"
+        },
+        {
+          "key": "ralph2020",
+          "citation": "Ralph et al. (2020). Empirical Standards for Software Engineering Research.",
+          "mandates": "案例研究最小报告要求"
+        }
+      ],
+      "protocol_fields": [
+        "research_questions",
+        "case_selection",
+        "data_sources",
+        "chain_of_evidence",
+        "triangulation",
+        "member_checking",
+        "analysis_strategy",
+        "ethics"
+      ],
+      "threat_focus": [
+        "construct",
+        "external",
+        "reproducibility"
+      ],
+      "artifacts": [
+        "案例选择理由",
+        "访谈/文档/制品清单",
+        "编码本",
+        "链式证据",
+        "成员核查记录"
+      ],
+      "cannot_support": [
+        "统计泛化",
+        "因果效应量"
+      ],
+      "checks": [
+        {
+          "id": "case.questions",
+          "severity": "blocker",
+          "requires": [
+            "research_questions"
+          ]
+        },
+        {
+          "id": "case.selection",
+          "severity": "blocker",
+          "requires": [
+            "case_selection"
+          ]
+        },
+        {
+          "id": "case.triangulation",
+          "severity": "warn",
+          "requires": [
+            "triangulation"
+          ]
+        },
+        {
+          "id": "case.ethics",
+          "severity": "blocker",
+          "requires": [
+            "ethics"
+          ]
+        },
+        {
+          "id": "case.member_checking",
+          "severity": "warn",
+          "requires": [
+            "member_checking"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "案例与研究问题",
+        "案例选择",
+        "数据来源与收集",
+        "分析与编码",
+        "链式证据与三角",
+        "可迁移性（非统计泛化）",
+        "伦理与匿名"
+      ],
+      "stage_tasks": {
+        "S0": "先定案例边界与分析单位；说明为何是案例而不是实验",
+        "S1": "收集文档/制品/访谈；建立链式证据编号",
+        "S4": "写数据收集与分析协议；伦理与匿名先于采集",
+        "S5": "记录实际数据与编码过程；偏离要写",
+        "S8-S12": "按 Runeson & Höst 结构报告；只做可迁移性讨论，不做统计泛化"
+      },
+      "inputs": [
+        "研究问题与案例选择协议",
+        "多源数据源清单（访谈 / 文档 / 制品）",
+        "分析策略与编码本"
+      ],
+      "evidence_sources": [
+        "访谈与观察记录",
+        "项目文档与制品",
+        "三角验证的多源对照"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "构造效度：三角验证与链式证据",
+          "basis": "Runeson & Höst 2009 §效度讨论"
+        },
+        {
+          "dimension": "可转移性（非统计泛化）",
+          "basis": "threat_focus=external；cannot_support"
+        },
+        {
+          "dimension": "成员核查（member checking）",
+          "basis": "case.member_checking 检查"
+        }
+      ],
+      "tags": [
+        "案例选择协议",
+        "三角验证",
+        "链式证据",
+        "编码本",
+        "成员核查",
+        "伦理审查"
+      ],
+      "composition_id": "exploratory",
+      "validity_focus": {
+        "primary": "transferability",
+        "secondary": [
+          "construct",
+          "external"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "saturation",
+        "detail": "分析饱和：新增资料不再改变类属即停止；须在协议中声明是否采用"
+      },
+      "selection_signals": [
+        {
+          "phrase": "案例研究",
+          "weight": 3
+        },
+        {
+          "phrase": "访谈",
+          "weight": 3
+        },
+        {
+          "phrase": "三角验证",
+          "weight": 3
+        },
+        {
+          "phrase": "现场",
+          "weight": 2
+        },
+        {
+          "phrase": "单个团队",
+          "weight": 2
+        },
+        {
+          "phrase": "为什么",
+          "weight": 1
+        },
+        {
+          "phrase": "如何",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "survey",
+      "name_zh": "问卷与访谈调查",
+      "name_en": "Survey",
+      "fit_stages": [
+        "S0",
+        "S1",
+        "S5",
+        "S8-S12"
+      ],
+      "guidelines": [
+        {
+          "key": "kitchenham2008",
+          "citation": "Kitchenham & Pfleeger (2008). Personal Opinion Surveys. In Guide to Advanced Empirical Software Engineering.",
+          "mandates": "抽样、问卷设计、预试、响应率、偏差"
+        },
+        {
+          "key": "ralph2020",
+          "citation": "Ralph et al. (2020). Empirical Standards for Software Engineering Research.",
+          "mandates": "调查最小报告要求"
+        }
+      ],
+      "protocol_fields": [
+        "population",
+        "sampling_frame",
+        "sampling_method",
+        "instrument",
+        "pilot",
+        "response_rate_plan",
+        "consent",
+        "analysis_plan"
+      ],
+      "threat_focus": [
+        "external",
+        "construct",
+        "conclusion"
+      ],
+      "artifacts": [
+        "抽样框",
+        "问卷/访谈提纲",
+        "预试记录",
+        "响应率",
+        "知情同意"
+      ],
+      "cannot_support": [
+        "行为因果",
+        "未响应者代表性"
+      ],
+      "checks": [
+        {
+          "id": "survey.sampling",
+          "severity": "blocker",
+          "requires": [
+            "population",
+            "sampling_frame",
+            "sampling_method"
+          ]
+        },
+        {
+          "id": "survey.instrument",
+          "severity": "blocker",
+          "requires": [
+            "instrument"
+          ]
+        },
+        {
+          "id": "survey.pilot",
+          "severity": "warn",
+          "requires": [
+            "pilot"
+          ]
+        },
+        {
+          "id": "survey.consent",
+          "severity": "blocker",
+          "requires": [
+            "consent"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "总体与抽样",
+        "工具与预试",
+        "采集与响应率",
+        "偏差与未响应",
+        "伦理"
+      ],
+      "stage_tasks": {
+        "S0": "先写总体与抽样框；说明为何不用已有数据",
+        "S1": "工具设计后必须预试；知情同意与匿名方案先定",
+        "S5": "记录响应率、缺失与退出",
+        "S8-S12": "报告未响应偏差；不得把自报当行为"
+      },
+      "inputs": [
+        "总体与抽样框",
+        "问卷 / 访谈提纲（预试记录）",
+        "知情同意与响应率计划"
+      ],
+      "evidence_sources": [
+        "人群自报应答（问卷 / 访谈）"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "构念效度：题目测到目标构念",
+          "basis": "threat_focus=construct；survey.instrument 检查"
+        },
+        {
+          "dimension": "无应答与响应偏倚（代表性）",
+          "basis": "cannot_support：未响应者代表性"
+        },
+        {
+          "dimension": "行为因果不可支持（自报局限）",
+          "basis": "cannot_support：行为因果"
+        }
+      ],
+      "tags": [
+        "抽样框",
+        "预试记录",
+        "伦理审查"
+      ],
+      "composition_id": "confirmatory",
+      "validity_focus": {
+        "primary": "construct",
+        "secondary": [
+          "external",
+          "statistical"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "fixed",
+        "detail": "抽样框、预试与发放窗口固定；不得中途改题"
+      },
+      "selection_signals": [
+        {
+          "phrase": "问卷",
+          "weight": 3
+        },
+        {
+          "phrase": "调查",
+          "weight": 3
+        },
+        {
+          "phrase": "量表",
+          "weight": 3
+        },
+        {
+          "phrase": "受访者",
+          "weight": 3
+        },
+        {
+          "phrase": "无应答",
+          "weight": 2
+        },
+        {
+          "phrase": "抽样",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "design-science",
+      "name_zh": "设计科学（DSR）",
+      "name_en": "Design Science Research",
+      "fit_stages": [
+        "S0",
+        "S2-S3",
+        "S4",
+        "S8-S12"
+      ],
+      "guidelines": [
+        {
+          "key": "hevner2004",
+          "citation": "Hevner et al. (2004). Design Science in Information Systems Research. MIS Quarterly.",
+          "mandates": "制品、问题相关性、设计严谨性、评估、贡献"
+        },
+        {
+          "key": "wieringa2014",
+          "citation": "Wieringa (2014). Design Science Methodology for Information Systems and Software Engineering.",
+          "mandates": "工程循环、实证循环、设计问题与贡献类型"
+        },
+        {
+          "key": "johannesson2014",
+          "citation": "Johannesson & Perjons (2014). An Introduction to Design Science.",
+          "mandates": "问题→需求→设计→演示→评估的制品链"
+        }
+      ],
+      "protocol_fields": [
+        "design_problem",
+        "requirements",
+        "artifact",
+        "evaluation_strategy",
+        "contribution_type",
+        "stakeholders",
+        "boundary_conditions"
+      ],
+      "threat_focus": [
+        "construct",
+        "external",
+        "reproducibility"
+      ],
+      "artifacts": [
+        "问题与需求",
+        "制品与设计理由",
+        "演示/评估",
+        "贡献声明"
+      ],
+      "cannot_support": [
+        "未评估的效用声明",
+        "统计因果"
+      ],
+      "checks": [
+        {
+          "id": "dsr.problem",
+          "severity": "blocker",
+          "requires": [
+            "design_problem",
+            "requirements"
+          ]
+        },
+        {
+          "id": "dsr.evaluation",
+          "severity": "blocker",
+          "requires": [
+            "evaluation_strategy"
+          ]
+        },
+        {
+          "id": "dsr.contribution",
+          "severity": "warn",
+          "requires": [
+            "contribution_type"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "设计问题与需求",
+        "制品",
+        "设计理由",
+        "评估策略与结果",
+        "贡献与边界"
+      ],
+      "stage_tasks": {
+        "S0": "把工程问题写成设计问题；区分设计问题与实证问题",
+        "S2-S3": "制品的贡献类型先声明（改进/新方法/理论）",
+        "S4": "评估策略（人工/案例/基准）先于实现",
+        "S8-S12": "按 DSR 结构报告；效用声明必须有评估支撑"
+      },
+      "inputs": [
+        "设计问题与需求",
+        "知识基准（已有制品 / 理论）",
+        "利益相关者"
+      ],
+      "evidence_sources": [
+        "制品演示与评估记录（可混合实验 / 案例 / 模拟）",
+        "设计过程与理由"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "效用评估限于评估策略所及",
+          "basis": "cannot_support：未评估的效用声明"
+        },
+        {
+          "dimension": "贡献类型清晰度",
+          "basis": "dsr.contribution 检查"
+        },
+        {
+          "dimension": "边界条件声明",
+          "basis": "protocol_fields：boundary_conditions"
+        }
+      ],
+      "tags": [
+        "贡献声明",
+        "边界条件"
+      ],
+      "composition_id": "exploratory",
+      "validity_focus": {
+        "primary": "utility",
+        "secondary": [
+          "transferability",
+          "construct"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "cycle",
+        "detail": "构建→评估→修订的回路，直到效用评估通过或按协议停止"
+      },
+      "selection_signals": [
+        {
+          "phrase": "设计科学",
+          "weight": 3
+        },
+        {
+          "phrase": "原型",
+          "weight": 3
+        },
+        {
+          "phrase": "系统设计",
+          "weight": 2
+        },
+        {
+          "phrase": "构建",
+          "weight": 2
+        },
+        {
+          "phrase": "效用评估",
+          "weight": 2
+        },
+        {
+          "phrase": "产物",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "action-research",
+      "name_zh": "行动研究",
+      "name_en": "Action Research",
+      "fit_stages": [
+        "S0",
+        "S4",
+        "S5",
+        "S8-S12"
+      ],
+      "guidelines": [
+        {
+          "key": "avison1999",
+          "citation": "Avison et al. (1999). Action Research. Communications of the ACM.",
+          "mandates": "研究者介入、循环（计划-行动-反思）、利益相关者参与"
+        },
+        {
+          "key": "ralph2020",
+          "citation": "Ralph et al. (2020). Empirical Standards for Software Engineering Research.",
+          "mandates": "行动研究最小报告要求"
+        }
+      ],
+      "protocol_fields": [
+        "intervention",
+        "stakeholders",
+        "cycles",
+        "reflection_record",
+        "researcher_role",
+        "ethics"
+      ],
+      "threat_focus": [
+        "internal",
+        "external",
+        "reproducibility"
+      ],
+      "artifacts": [
+        "介入计划",
+        "循环记录",
+        "反思日志",
+        "利益相关者反馈"
+      ],
+      "cannot_support": [
+        "无介入的因果归因",
+        "统计泛化"
+      ],
+      "checks": [
+        {
+          "id": "action.cycles",
+          "severity": "blocker",
+          "requires": [
+            "intervention",
+            "cycles"
+          ]
+        },
+        {
+          "id": "action.role",
+          "severity": "blocker",
+          "requires": [
+            "researcher_role"
+          ]
+        },
+        {
+          "id": "action.ethics",
+          "severity": "blocker",
+          "requires": [
+            "ethics"
+          ]
+        }
+      ],
+      "reporting_sections": [
+        "问题与情境",
+        "介入与循环",
+        "研究者角色",
+        "证据与反思",
+        "可迁移性"
+      ],
+      "stage_tasks": {
+        "S0": "声明研究者介入与利益相关者；区分行动研究与咨询",
+        "S4": "写循环计划与反思机制",
+        "S5": "每轮记录介入、观察、反思",
+        "S8-S12": "报告研究者角色与偏差；不做统计泛化"
+      },
+      "inputs": [
+        "介入计划与利益相关者",
+        "研究者角色声明",
+        "伦理审查"
+      ],
+      "evidence_sources": [
+        "介入循环中的行动与反思记录",
+        "利益相关者反馈"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "循环完整性：诊断→行动→评估→反思",
+          "basis": "action.cycles 检查；Susman & Evered 1978"
+        },
+        {
+          "dimension": "研究者角色透明度",
+          "basis": "action.role 检查"
+        },
+        {
+          "dimension": "无介入的因果归因不可支持",
+          "basis": "cannot_support"
+        }
+      ],
+      "tags": [
+        "介入循环",
+        "研究者角色声明",
+        "伦理审查"
+      ],
+      "composition_id": "exploratory",
+      "validity_focus": {
+        "primary": "cycle",
+        "secondary": [
+          "transferability",
+          "construct"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "cycle",
+        "detail": "诊断→行动→评估→反思，循环至问题缓解或约定轮次"
+      },
+      "selection_signals": [
+        {
+          "phrase": "行动研究",
+          "weight": 3
+        },
+        {
+          "phrase": "组织变革",
+          "weight": 3
+        },
+        {
+          "phrase": "介入",
+          "weight": 2
+        },
+        {
+          "phrase": "循环",
+          "weight": 2
+        },
+        {
+          "phrase": "研究者参与",
+          "weight": 2
+        }
+      ]
+    },
+    {
+      "id": "ml-iterative-experiment",
+      "name_zh": "机器学习迭代实验",
+      "name_en": "ML Iterative Experimentation",
+      "fit_stages": [
+        "S1",
+        "S2-S3",
+        "S4",
+        "S5",
+        "S5b",
+        "S6",
+        "S8-S12"
+      ],
+      "guidelines": [
+        {
+          "key": "pengsida2026",
+          "citation": "Peng Sida. learning_research: A Research Methodology Handbook (52 docs). GitHub, 2026.",
+          "mandates": "goal-driven roadmap、最小可行实验（MV 二元标准）、一次一因素、失败案例分析、实验日志五要素"
+        },
+        {
+          "key": "games003",
+          "citation": "Peng Sida. GAMES003: 科研基本能力课程（week1/3/5）. 2023.",
+          "mandates": "写作倒排（intro/method 提前交导师改）、review 清单（五被拒因素）、实验记录与 next step"
+        },
+        {
+          "key": "agarwal2021",
+          "citation": "Agarwal et al. (2021). Deep Reinforcement Learning at the Edge of the Statistical Precipice. NeurIPS.",
+          "mandates": "多种子与统计区间披露；单点比较不充分"
+        }
+      ],
+      "protocol_fields": [
+        "goal_roadmap",
+        "minimal_viable_criterion",
+        "toy_setting",
+        "exploration_points",
+        "one_factor_at_a_time",
+        "primary_metric",
+        "seeds",
+        "ablation_plan",
+        "baseline_comparison",
+        "experiment_log"
+      ],
+      "artifacts": [
+        "实验记录（目的/setting/结果/分析/next step）",
+        "最小可行实验标准",
+        "失败案例分析",
+        "消融表",
+        "对比表",
+        "多种子结果"
+      ],
+      "cannot_support": [
+        "理论证明（需形式化方法）",
+        "单次实验外推为普适结论",
+        "未披露种子的可复现声明",
+        "因果机制（除非满足受控+随机）"
+      ],
+      "checks": [
+        {
+          "id": "experiment.log",
+          "severity": "blocker",
+          "requires": [
+            "experiment_log",
+            "analysis"
+          ]
+        },
+        {
+          "id": "mv.criterion",
+          "severity": "blocker",
+          "requires": [
+            "minimal_viable_criterion"
+          ]
+        },
+        {
+          "id": "one.factor",
+          "severity": "warn",
+          "requires": [
+            "experiment_log"
+          ]
+        },
+        {
+          "id": "ablation.study",
+          "severity": "warn",
+          "requires": [
+            "ablation_plan"
+          ]
+        },
+        {
+          "id": "baseline.comparison",
+          "severity": "warn",
+          "requires": [
+            "baseline_comparison"
+          ]
+        },
+        {
+          "id": "seed.disclosure",
+          "severity": "warn",
+          "requires": [
+            "seeds"
+          ]
+        }
+      ],
+      "stage_tasks": {
+        "S1": "先 search 再 re-search：literature tree + 蒸馏开源基线代码的 tricks",
+        "S2-S3": "从新 failure case 入手收敛 idea；用 problem-driven 四问立项",
+        "S4": "设计最小可行实验（MV 二元标准）与消融/对比计划；一次只探索一件事",
+        "S5": "快速迭代：实验记录五要素；控制变量定位不 work 的技术原因",
+        "S5b": "claim 只能基于预注册主指标与多种子区间；失败结果如实保留",
+        "S6": "可视化 failure case 与消融表；图绑定实验产物",
+        "S8-S12": "按 Intro 五部分倒推/正推与 Method 三元素（motivation→design→advantage）写作"
+      },
+      "reporting_sections": [
+        "Goal 与 roadmap",
+        "最小可行实验标准",
+        "实验记录（含失败分析）",
+        "消融与对比",
+        "多种子与区间",
+        "效度威胁（toy→real 差距）",
+        "可宣称边界"
+      ],
+      "inputs": [
+        "Goal roadmap 与 literature tree",
+        "toy setting / 简化数据",
+        "开源基线代码（蒸馏 tricks）",
+        "计算预算"
+      ],
+      "evidence_sources": [
+        "实验记录（目的/setting/结果/分析/next step）",
+        "多种子测量与消融对比",
+        "failure case 可视化"
+      ],
+      "evaluation_dimensions": [
+        {
+          "dimension": "可复现性：多种子与统计区间披露",
+          "basis": "Agarwal et al. 2021（statistical precipice）"
+        },
+        {
+          "dimension": "判别力：消融能否区分各模块贡献",
+          "basis": "pengsida learning_research（ablation 实践）"
+        },
+        {
+          "dimension": "外部效度：toy setting 到真实 setting 的迁移差距",
+          "basis": "pengsida learning_research（toy experiment 原则）"
+        },
+        {
+          "dimension": "迭代有效性：失败案例是否被系统分析",
+          "basis": "pengsida learning_research（debug 五步定位法）"
+        }
+      ],
+      "tags": [
+        "消融实验",
+        "最小可行实验",
+        "一次一因素",
+        "失败案例分析",
+        "实验日志",
+        "SOTA 对比",
+        "种子披露",
+        "toy 实验"
+      ],
+      "composition_id": "exploratory",
+      "validity_focus": {
+        "primary": "discriminability",
+        "secondary": [
+          "reproducibility",
+          "statistical"
+        ]
+      },
+      "iteration_rule": {
+        "kind": "convergence",
+        "detail": "直到消融判别力稳定；不以固定轮数代替收敛判据"
+      },
+      "selection_signals": [
+        {
+          "phrase": "模型训练",
+          "weight": 3
+        },
+        {
+          "phrase": "消融",
+          "weight": 3
+        },
+        {
+          "phrase": "超参",
+          "weight": 3
+        },
+        {
+          "phrase": "深度学习",
+          "weight": 3
+        },
+        {
+          "phrase": "多种子",
+          "weight": 2
+        },
+        {
+          "phrase": "数据集",
+          "weight": 1
+        }
+      ]
+    }
+  ],
+  "tag_vocabulary": [
+    {
+      "tag": "预注册协议",
+      "definition": "分析计划先于数据收集/筛选冻结",
+      "basis": "Wohlin 2014（实验预注册）；Kitchenham 2007（SLR 协议）"
+    },
+    {
+      "tag": "随机化",
+      "definition": "单元到条件的分配由随机机制决定",
+      "basis": "实验两要素之一（受控+随机）；Wohlin 2014"
+    },
+    {
+      "tag": "对照组",
+      "definition": "存在明确的对照条件",
+      "basis": "受控/准实验协议字段（comparison_group）"
+    },
+    {
+      "tag": "区组",
+      "definition": "按已知干扰因素分组分配",
+      "basis": "受控实验协议字段（blocking）"
+    },
+    {
+      "tag": "功效分析",
+      "definition": "样本量与统计功效的事前计算",
+      "basis": "受控实验检查 experiment.power"
+    },
+    {
+      "tag": "停止规则",
+      "definition": "数据收集/实验终止的事前条件",
+      "basis": "受控实验协议字段（stopping_rule）"
+    },
+    {
+      "tag": "抽样框",
+      "definition": "明确的总体与抽样单位清单",
+      "basis": "survey/mining 协议字段（sampling_frame）"
+    },
+    {
+      "tag": "时间切分",
+      "definition": "按时间划分观察窗口",
+      "basis": "mining 协议字段（time_split）"
+    },
+    {
+      "tag": "去重策略",
+      "definition": "记录去重规则的事前声明",
+      "basis": "mining 协议字段（dedup_policy）"
+    },
+    {
+      "tag": "标签启发式声明",
+      "definition": "标签来源与局限的显式声明",
+      "basis": "mining 协议字段（label_source）；capsule warning"
+    },
+    {
+      "tag": "许可核对",
+      "definition": "数据许可合规检查",
+      "basis": "mining 协议字段（license_check）"
+    },
+    {
+      "tag": "快照哈希",
+      "definition": "数据/脚本快照以哈希固定",
+      "basis": "mining stage_tasks S5；run contract evidence.hash"
+    },
+    {
+      "tag": "污染控制",
+      "definition": "评测数据污染检查",
+      "basis": "benchmark 检查 benchmark.contamination"
+    },
+    {
+      "tag": "饱和分析",
+      "definition": "基准 headroom（剩余提升空间）分析",
+      "basis": "benchmark 协议字段（saturation_note）"
+    },
+    {
+      "tag": "多重比较策略",
+      "definition": "多次比较的校正策略",
+      "basis": "benchmark 协议字段（multiple_comparison_policy）"
+    },
+    {
+      "tag": "质量评估",
+      "definition": "纳入研究的质量评估",
+      "basis": "SLR 协议字段（quality_assessment）"
+    },
+    {
+      "tag": "筛选标准",
+      "definition": "纳入/排除标准的事前声明",
+      "basis": "SLR 协议字段（inclusion/exclusion_criteria）"
+    },
+    {
+      "tag": "综合矩阵",
+      "definition": "证据抽取与综合的结构化载体",
+      "basis": "SLR 产物（综合矩阵/synthesis_method）"
+    },
+    {
+      "tag": "三角验证",
+      "definition": "多源证据交叉印证",
+      "basis": "案例研究协议字段（triangulation）"
+    },
+    {
+      "tag": "链式证据",
+      "definition": "从原始数据到结论的可追溯链",
+      "basis": "案例研究协议字段（chain_of_evidence）"
+    },
+    {
+      "tag": "编码本",
+      "definition": "定性编码规则",
+      "basis": "案例研究产物（编码本）"
+    },
+    {
+      "tag": "成员核查",
+      "definition": "由被研究者核查结论",
+      "basis": "案例研究检查 case.member_checking"
+    },
+    {
+      "tag": "案例选择协议",
+      "definition": "案例选择理由与标准的事前声明",
+      "basis": "案例研究协议字段（case_selection）"
+    },
+    {
+      "tag": "伦理审查",
+      "definition": "伦理 / 知情同意核查",
+      "basis": "case/ethics、survey/consent、action/ethics 检查"
+    },
+    {
+      "tag": "识别策略",
+      "definition": "观察数据中的因果识别方法",
+      "basis": "准实验协议字段（identification_strategy）"
+    },
+    {
+      "tag": "混杂清单",
+      "definition": "混杂变量显式登记",
+      "basis": "准实验协议字段（confounders）"
+    },
+    {
+      "tag": "敏感性分析",
+      "definition": "结论对假设的敏感度检验",
+      "basis": "准实验检查 quasi.sensitivity"
+    },
+    {
+      "tag": "贡献声明",
+      "definition": "制品贡献类型的显式声明",
+      "basis": "DSR 协议字段（contribution_type）"
+    },
+    {
+      "tag": "边界条件",
+      "definition": "制品有效边界的声明",
+      "basis": "DSR 协议字段（boundary_conditions）"
+    },
+    {
+      "tag": "介入循环",
+      "definition": "诊断→行动→评估→反思的循环结构",
+      "basis": "行动研究协议字段（cycles）；Susman & Evered 1978"
+    },
+    {
+      "tag": "研究者角色声明",
+      "definition": "研究者在介入中的角色披露",
+      "basis": "行动研究协议字段（researcher_role）"
+    },
+    {
+      "tag": "预试记录",
+      "definition": "测量工具的试测记录",
+      "basis": "survey 协议字段（pilot）"
+    },
+    {
+      "tag": "消融实验",
+      "definition": "逐模块移除以验证各自贡献",
+      "basis": "ML 消融实践；pengsida learning_research（writing_template）"
+    },
+    {
+      "tag": "最小可行实验",
+      "definition": "二元可测标准的极简验证实验（MV 三步）",
+      "basis": "pengsida learning_research（minimal experiment）"
+    },
+    {
+      "tag": "一次一因素",
+      "definition": "单次实验只改一个因素",
+      "basis": "Freeman：only change one thing at a time"
+    },
+    {
+      "tag": "失败案例分析",
+      "definition": "failure case 的规律与技术原因分析",
+      "basis": "pengsida learning_research（debug 五步定位法）"
+    },
+    {
+      "tag": "实验日志",
+      "definition": "目的/setting/结果/分析/next step 五要素记录",
+      "basis": "pengsida learning_research（experiment_log）"
+    },
+    {
+      "tag": "SOTA 对比",
+      "definition": "与已发表最优方法的可复现对比",
+      "basis": "writing_template：comparison experiments"
+    },
+    {
+      "tag": "种子披露",
+      "definition": "随机种子与统计区间披露",
+      "basis": "Agarwal et al. 2021（statistical precipice）"
+    },
+    {
+      "tag": "toy 实验",
+      "definition": "保留 technical challenge 的简化 setting",
+      "basis": "pengsida learning_research（toy experiment 原则）"
+    }
+  ],
+  "elements": [
+    {
+      "id": "问题",
+      "label": "研究问题",
+      "input_kinds": [],
+      "outputs": [
+        {
+          "consumes": null,
+          "produces": "研究问题"
+        }
+      ],
+      "human": false
+    },
+    {
+      "id": "假设",
+      "label": "问题与假设",
+      "input_kinds": [
+        "研究问题",
+        "RunCapsule + EA"
+      ],
+      "outputs": [
+        {
+          "consumes": "研究问题",
+          "produces": "候选假设（可判别）"
+        },
+        {
+          "consumes": "RunCapsule + EA",
+          "produces": "提炼式假设（事后）"
+        }
+      ],
+      "human": true
+    },
+    {
+      "id": "方案",
+      "label": "研究方案（设计冻结）",
+      "input_kinds": [
+        "候选假设（可判别）",
+        "研究问题"
+      ],
+      "outputs": [
+        {
+          "consumes": "候选假设（可判别）",
+          "produces": "判别式协议"
+        },
+        {
+          "consumes": "研究问题",
+          "produces": "数据收集协议"
+        }
+      ],
+      "human": true
+    },
+    {
+      "id": "证据",
+      "label": "证据生产（执行）",
+      "input_kinds": [
+        "判别式协议",
+        "数据收集协议"
+      ],
+      "outputs": [
+        {
+          "consumes": "判别式协议",
+          "produces": "RunCapsule + EA"
+        },
+        {
+          "consumes": "数据收集协议",
+          "produces": "RunCapsule + EA"
+        }
+      ],
+      "human": false
+    },
+    {
+      "id": "判定",
+      "label": "断言与签核",
+      "input_kinds": [
+        "RunCapsule + EA"
+      ],
+      "outputs": [
+        {
+          "consumes": "RunCapsule + EA",
+          "produces": "ClaimRecord"
+        }
+      ],
+      "human": true
+    },
+    {
+      "id": "图表",
+      "label": "结果图表",
+      "input_kinds": [
+        "RunCapsule + EA"
+      ],
+      "outputs": [
+        {
+          "consumes": "RunCapsule + EA",
+          "produces": "图 manifest"
+        }
+      ],
+      "human": false
+    },
+    {
+      "id": "写作",
+      "label": "写作与评审",
+      "input_kinds": [
+        "ClaimRecord",
+        "图 manifest"
+      ],
+      "outputs": [
+        {
+          "consumes": "ClaimRecord",
+          "produces": "稿件绑定"
+        }
+      ],
+      "human": true
+    },
+    {
+      "id": "闭包",
+      "label": "闭包与导出签核",
+      "input_kinds": [
+        "ClaimRecord",
+        "RunCapsule + EA"
+      ],
+      "outputs": [
+        {
+          "consumes": "ClaimRecord",
+          "produces": "closure + 导出"
+        }
+      ],
+      "human": true
+    },
+    {
+      "id": "经验",
+      "label": "经验与自改进",
+      "input_kinds": [
+        "closure + 导出"
+      ],
+      "outputs": [
+        {
+          "consumes": "closure + 导出",
+          "produces": "任务反馈"
+        }
+      ],
+      "human": true
+    }
+  ],
+  "compositions": [
+    {
+      "id": "confirmatory",
+      "label": "验证式组合",
+      "sub": "假设在前：方案消费假设，成为判别式协议",
+      "wiring": [
+        {
+          "element": "问题",
+          "consumes": null,
+          "rationale": "先固定研究问题，后续协议字段都引用它，避免问题随结果漂移"
+        },
+        {
+          "element": "假设",
+          "consumes": "研究问题",
+          "rationale": "假设必须先于数据：事后假设冒充事前假设会破坏内部效度（HARKing）"
+        },
+        {
+          "element": "方案",
+          "consumes": "候选假设（可判别）",
+          "rationale": "方案消费可判别假设，把预测转成可执行的对照与测量"
+        },
+        {
+          "element": "证据",
+          "consumes": "判别式协议",
+          "rationale": "证据在协议冻结后收集，防止按结果调整纳入标准"
+        },
+        {
+          "element": "判定",
+          "consumes": "RunCapsule + EA",
+          "rationale": "判定在证据封存后进行，保持收集与判定分离"
+        },
+        {
+          "element": "图表",
+          "consumes": "RunCapsule + EA",
+          "rationale": "图表只消费已封存的 capsule/EA，避免图先于证据"
+        },
+        {
+          "element": "写作",
+          "consumes": "ClaimRecord",
+          "rationale": "写作只绑定已签 claim，正文不先于证据"
+        },
+        {
+          "element": "闭包",
+          "consumes": "ClaimRecord",
+          "rationale": "闭包核对四件产物一致，不一致即 blocked"
+        },
+        {
+          "element": "经验",
+          "consumes": "closure + 导出",
+          "rationale": "经验回流只在闭包后发生，避免把未闭合的过程写成方法"
+        }
+      ],
+      "slot_map": {
+        "问题": [
+          "S0"
+        ],
+        "假设": [
+          "S2-S3"
+        ],
+        "方案": [
+          "S4"
+        ],
+        "证据": [
+          "S1",
+          "S1b",
+          "S5"
+        ],
+        "判定": [
+          "S5b"
+        ],
+        "图表": [
+          "S6"
+        ],
+        "写作": [
+          "S8-S12"
+        ],
+        "闭包": [
+          "S13-S16"
+        ]
+      }
+    },
+    {
+      "id": "exploratory",
+      "label": "探索式组合",
+      "sub": "证据在前：方案只消费问题（数据收集设计），假设从证据中提炼",
+      "wiring": [
+        {
+          "element": "问题",
+          "consumes": null,
+          "rationale": "先固定研究问题，但允许在证据阶段细化子问题"
+        },
+        {
+          "element": "方案",
+          "consumes": "研究问题",
+          "rationale": "先定探索方案与抽样边界，避免无边界收集"
+        },
+        {
+          "element": "证据",
+          "consumes": "数据收集协议",
+          "rationale": "探索式先收集证据：案例/挖掘的证据先于假设，允许归纳"
+        },
+        {
+          "element": "假设",
+          "consumes": "RunCapsule + EA",
+          "rationale": "假设在证据之后形成：允许从资料归纳，但必须标注为事后假设"
+        },
+        {
+          "element": "判定",
+          "consumes": "RunCapsule + EA",
+          "rationale": "判定区分“探索发现”与“验证结论”，后者仍需验证式设计"
+        },
+        {
+          "element": "图表",
+          "consumes": "RunCapsule + EA",
+          "rationale": "图表标注探索性质，不呈现为因果"
+        },
+        {
+          "element": "写作",
+          "consumes": "ClaimRecord",
+          "rationale": "写作把事后假设显式标注，避免读成预注册结论"
+        },
+        {
+          "element": "闭包",
+          "consumes": "ClaimRecord",
+          "rationale": "闭包核对探索链的每个跳跃都有证据锚"
+        },
+        {
+          "element": "经验",
+          "consumes": "closure + 导出",
+          "rationale": "经验回流记录哪些归纳后来被验证、哪些被推翻"
+        }
+      ],
+      "slot_map": {
+        "问题": [
+          "S0"
+        ],
+        "方案": [
+          "S4"
+        ],
+        "证据": [
+          "S1",
+          "S1b",
+          "S5"
+        ],
+        "假设": [
+          "S2-S3"
+        ],
+        "判定": [
+          "S5b"
+        ],
+        "图表": [
+          "S6"
+        ],
+        "写作": [
+          "S8-S12"
+        ],
+        "闭包": [
+          "S13-S16"
+        ]
+      }
+    }
+  ],
+  "composition_slot_maps_note": "slot_map 桥接组合要素与治理槽位；证据要素跨 S1（收集）与 S5（执行）。",
+  "validity_vocabulary": [
+    {
+      "key": "internal",
+      "name_zh": "内部效度",
+      "definition": "观察到的共变能否解释为处理导致结果",
+      "basis": "Cook & Campbell 1979；Shadish, Cook & Campbell 2002"
+    },
+    {
+      "key": "external",
+      "name_zh": "外部效度",
+      "definition": "结论能否跨人员、情境、处理、测量与时间泛化",
+      "basis": "Shadish, Cook & Campbell 2002"
+    },
+    {
+      "key": "construct",
+      "name_zh": "构造效度",
+      "definition": "操作化与测量是否真的代表目标构念",
+      "basis": "Cook & Campbell 1979"
+    },
+    {
+      "key": "statistical",
+      "name_zh": "统计结论效度",
+      "definition": "共变及强度的统计推断是否成立（功效、检验假设、区间）",
+      "basis": "Cook & Campbell 1979"
+    },
+    {
+      "key": "transferability",
+      "name_zh": "可转移性",
+      "definition": "质性结论能否由他人在相似情境中判断可迁移；依赖 thick description",
+      "basis": "Lincoln & Guba 1985"
+    },
+    {
+      "key": "utility",
+      "name_zh": "效用",
+      "definition": "产物在目标情境中的有用性、质量与有效性是否被严格评估",
+      "basis": "Hevner et al. 2004"
+    },
+    {
+      "key": "cycle",
+      "name_zh": "循环完整性",
+      "definition": "诊断→行动→评估→反思的循环是否闭合且角色透明",
+      "basis": "Susman & Evered 1978"
+    },
+    {
+      "key": "reproducibility",
+      "name_zh": "可复现性",
+      "definition": "检索或运行能否被他人重放并得到同一快照",
+      "basis": "Kitchenham & Charters 2007；run contract"
+    },
+    {
+      "key": "discriminability",
+      "name_zh": "判别力",
+      "definition": "消融或对照能否区分各组成部分的贡献（ESE 工程实验扩展，非 Cook & Campbell 四分）",
+      "basis": "Agarwal et al. 2021；消融实验实践"
+    }
+  ],
+  "not_research": [
+    {
+      "id": "pure-engineering",
+      "label": "纯工程交付",
+      "missing": "可否证主张",
+      "why": "造出能用的系统不等于主张了关于世界的事实"
+    },
+    {
+      "id": "pure-experience",
+      "label": "纯经验报告",
+      "missing": "可核查证据",
+      "why": "个人经验无法被他人复算或定位到来源"
+    },
+    {
+      "id": "sota-only",
+      "label": "只有 SOTA 数字",
+      "missing": "效力声明",
+      "why": "数字高不说明在什么范围、什么条件下成立"
+    },
+    {
+      "id": "post-hoc",
+      "label": "事后假设冒充预测",
+      "missing": "时间顺序",
+      "why": "把结果知情后的假设当成事前假设（HARKing），效力不可恢复"
+    }
+  ]
+}

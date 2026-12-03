@@ -1,0 +1,77 @@
+{
+  "schema_version": "query-synonyms-0.1",
+  "boundary": "Deterministic query expansion only; no network, no model, no Claim. Terms broaden arXiv/OpenAlex search strings; they never change the research question or the evidence boundary. Added terms are generic and must be verified against retrieved full texts.",
+  "max_variants": 4,
+  "groups": [
+    {
+      "id": "agent",
+      "terms": ["agent", "agents", "智能体", "代理"],
+      "expand": ["LLM agent", "language model agent"]
+    },
+    {
+      "id": "multi_agent",
+      "terms": ["multi-agent", "multiagent", "多智能体", "multi agent"],
+      "expand": ["multi-agent system", "collaborative agents"]
+    },
+    {
+      "id": "review",
+      "terms": ["review", "survey", "综述", "回顾"],
+      "expand": ["literature review", "systematic survey"]
+    },
+    {
+      "id": "method",
+      "terms": ["method", "approach", "方法", "方法学"],
+      "expand": ["methodology", "framework"]
+    },
+    {
+      "id": "eval",
+      "terms": ["evaluation", "benchmark", "评测", "评估"],
+      "expand": ["empirical evaluation", "benchmark dataset"]
+    },
+    {
+      "id": "reproduc",
+      "terms": ["reproducibility", "replication", "复现", "可复现"],
+      "expand": ["reproducibility study", "replication study"]
+    },
+    {
+      "id": "self_improve",
+      "terms": ["self-improving", "self-evolving", "self-refine", "自进化", "自我改进"],
+      "expand": ["self-improving agent", "self-refinement"]
+    },
+    {
+      "id": "arxiv",
+      "terms": ["arxiv", "preprint", "预印本"],
+      "expand": ["preprint", "working paper"]
+    },
+    {
+      "id": "science",
+      "terms": ["scientific discovery", "science", "科研", "科学发现"],
+      "expand": ["scientific discovery", "AI for science"]
+    },
+    {
+      "id": "retrieval",
+      "terms": ["retrieval", "search", "检索", "搜索"],
+      "expand": ["information retrieval", "semantic search"]
+    },
+    {
+      "id": "llm",
+      "terms": ["llm", "large language model", "大模型", "大语言模型"],
+      "expand": ["large language model", "GPT"]
+    },
+    {
+      "id": "safety",
+      "terms": ["safety", "security", "安全", "对齐"],
+      "expand": ["AI safety", "alignment"]
+    },
+    {
+      "id": "perovskite",
+      "terms": ["perovskite", "钙钛矿"],
+      "expand": ["perovskite solar cells", "halide perovskite"]
+    },
+    {
+      "id": "interface",
+      "terms": ["interface passivation", "界面钝化", "界面", "钝化"],
+      "expand": ["interface passivation", "surface passivation stability"]
+    }
+  ]
+}

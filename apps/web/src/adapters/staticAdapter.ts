@@ -1,4 +1,5 @@
-import { builtinSkills, STORAGE_KEY, STORAGE_VERSION } from "../domain/catalog";
+import { builtinSkills, MODE_META, STORAGE_KEY, STORAGE_VERSION } from "../domain/catalog";
+import { normalizeFrontierReferences } from "../domain/frontierReferences";
 import { emptyEvaluation } from "../domain/seed";
 import type { PersistedWorkspace, Skill } from "../domain/types";
 import { isoDateOffset } from "../domain/utils";
@@ -23,10 +24,61 @@ export function isSnapshot(value: unknown): value is PersistedWorkspace {
     typeof candidate.activeWorkspaceId === "string" &&
     Array.isArray(candidate.workspaces) &&
     candidate.workspaces.length > 0 &&
+    candidate.workspaces.every((workspace) => workspace
+      && typeof workspace.id === "string" && typeof workspace.name === "string") &&
     Array.isArray(candidate.tasks) &&
     candidate.tasks.length > 0 &&
-    Array.isArray(candidate.plugins)
+    candidate.tasks.every((task) => task
+      && typeof task.id === "string"
+      && typeof task.name === "string"
+      && typeof task.goal === "string"
+      && typeof task.workspaceId === "string"
+      && typeof task.updatedAt === "string"
+      && Object.prototype.hasOwnProperty.call(MODE_META, task.mode)
+      && [task.auto, task.model, task.harness, task.budget, task.coverage, task.evolution].every(
+        (entry) => entry && typeof entry === "object" && !Array.isArray(entry)
+      )
+      && [task.completedStages, task.guidance, task.plugins, task.toolCalls, task.gates, task.evidence, task.autoStages, task.evolution.history].every(Array.isArray)
+      && Array.isArray(task.messages)
+      && task.messages.every((entry) => entry && typeof entry.id === "string" && typeof entry.text === "string")) &&
+    Array.isArray(candidate.plugins) &&
+    candidate.plugins.every((plugin) => plugin && typeof plugin.id === "string" && Array.isArray(plugin.toolsets)) &&
+    (!Array.isArray(candidate.skills) || candidate.skills.every((skill) => skill && typeof skill.id === "string")) &&
+    (!Array.isArray(candidate.memory) || candidate.memory.every((entry) => entry && typeof entry.id === "string"))
   );
+}
+
+export function normalizeWorkspaceSnapshot(snapshot: PersistedWorkspace): PersistedWorkspace {
+  const archivedTaskIds = Array.isArray(snapshot.archivedTaskIds)
+    ? snapshot.archivedTaskIds.filter((id) => snapshot.tasks.some((task) => task.id === id))
+    : [];
+  const selected = snapshot.tasks.find((task) => task.id === snapshot.selectedTaskId && !archivedTaskIds.includes(task.id))
+    ?? snapshot.tasks.find((task) => !archivedTaskIds.includes(task.id))
+    ?? snapshot.tasks[0];
+  return {
+    ...snapshot,
+    selectedTaskId: selected.id,
+    activeWorkspaceId: snapshot.workspaces.some((workspace) => workspace.id === snapshot.activeWorkspaceId)
+      ? snapshot.activeWorkspaceId : selected.workspaceId,
+    tasks: snapshot.tasks.map((task) => {
+      const usage = task.usage ?? {};
+      const usageDays = task.usageDays ?? (Object.keys(usage).length ? { [isoDateOffset(0)]: usage } : {});
+      return {
+        ...task,
+        access: task.access ?? "ask",
+        evaluation: task.evaluation ?? emptyEvaluation(),
+        usage,
+        usageDays,
+        frontierReferences: normalizeFrontierReferences(task.frontierReferences),
+        auto: { ...task.auto, running: false, paused: false }
+      };
+    }),
+    skills: Array.isArray(snapshot.skills) && snapshot.skills.length
+      ? snapshot.skills.map((skill) => normalizeSkill(skill as Skill & { enabled?: boolean }))
+      : builtinSkills(),
+    memory: Array.isArray(snapshot.memory) ? snapshot.memory : [],
+    archivedTaskIds
+  };
 }
 
 const BACKUP_SUFFIX = ".backup-v";
@@ -62,31 +114,7 @@ export const staticAdapter: WorkspaceAdapter = {
         }
         return null;
       }
-      parsed.tasks = parsed.tasks.map((task) => {
-        const usage = task.usage ?? {};
-        const usageDays = task.usageDays ?? (Object.keys(usage).length ? { [isoDateOffset(0)]: usage } : {});
-        return {
-          ...task,
-          access: task.access ?? "ask",
-          evaluation: task.evaluation ?? emptyEvaluation(),
-          usage,
-          usageDays,
-          auto: { ...task.auto, running: false, paused: false }
-        };
-      });
-      if (!Array.isArray(parsed.skills) || parsed.skills.length === 0) {
-        parsed.skills = builtinSkills();
-      } else {
-        parsed.skills = parsed.skills.map((skill) =>
-          normalizeSkill(skill as Skill & { enabled?: boolean })
-        );
-      }
-      parsed.memory = Array.isArray(parsed.memory) ? parsed.memory : [];
-      parsed.archivedTaskIds = Array.isArray(parsed.archivedTaskIds) ? parsed.archivedTaskIds : [];
-      if (!parsed.tasks.some((task) => task.id === parsed.selectedTaskId)) {
-        parsed.selectedTaskId = parsed.tasks[0].id;
-      }
-      return parsed;
+      return normalizeWorkspaceSnapshot(parsed);
     } catch {
       return null;
     }
@@ -94,8 +122,9 @@ export const staticAdapter: WorkspaceAdapter = {
   save(snapshot) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      return true;
     } catch {
-      /* private mode / quota: the workspace still runs in memory */
+      return false;
     }
   },
   clear() {

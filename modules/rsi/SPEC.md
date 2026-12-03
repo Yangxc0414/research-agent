@@ -2,7 +2,7 @@
 id: rsi
 name: 受治理的递归改进
 stage: META
-version: 0.12.0
+version: 0.12.1
 status: pilot
 owner: research-agent
 inputs:
@@ -151,7 +151,8 @@ invariants:
 - `model_batch.py` + `rsi model-batch`：3 条公开 observation 中 1 条 eligible、2 条 near-OOD 拒绝；
 - `research_runner.py`：fixture research queue 与 S1 budget 消费；真实 research runner 仍为 fixture。
 - `evolution_observations.py` + runtime `JobManager._record_observation`：每个 runtime job 完成后写入 observation（topic/route/status/stopped_at/max_sources/q0_status/packages/warnings/fixture）；观测不是证据；CLI `rsi observations show|suggest` 只读生成候选建议；
-- `evolution_active.py` + CLI `rsi active show|activate|deactivate`：activation 复用 active lease + 四类 passed 证据 + 人理由，只走 CLI；runtime 只读 `/api/evolution/active` 并在下一次 job 消费 `literature.retrieval.budget`；
+- `evolution_active.py` + CLI `rsi active show|activate|deactivate`：activation 复用 active lease + 四类 passed 证据 + 人理由，只走 CLI；runtime 只读 `/api/evolution/active` 并在下一次 job 消费 `literature.retrieval.budget`；admit/activate 核对构建指纹，active policy 在构建变化时自动停用；
+- runtime 完整消费 retrieval patch：`max_sources` 生效，`retriever=minilm` 在 real corpus 下选择 MiniLMRetriever；MiniLM 用于非 real corpus 或模型不可用时显式失败，不静默回退；
 - runtime 对非空 `run_dataset` 解析 `S5/demo/<dataset>` active seed lease，覆盖 `run_seeds` 并在事件流记录；无 lease/冲突时沿用请求值并明确记录，不静默伪造生效；
 - 观测→建议→real-trial/s5-trial→admit→active→下一轮 job 的收益回写仍只记录过程指标，不是 capability claim。
 - `research_agent/rsi_harness2.py`：接缝层——`probe`（定位 Harness² 与 3.12/3.13 解释器，失败只报状态不抛）、`run_bridge`（调用 3.12 桥）、`validate_artifact`（冻结契约）、`conformance`（预算/任务/回退/分类/补丁自检）、`to_candidates`（去重 + 不可变面拦截）、`to_evidence`（public + 可选 hidden，强制 simulation）、`record_episode`（只写 pending）；平台侧仍是 Python 3.8，不导入 Harness²；
@@ -187,6 +188,7 @@ invariants:
 
 ## Changelog
 
+- 2026-11-25 · v0.12.1 · status=pilot · 治理绑定加固：admit/activate 校验 episode 与评测证据的构建指纹，active policy 在构建变化时自动停用；runtime 完整消费 retrieval patch，MiniLM 只能用于 real corpus，缺失时显式失败。
 - 2026-11-10 · v0.12.0 · status=pilot · 解耦接缝与证据代码指纹：ports.py 新增 `ProposerPort`/`EvaluatorPort` 协议（候选/评测供给契约），内部简单自改进、外部 Agent（Claude Code/Codex/Qoder/Zcode）与同学后续细粒度自进化引擎均可实现，平台只校验证据形状与哈希、不伪造指标；`EvalEvidence` 新增 `code_fingerprint` 并在 `__post_init__` 自动绑定产生该证据的平台代码指纹（D9 verdict 绑定，verdict 不得跨构建静默复用）。与 v0.9–0.11 的版本接缝/世代/harness² 互补：执行与供给可替换，判据与台账不搬家。新增 tests/test_rsi_ports.py（外部 fake proposer/evaluator 走通 propose→evaluate、证据自动绑指纹）。
 - 2026-11-10 · v0.11.0 · status=pilot · 自进化本身做双轨版本管理：agent 轨道记采纳树 SHA-256 + episode + 证据摘要，platform 轨道记 research_agent/**/*.py 的代码指纹 + 提交/备注；两条轨道由 platform_fingerprint 关联。新增 Generation/GenerationStore（append-only + 哈希链，open/close/compare/verify/story）、agent_generation_from_run（同树换平台自动 supersede 旧记录）、platform_snapshot、propose_platform_patch（只记 git apply --check 结果，不应用）；CLI rsi gen 七个子命令、runtime /api/rsi/generations、/rsi/ 世代区块与 site/data/evolution.json。跨轨耦合：adopted agent 世代的平台指纹与当前不一致时 verify 报 stale_agents 并要求复验，但不自动撤销租约、不改 claim。实跑 P1→P2→P3 + G0→G1 五条记录、8 条事件，verify ok、0 warning。新增 tests/test_evolution_generations.py 19 例。
 - 2026-11-10 · v0.10.0 · status=pilot · 自进化执行下沉到外部 Harness²，平台只保留接缝。新增 harness2-run-0.1 冻结契约（预算恒等式 R=4k/P=3k、任务状态、采纳树、经验证据、classification 与 task_pack_sha256）、conformance 自检（10 项）、Candidate 去重与不可变面拦截、public/hidden 证据映射（强制 simulation=true、claim_eligible=false）、held-out 由平台侧执行；新 scope harness2.harness 只登记可编辑面，record 只写 pending_human。动机：会议设定要求「剥离自迭代、调用 RSI 基础设施」，而上一版平台自带最小控制面，容易被误读为重复造轮子；接缝让执行侧可替换、判据侧不搬家。新增 tests/test_rsi_harness2.py；实跑 k=2 双模式 R=48/48、P=36/36、留出 1/1（基线 0/1）。

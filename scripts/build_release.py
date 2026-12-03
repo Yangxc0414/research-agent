@@ -33,6 +33,8 @@ SYNC_FILES = (
     "apps/web/vite.config.ts",
     "apps/web/index.html",
     "apps/web/playwright.config.ts",
+    "apps/web/playwright.static.config.ts",
+    "apps/web/playwright.production.config.ts",
     "apps/web/README.md",
     "apps/web/.gitignore",
 )
@@ -46,6 +48,7 @@ SYNC_DIRS = (
     "scripts",
     "integrations",
     "site",
+    "demo",
     "apps/web/src",
     "apps/web/public",
     "apps/web/tests",
@@ -74,6 +77,7 @@ RELEASE_MEDIA = (
     "figures/02-memory-admission.png",
     "figures/03-delegation-loop.png",
     "figures/04-execution-routing.png",
+    "figures/05-two-loops.png",
 )
 # Root documents copied only when they exist here; release-only documents (README,
 # DISTRIBUTION, LICENSING, ...) are owned by the release folder and left untouched.

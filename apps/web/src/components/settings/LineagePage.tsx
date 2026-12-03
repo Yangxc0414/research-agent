@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { loadRunArtifacts, loadRunArtifactJson, runtimeUrl, type RunArtifact } from "../../adapters/runtimeApi";
 import { Icon } from "../Icon";
 import { snapshotDateLabel } from "../../domain/rsiSemantics";
 import {
@@ -68,6 +69,23 @@ interface LineageSnapshot {
   };
 }
 
+interface RawLineageNode {
+  node_id: string;
+  kind: string;
+  label: string;
+  sha256: string;
+  dependencies: string[];
+  path?: string;
+  metadata?: Record<string, unknown>;
+}
+
+interface RawLineage {
+  manifest_id: string;
+  created_at: string;
+  status: string;
+  nodes: RawLineageNode[];
+}
+
 const STAGES = ["sources", "run", "freeze", "evidence", "claim", "slots", "paper", "closure", "signature"];
 
 /** English tags are kept for readers comparing against CLI output; the Chinese names
@@ -107,14 +125,39 @@ function CopyHash({ value }: { value: string }) {
   );
 }
 
-export function LineagePage() {
+export function LineagePage({ jobId }: { jobId?: string }) {
   const [data, setData] = useState<LineageSnapshot | null>(null);
+  const [artifact, setArtifact] = useState<RunArtifact | null>(null);
+  const [runtimeLineage, setRuntimeLineage] = useState<RawLineage | null>(null);
   const [error, setError] = useState("");
   const [simulated, setSimulated] = useState(false);
   const [selectedId, setSelectedId] = useState("");
 
   useEffect(() => {
     let active = true;
+    if (jobId) {
+      setError("");
+      setArtifact(null);
+      setRuntimeLineage(null);
+      loadRunArtifacts(jobId)
+        .then((artifacts) => {
+          if (!active) return;
+          const found = artifacts.find((item) => /(?:^|\/)lineage(?:\.json|\/lineage\.json)$/.test(item.path));
+          if (!found) {
+            setError("本次运行没有 lineage 产物；不会用固定示例冒充本次运行。");
+            return;
+          }
+          setArtifact(found);
+          return loadRunArtifactJson<RawLineage>(found.url);
+        })
+        .then((lineage) => {
+          if (active && lineage) setRuntimeLineage(lineage);
+        })
+        .catch((problem) => {
+          if (active) setError(problem instanceof Error ? problem.message : String(problem));
+        });
+      return () => { active = false; };
+    }
     fetch(new URL("./lineage-demo.json", document.baseURI).toString())
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -132,7 +175,7 @@ export function LineagePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [jobId]);
 
   const changedSet = useMemo(
     () => new Set(simulated ? data?.simulatedChange.changedNodeIds ?? [] : []),
@@ -165,6 +208,51 @@ export function LineagePage() {
       : data.nodes.find((node) => node.kind === "closure")?.id;
     if (focus) setSelectedId(focus);
   };
+
+  if (runtimeLineage) {
+    return (
+      <div className="settings-section-body lineage-page">
+        <div className="settings-page-head">
+          <div>
+            <span className="eyebrow">DATA & STATISTICS / LINEAGE</span>
+            <div className="settings-heading-line"><h1>证据沿袭</h1><span className="settings-tag">本次运行</span></div>
+            <p>{runtimeLineage.manifest_id} · {runtimeLineage.created_at} · {runtimeLineage.nodes.length} 个节点</p>
+          </div>
+        </div>
+        <section className="lineage-guide" aria-label="本次运行沿袭节点">
+          <div className="lineage-guide-head"><span className="lineage-guide-icon"><Icon name="branch" size={17} /></span><b>依赖节点</b></div>
+          <div className="evidence-package-list">
+            {runtimeLineage.nodes.map((node) => <article className="evidence-package" key={node.node_id}>
+              <div className="evidence-package-head"><span className="evidence-package-stage">{node.kind}</span><b>{node.label}</b></div>
+              <p><code>{node.sha256}</code></p>
+              {node.path && <p>路径：<code>{node.path}</code></p>}
+              <small>依赖：{node.dependencies.length ? node.dependencies.join(" · ") : "无"}</small>
+            </article>)}
+          </div>
+          {artifact && <p><a href={runtimeUrl(artifact.url)} target="_blank" rel="noreferrer">打开原始 lineage JSON</a></p>}
+        </section>
+      </div>
+    );
+  }
+
+  if (artifact) {
+    return (
+      <div className="settings-section-body">
+        <div className="settings-page-head">
+          <div>
+            <span className="eyebrow">DATA & STATISTICS / LINEAGE</span>
+            <div className="settings-heading-line"><h1>证据沿袭</h1><span className="settings-tag">本次运行</span></div>
+            <p>已找到本次运行的 lineage 产物。当前页面不把原始 JSON 伪装成固定示例图。</p>
+          </div>
+        </div>
+        <div className="settings-empty-card">
+          <Icon name="branch" size={22} />
+          <p><code>{artifact.path}</code></p>
+          <p><a href={runtimeUrl(artifact.url)} target="_blank" rel="noreferrer">打开本次 lineage JSON</a></p>
+        </div>
+      </div>
+    );
+  }
 
   if (error) {
     return (
@@ -209,7 +297,7 @@ export function LineagePage() {
           <span className="eyebrow">DATA & STATISTICS / LINEAGE</span>
           <div className="settings-heading-line">
             <h1>证据沿袭</h1>
-            <span className="settings-tag">变更影响</span>
+            <span className="settings-tag">{jobId ? "本次运行" : "固定示例"}</span>
           </div>
           <p>从数据、代码、run、EA、claim 到稿件槽位、closure 和 signature 的内容寻址依赖图。变更不会静默通过。</p>
         </div>

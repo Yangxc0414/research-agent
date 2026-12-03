@@ -1,0 +1,17 @@
+{
+  "arxiv_id": "2601.99991v1",
+  "title": "Behavioral Diff Analysis for Python Refactoring",
+  "authors": ["Fixture Author A", "Fixture Author B"],
+  "abstract": "We study how Python refactoring changes program behavior by comparing pre- and post-change executions. The technique takes a code diff together with the touched test suite and infers input-condition changes, assertion changes, and possibly newly protected behaviors.",
+  "year": 2026,
+  "comment": "accepted, camera-ready",
+  "venue": "FICT 2026",
+  "venue_claim": "accepted, camera-ready",
+  "venue_source": "fixture corpus; acceptance is not real",
+  "topic": "fixture: software engineering test evolution",
+  "topic_score": 5,
+  "corpus": "fixture",
+  "fixture": true,
+  "source_sha256": "cf27f4f9087312e190e369092f12ad4e56303bc79fc62358bb819bb23315d10b",
+  "source_type": "paper"
+}

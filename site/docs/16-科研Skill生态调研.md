@@ -2,7 +2,7 @@
 
 > 版本：v0.2 · 日期：2026-10-23 · 性质：外部调研 + 架构反思 + demo 设计，不新增实验结果
 > v0.2 增量：加入 `oss/` 三个**策展技能快照**（Scientific Agent Skills / Academic Research Skills / AI-Research-SKILLs），用实际 `SKILL.md` 核对“渐进加载、强制检查点、协议先冻结、六维 rigor review”等模式；快照只保留 README、LICENSE 与代表性技能说明，未下载完整脚本/参考，未运行。
-> 上游依据：[01-组会纪要](01-组会纪要-核心判断与优先方向.md)、[02-需求书](02-需求书-科研自动化与写作平台.md)、[08-反思与差异化](08-反思与差异化工作方案.md)、[11-自进化循环](11-自进化循环设计-准入理由、跨循环继承、迁移与能力增益.md)、[13-创新点评审](13-创新点评审与主张收敛-需求对齐、开源对照与验证顺序.md)、[14-产品差异化](14-产品差异化与Demo反思-从证据链写作到证据运营工作台.md)、[15-调研补充](15-2026年9-10月调研补充与证据工作台实现.md)、[oss/README](oss/README.md)
+> 上游依据：[01-组会纪要](https://github.com/Yangxc0414/research-agent/blob/main/design/01-%E7%BB%84%E4%BC%9A%E7%BA%AA%E8%A6%81-%E6%A0%B8%E5%BF%83%E5%88%A4%E6%96%AD%E4%B8%8E%E4%BC%98%E5%85%88%E6%96%B9%E5%90%91.md)、[02-需求书](https://github.com/Yangxc0414/research-agent/blob/main/design/02-%E9%9C%80%E6%B1%82%E4%B9%A6-%E7%A7%91%E7%A0%94%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E5%86%99%E4%BD%9C%E5%B9%B3%E5%8F%B0.md)、[08-反思与差异化](https://github.com/Yangxc0414/research-agent/blob/main/design/08-%E5%8F%8D%E6%80%9D%E4%B8%8E%E5%B7%AE%E5%BC%82%E5%8C%96%E5%B7%A5%E4%BD%9C%E6%96%B9%E6%A1%88.md)、[11-自进化循环](https://github.com/Yangxc0414/research-agent/blob/main/design/11-%E8%87%AA%E8%BF%9B%E5%8C%96%E5%BE%AA%E7%8E%AF%E8%AE%BE%E8%AE%A1-%E5%87%86%E5%85%A5%E7%90%86%E7%94%B1%E3%80%81%E8%B7%A8%E5%BE%AA%E7%8E%AF%E7%BB%A7%E6%89%BF%E3%80%81%E8%BF%81%E7%A7%BB%E4%B8%8E%E8%83%BD%E5%8A%9B%E5%A2%9E%E7%9B%8A.md)、[13-创新点评审](https://github.com/Yangxc0414/research-agent/blob/main/design/13-%E5%88%9B%E6%96%B0%E7%82%B9%E8%AF%84%E5%AE%A1%E4%B8%8E%E4%B8%BB%E5%BC%A0%E6%94%B6%E6%95%9B-%E9%9C%80%E6%B1%82%E5%AF%B9%E9%BD%90%E3%80%81%E5%BC%80%E6%BA%90%E5%AF%B9%E7%85%A7%E4%B8%8E%E9%AA%8C%E8%AF%81%E9%A1%BA%E5%BA%8F.md)、[14-产品差异化](https://github.com/Yangxc0414/research-agent/blob/main/design/14-%E4%BA%A7%E5%93%81%E5%B7%AE%E5%BC%82%E5%8C%96%E4%B8%8EDemo%E5%8F%8D%E6%80%9D-%E4%BB%8E%E8%AF%81%E6%8D%AE%E9%93%BE%E5%86%99%E4%BD%9C%E5%88%B0%E8%AF%81%E6%8D%AE%E8%BF%90%E8%90%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0.md)、[15-调研补充](https://github.com/Yangxc0414/research-agent/blob/main/design/15-2026%E5%B9%B49-10%E6%9C%88%E8%B0%83%E7%A0%94%E8%A1%A5%E5%85%85%E4%B8%8E%E8%AF%81%E6%8D%AE%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%AE%9E%E7%8E%B0.md)、[oss/README](oss-skills.md)
 > 证据纪律：star 数来自公开仓库页/二手报道的检索快照，只作“关注度”入口，不作质量或效果证据；外部效果数字未复现；本文中的流程、权限与指标均为 `[设计]`，demo 为 SIM
 
 ---
@@ -219,7 +219,7 @@
 
 ## 附录：来源
 
-> 服务化落地：本文的能力图/技能运行时如何映射为 BFF、Workflow、Evidence、Execution、Skills、Impact、Closure、Audit 等服务，见 [17-基于 Skill 契约的上层微服务架构](17-基于Skill契约的上层微服务架构.md)；本文不定义部署形态。
+> 服务化落地：本文的能力图/技能运行时如何映射为 BFF、Workflow、Evidence、Execution、Skills、Impact、Closure、Audit 等服务，见 [17-基于 Skill 契约的上层微服务架构](17-上层微服务架构.md)；本文不定义部署形态。
 > 公开部署与多智能体分工：本文的能力图/技能运行时如何落到 GitHub Pages、Actions 与本地运行时，以及 1+4+人 的角色契约与 typed handoff，见 [18-GitHub Pages 部署与多智能体 Skill 设计](18-GitHub Pages部署与多智能体Skill设计.md)；该文不改变本文的技能权限设计。
 
 - K-Dense Scientific Agent Skills：https://github.com/K-Dense-AI/scientific-agent-skills ；arXiv 2609.00065
@@ -229,4 +229,4 @@
 - AutoResearchClaw：https://github.com/aiming-lab/AutoResearchClaw
 - PaperSpine / Research-Paper-Writing-Skills / Nature-skills：公开仓库与 2026-08 科研 Skill 榜单（二手报道；star 为快照）
 - 榜单口径：https://m.toutiao.com/article/7673257316845748742/ （2026-08-12 快照，二手报道）
-- 本地策展快照：[Scientific-Agent-Skills-curated](oss/Scientific-Agent-Skills-curated/CURATION.md)（MIT，`593377b`）、[Academic-Research-Skills-curated](oss/Academic-Research-Skills-curated/CURATION.md)（CC BY-NC 4.0，`3224a27`）、[AI-Research-SKILLs-curated](oss/AI-Research-SKILLs-curated/CURATION.md)（MIT，`773a529`）；各目录的 `metadata.json` 记录文件大小与省略范围。
+- 本地策展快照：[Scientific-Agent-Skills-curated](oss-skills.md)（MIT，`593377b`）、[Academic-Research-Skills-curated](oss-skills.md)（CC BY-NC 4.0，`3224a27`）、[AI-Research-SKILLs-curated](oss-skills.md)（MIT，`773a529`）；各目录的 `metadata.json` 记录文件大小与省略范围。

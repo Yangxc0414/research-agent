@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>阶段 × 方法 · 动态编排工作台 — Research Agent</title>
+<meta name="description" content="元模型驱动的科研编排：不变层（要素/端口/治理门）静态呈现，可变层（方法覆盖与顺序）随选择实时重组，顺序边带方法论出处。">
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="../assets/demo-shell.css">
+<link rel="stylesheet" href="../assets/demo-legibility.css">
+<script src="../assets/demo-legibility.js" defer></script>
+</head>
+<body>
+<div class="sp-top"><a class="sp-home" href="../">← 返回主页</a><span class="sp-chip">方法编排 · 注册表实时投影 · 不改门禁</span><nav class="sp-sib" aria-label="站点导航"></nav></div>
+
+<main data-dl-page="method">
+  <div class="hero">
+    <div>
+      <h1>抓住<em>变与不变</em>：方法决定编排，门禁守住证据。</h1>
+      <p>方法只改变活动覆盖与顺序；端口、证据规则与人工门保持不变。</p>
+    </div>
+    <div class="kpis" id="kpis"></div>
+  </div>
+
+  <div class="adapt" id="adapt">
+    <div class="adapt-head">
+      <h3>① 研究内容 → ② 方法 → ③ 编排（自适应，非固定）</h3>
+      <span class="tag green" id="adapt-status"></span>
+    </div>
+    <p class="adapt-lede">研究内容 → 方法推荐 → 编排计划；弱信号不猜，可手动改选。</p>
+    <textarea id="brief" rows="2" spellcheck="false">分析开源仓库的提交历史与缺陷修复是否更常触碰测试</textarea>
+    <div class="adapt-ctl">
+      <div class="ctl"><label for="minscore">信号阈值 min_score <output id="minscore-out">3</output></label><input type="range" id="minscore" min="1" max="6" step="1" value="3"></div>
+      <label class="switch"><input type="checkbox" id="auto-apply" checked><span class="tr"></span>自动应用推荐</label>
+      <label class="switch"><input type="checkbox" id="show-signals" checked><span class="tr"></span>显示匹配信号</label>
+      <button type="button" class="btn primary" id="recommend">重新推荐</button>
+    </div>
+    <div class="cands" id="cands"></div>
+  </div>
+
+  <div class="layout">
+    <aside class="rail" aria-label="编排控制区">
+      <h2>Control / 实时调整</h2>
+      <div class="ctl">
+        <label for="method">研究方法 <output id="method-out"></output></label>
+        <select id="method"></select>
+      </div>
+      <div class="ctl">
+        <label for="evidence-state">当前证据状态（动态编排预览）</label>
+        <select id="evidence-state">
+          <option value="question_only">只有研究问题</option>
+          <option value="literature_ready">文献与综合已就绪</option>
+          <option value="empirical_ready">协议与运行证据已就绪</option>
+        </select>
+      </div>
+      <div class="ctl">
+        <label for="compare">对比方法（本质差异）</label>
+        <select id="compare"><option value="">不对比</option></select>
+      </div>
+      <div class="ctl">
+        <label>抽象粒度</label>
+        <div class="seg" id="gran">
+          <button type="button" data-g="element" class="on">元模型要素</button>
+          <button type="button" data-g="stage">pipeline 阶段</button>
+        </div>
+      </div>
+      <div class="ctl">
+        <label for="speed">边动画速度 <output id="speed-out">1×</output></label>
+        <input type="range" id="speed" min="0.2" max="3" step="0.1" value="1">
+      </div>
+      <div class="ctl">
+        <label for="sources">注册表独立来源下限（只读）<output id="sources-out"></output></label>
+        <input type="range" id="sources" min="1" max="4" step="1" value="1" disabled>
+      </div>
+      <label class="switch"><input type="checkbox" id="show-inv" checked><span class="tr"></span>显示不变层（门/端口）</label>
+      <label class="switch"><input type="checkbox" id="show-ghost" checked><span class="tr"></span>显示被跳过的要素</label>
+      <label class="switch"><input type="checkbox" id="show-why"><span class="tr"></span>内联显示顺序出处</label>
+      <div class="btnrow">
+        <button type="button" class="btn" id="rand">随机方法</button>
+        <button type="button" class="btn" id="reset">重置</button>
+      </div>
+      <div class="btnrow">
+        <button type="button" class="btn primary" id="exp-json">导出计划 JSON</button>
+        <button type="button" class="btn" id="exp-svg">导出 SVG</button>
+      </div>
+      <p style="font-size:11px;color:var(--dim)">只读计划；不产生 Claim 或门禁。</p>
+    </aside>
+
+    <section>
+      <div class="canvas">
+        <div class="head">
+          <h3 id="canvas-title">动态编排</h3>
+          <span class="tag magenta" id="tag-rule"></span>
+          <span class="tag cyan" id="tag-form"></span>
+          <div class="legend">
+            <span><i style="background:var(--cyan)"></i>覆盖要素</span>
+            <span><i style="background:var(--red)"></i>人签/治理门</span>
+            <span><i style="background:var(--dim)"></i>跳过</span>
+            <span><i style="background:linear-gradient(90deg,var(--cyan),var(--magenta))"></i>实线 · 证据依赖边（前向，不是反馈）</span>
+          </div>
+        </div>
+        <div class="graph-scroll" tabindex="0" aria-label="可横向滚动查看完整编排图">
+          <svg class="graph" id="graph" viewBox="0 0 1080 430" role="img" aria-label="方法驱动的动态编排图"></svg>
+        </div>
+        <p class="graph-hint">窄屏可横向滑动查看完整编排图</p>
+        <div class="invariant" id="invariant">
+          <h4><span class="lock">🔒</span> 不变层 · 元模型与治理（不随方法改变）</h4>
+          <p>要素端口与四道人工门固定；方法不能把摘要当全文证据。</p>
+          <div class="inv-gates" id="inv-gates"></div>
+          <div class="inv-ports" id="inv-ports"></div>
+        </div>
+        <div class="drawer" id="drawer"></div>
+        <div class="runtime-context" id="runtime-context" aria-live="polite"></div>
+        <div class="dynamic-workflow" id="dynamic-workflow" aria-live="polite"></div>
+      </div>
+
+      <div class="section" id="compare-sec" hidden>
+        <h3>本质差异对照</h3>
+        <div class="compare" id="compare-grid"></div>
+        <div class="diffnote" id="diffnote"></div>
+      </div>
+
+      <div class="section reveal">
+        <h3>让 agent 按此方法执行</h3>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:10px">方法任务卡与认识论约束组成 SHA-256 执行上下文；效力契约独立预览，不冒充已纳入该哈希。动态路径执行 DAG；经典路径保留物理序并报告差异。推导序、效力检查与回执均为 advisory。</p>
+        <div class="btnrow">
+          <button type="button" class="btn primary" id="copy-cli">复制 CLI 命令</button>
+          <button type="button" class="btn" id="copy-mcp">复制 MCP 调用</button>
+        </div>
+        <pre class="cmd" id="run-cmd"></pre>
+      </div>
+
+      <div class="section reveal" id="self-improve">
+        <h3>编排自改进 · 判定改变下一步行动（真实 run 只读自检）</h3>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:10px">对比计划与实际事件；不一致只生成人工提案，不自动改写。</p>
+        <div class="review-card" id="review-card">正在读取真实 run 自检报告…</div>
+        <div class="btnrow" style="margin-top:10px">
+          <button type="button" class="btn" id="review-refresh">刷新缓存报告</button>
+          <button type="button" class="btn primary" id="review-copy">复制改进提案</button>
+        </div>
+      </div>
+
+      <div class="section reveal">
+        <h3>如何读这张图</h3>
+        <div class="explain" id="explain"></div>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    <span>数据源：方法注册表 + process-model.json · 只读投影</span>
+    <a href="../docs/">设计文档</a>
+    <a href="../index.html#boundary">边界声明</a>
+  </footer>
+</main>
+<script src="./app.js"></script>
+</body>
+</html>

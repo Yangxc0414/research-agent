@@ -2,7 +2,7 @@
 id: paper
 name: 论文写作
 stage: S8–S12
-version: 0.6.0
+version: 0.8.4
 status: pilot
 owner: research-agent
 inputs:
@@ -46,7 +46,9 @@ invariants:
 
 ## Contract
 
-PaperRequest 输入 topic/language/venue_type/spans/literature_brief/idea_candidates/design/claim_statements(+assertions)/可选 synthesis（literature-synthesis-deterministic-0.1 或 -0.1 矩阵）；输出 PaperContract/SectionSlots/DraftScaffold/paper.md。synthesis 存在且有 ≥2 来源主题时，相关工作章节追加跨来源主题块，引用只允许当前 run 已有 span id；结果槽仍只在 EA/人签 Claim 后绑定；citation.related 仍要求 verified bibliography。模型不能写 Results、不能新增引用或数字。
+PaperRequest 输入 topic/language/venue_type/spans/literature_brief/idea_candidates/design/claim_statements(+assertions)/可选 synthesis（literature-synthesis-deterministic-0.1 或 -0.1 矩阵）/可选 method_context/可选 research_frame（security-research-frame-0.1）；输出 PaperContract/SectionSlots/DraftScaffold/paper.md。synthesis 存在且有 ≥2 来源主题时，相关工作章节追加跨来源主题块，引用只允许当前 run 已有 span id；结果槽仍只在 EA/人签 Claim 后绑定；citation.related 仍要求 verified bibliography。research_frame 存在时，引言、方法与实验设计段必须显式呈现信号空间、问题空间、解空间、候选 Idea、否证条件与基线，security-report 只作为执行证据附件。模型不能写 Results、不能新增引用或数字。
+
+`method_context` 进入 writer payload、rules 与 warnings，并显式提供 `reporting_sections` / `cannot_support`；报告约束不填结果槽、不证明 Claim。
 
 
 ## Current Implementation
@@ -55,6 +57,7 @@ PaperRequest 输入 topic/language/venue_type/spans/literature_brief/idea_candid
 - 可选 `section_writer`（`research_agent/adapters/paper_writer.py`）：仅允许写 abstract/introduction/related_work/discussion/conclusion；引用必须是已给 span/source，数字必须在给定证据/设计上下文中出现，否则拒收并回退确定性草稿；Results/Method/槽位/门禁永不由模型写入；
 - `render_paper_markdown()` 输出 `paper.md`；pipeline 还输出 `report.md`（覆盖、来源、gap、候选、设计、run、门禁与下一步）；
 - 默认 `writer=auto`：无 paper binding 或无 key 时不联网，直接使用确定性草稿。
+- 通用双来源框架尚未生成解法时，稿件明确等待独立技术文献和问题/环节选择，不再把领域高频词或空候选说成已经形成研究方法；结果槽不变。
 
 
 ## Boundaries
@@ -73,6 +76,14 @@ PaperRequest 输入 topic/language/venue_type/spans/literature_brief/idea_candid
 
 ## Changelog
 
+- 2026-12-02 · v0.8.4 · status=pilot · 双来源框架的待解空间在稿件中明确等待独立技术材料，不再宣称已由高频词形成问题或已生成A+B方法；结果槽与签核边界不变。
+- 2026-12-01 · v0.8.3 · status=pilot · 写作证据改为**跨来源轮询抽样**：`_evidence_sample()` 按 source_id 分桶、逐轮各取一条，直到 `MAX_WRITER_EVIDENCE_SPANS`；`allowed_evidence` 与 `citable_refs` 共用同一抽样，保持"可引用集合 == 实际展示给模型的集合"。此前直接 `spans[:40]` 把同一来源的段落全喂给模型（span 按来源顺序存储），真实 run 的 91 处引用里有 82 处指向 [1]，6 篇来源实际只引用到 1 篇。修复不新增/改写任何句子或引用，只是把本来就要展示的 40 条证据分摊到各来源；单一来源时退化为原来的 head slice。补写作守卫测试断言 3 个来源都被抽中。
+- 2026-11-30 · v0.8.2 · status=pilot · 交付篇幅目标：`ARTICLE_TARGET_PAGES=6`，按实际 A4/10.5pt/1.35 行距/2.4cm 页边距校准为 ~350 英文词/页（中文 ~1200 字/页；此前按 600 词/页会把 6 页算成 3000+ 词，实际导出约 12 页）。写作 payload 增 `target`（pages/unit/total/section_budget），WRITER_SYSTEM 要求按预算写足但不得用套话或编造凑字数。PaperContract 增 `word_count`/`page_estimate`/`target_pages`；低于目标 80% 时写 warning，只提示、不阻断、不改证据/claim。
+- 2026-11-29 · v0.8.1 · status=pilot · `_security_research_text` 增 related_work 段：选中组合的近邻台账渲染为"方案/关系/差异"对比表（空台账显式待补），绑定到相关工作章节；评审引擎的相关工作对比维据此可判定。
+- 2026-11-29 · v0.8.0 · status=pilot · PaperRequest 新增可选 research_frame；安全测评论文显式渲染信号空间、问题空间、解空间、候选 Idea、否证条件与基线，security-report 仅作为执行证据附件。
+- 2026-11-29 · v0.7.1 · status=pilot · 安全测评运行在论文实验设计段渲染授权资产、类别、指标与基线要求，结果段明确候选指标未签 Claim；不再误标为本地协议验证。
+- 2026-11-24 · v0.7.0 · status=pilot · 方法执行上下文：PaperRequest.method_context 进入 writer payload/rules 与 warnings；reporting_sections/cannot_support 可见，结果槽与 Claim 边界不变。
+- 2026-11-18 · v0.6.1 · status=pilot · 写作回退可见化：section writer 失败/无输出/非对象时 writer_mode=model_failed 并记录原因；适配器增加一次 JSON 修复重试；结果/方法仍保持确定性
 - 2026-10-30 · v0.6.0 · status=pilot · 论文的实验设计段现在可以来自真正的 pre-registered study design，而不是本地 run 设计：PaperRequest 新增 study_design/study_design_audit，_study_design_text 渲染问题/假设/claims-evidence/数据切分与泄漏/基线调参与算力/单变量消融/稳健性/计算/统计与功效/负结果/局限，status 随 CCF-A 审计；study design 存在时不再加“本地协议验证设计”前缀（本地 run 仍只在结果段标注协议验证）。实测 Qoder v7：setup 段是研究设计，正文无 StandardScaler，严格写作审计只剩 fixture。tests.test_pipeline 27 项 OK。输出契约新增两个可选输入，按规则升 minor。
 - 2026-10-30 · v0.5.2 · status=pilot · 论文不再把本地协议验证冒充研究设计：当 PaperRequest 带 run_summary 时，实验设计段前置“本地协议验证设计（不是本研究的科学设计）”说明，结果段前置“claim 来自本地协议验证 run，不是本研究科学结论”。原因是 Qoder 宿主评测里，一篇钙钛矿稿的实验设计段直接出现 iris 的 logistic regression/accuracy，结果段绑定 iris claim，读者会把它误读为研究结论。文字边界由 pipeline 的 run 模块显式传入，不改变槽位与哈希。tests.test_pipeline 25 项 OK（新增一项断言两段前缀）。只改输出文案，升 patch。
 - 2026-10-30 · v0.5.1 · status=pilot · 0.5.1（2026-10-30）：确定性草稿不再假设 design.seeds 是 int。设计工件在部分路径带的是种子列表，而草稿用 %d 格式化，导致 G2 之后直接 TypeError（复用冻结设计跑严格模式时必现）。改为调用 contracts.seed_count()，与 experiment/evidence_packages 共用同一实现。tests.test_pipeline 20 项 OK。

@@ -1,0 +1,19 @@
+Historical Exemplar Retrieval for Code Review Comments
+
+Abstract
+We retrieve review-comment exemplars from historical pull requests that are
+similar to the change under review, and give them to a reviewer-assist model as
+reference material. Retrieval is time-safe: only exemplars merged before the
+change was proposed are eligible, preventing label leakage.
+
+Method
+Input: the current pull-request diff and an exemplar store of past review
+threads. Output: the k nearest exemplars with their review outcomes. A fixed
+neighbor rule predicts whether the change will attract a behavior-related
+comment. On our benchmark, retrieval alone predicts behavior comments with 0.61
+F1; combined with a diff reader the score rises to 0.68.
+
+Scope and Limitations
+Similarity itself carries limited information for ambiguous changes; blind
+exemplar injection increases cost and false positives. We do not evaluate
+end-to-end review quality.

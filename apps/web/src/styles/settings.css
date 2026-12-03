@@ -123,6 +123,7 @@
 
 .settings-back {
   width: 100%;
+  max-width: 100%;
   height: 32px;
   display: flex;
   align-items: center;
@@ -285,6 +286,40 @@
   font-style: normal;
 }
 
+/* Capability label: lets a viewer tell "real / demo / needs CLI" at a glance. */
+.settings-cap {
+  margin-left: 8px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: calc(9px * var(--settings-font-scale));
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: help;
+}
+.settings-cap.is-real {
+  border-color: rgba(15, 138, 158, 0.22);
+  background: var(--teal-dim);
+  color: var(--teal);
+}
+.settings-cap.is-demo {
+  border-color: rgba(154, 107, 30, 0.25);
+  background: var(--amber-dim);
+  color: var(--amber);
+}
+.settings-cap.is-cli {
+  border-color: rgba(180, 83, 9, 0.25);
+  background: var(--coral-dim);
+  color: var(--coral);
+}
+.settings-cap.is-runtime {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+  color: var(--faint);
+}
+
 .settings-section-body {
   display: flex;
   flex-direction: column;
@@ -364,6 +399,12 @@
   font-size: calc(10px * var(--settings-font-scale));
   letter-spacing: 0.04em;
   white-space: nowrap;
+}
+
+.settings-badge.is-static {
+  border-color: rgba(154, 107, 30, 0.28);
+  background: var(--amber-dim);
+  color: var(--amber);
 }
 
 .settings-card {
@@ -979,19 +1020,13 @@
 
 .settings-guide-step {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
   padding: 11px 12px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
-}
-
-.guide-index {
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: calc(10px * var(--settings-font-scale));
 }
 
 .guide-copy {
@@ -1008,6 +1043,11 @@
   color: var(--muted);
   font-size: calc(10px * var(--settings-font-scale));
   line-height: 1.5;
+}
+
+.settings-guide-step .settings-btn:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
 }
 
 .settings-link-grid {
@@ -1584,11 +1624,11 @@
   }
 
   .settings-guide-step {
-    grid-template-columns: 26px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .settings-guide-step .settings-btn {
-    grid-column: 2;
+    grid-column: 1;
     justify-self: start;
   }
 
@@ -1921,6 +1961,22 @@
   background: transparent;
   color: var(--text);
   font-size: calc(10.5px * var(--settings-font-scale));
+}
+
+.settings-command-help {
+  margin: 4px 0 12px;
+  font-size: calc(11px * var(--settings-font-scale));
+}
+
+.settings-command-help summary {
+  width: fit-content;
+  padding: 3px 0;
+  color: var(--accent-deep);
+  cursor: pointer;
+}
+
+.settings-command-help[open] > :not(summary) {
+  margin-top: 8px;
 }
 
 .settings-source,
@@ -3426,6 +3482,12 @@
   line-height: 1.5;
 }
 
+.storage-review {
+  border-color: var(--line-strong);
+  background: var(--amber-dim);
+  color: var(--amber);
+}
+
 .storage-actions {
   flex-wrap: wrap;
 }
@@ -3744,7 +3806,7 @@
 
 .model-binding-row {
   display: grid;
-  grid-template-columns: minmax(190px, 0.9fr) minmax(180px, 1fr) auto;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 0.65fr);
   gap: 12px;
   align-items: center;
   padding: 10px;
@@ -3782,11 +3844,18 @@
   color: var(--faint);
   font-family: var(--mono);
   font-size: calc(9px * var(--settings-font-scale));
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .model-binding-meta > span[data-ok="true"] {
   color: var(--teal);
+}
+
+.model-binding-card .settings-btn:disabled {
+  color: var(--faint);
+  background: var(--surface);
+  border-color: var(--line);
+  cursor: not-allowed;
 }
 
 .model-independence {

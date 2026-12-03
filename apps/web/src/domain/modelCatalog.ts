@@ -162,6 +162,32 @@ export const MODEL_PRESETS: ModelPreset[] = [
     aliases: ["gemini-2.5-pro", "google/gemini-2.5-pro", "gemini-25-pro"]
   },
   {
+    id: "deepseek-flash-max",
+    label: "DeepSeek V4.1 Flash",
+    short: "DS V4.1 Flash",
+    provider: "DeepSeek",
+    providerId: "deepseek",
+    modelId: "deepseek-flash",
+    apiFormat: "openai_compatible",
+    baseUrl: "https://api.deepseek.com",
+    apiKeyEnv: "DEEPSEEK_API_KEY",
+    contextWindow: 1048576,
+    maxOutput: 393216,
+    kind: "effort",
+    defaultStop: "max",
+    stops: [
+      { value: "low", label: "low", detail: "reasoning_effort=low" },
+      { value: "high", label: "high", detail: "reasoning_effort=high" },
+      { value: "max", label: "max", detail: "reasoning_effort=max（默认）" }
+    ],
+    inputTypes: ["text", "image"],
+    capabilities: ["structured_output", "system_messages", "function_calling", "vision"],
+    reasoningParam: "reasoning_effort",
+    note: "官方 /models 实测：1,048,576 上下文 / 393,216 输出；原生 text+image；effort 档位 low/high/max（官方默认 high）。别名 deepseek-flash 即 DeepSeek-V4.1-Flash。",
+    sourceUrl: "https://api-docs.deepseek.com/",
+    aliases: ["deepseek-flash", "deepseek-flash-max", "deepseek-v4.1-flash", "deepseek-v4-1-flash", "deepseek/deepseek-flash", "deepseek-official/deepseek-flash"]
+  },
+  {
     id: "deepseek-v3.2",
     label: "DeepSeek V3.2",
     short: "DeepSeek 3.2",

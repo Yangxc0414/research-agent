@@ -1,8 +1,7 @@
-import { DEFAULT_SHORTCUTS } from "./shortcuts";
+import { DEFAULT_SHORTCUTS } from "./shortcuts.ts";
 import type { AccessMode, AutoStage, Mode, ModelProfile, ModelSettings, Plugin, Preferences, Skill } from "./types";
 
 export const APP_VERSION = "0.2.0";
-export const BUILD_DATE = "2026-10-24";
 export const STORAGE_VERSION = 1;
 export const STORAGE_KEY = "researchAgent.web.v1";
 export const AUTO_TICK_MS = 1100;
@@ -247,6 +246,31 @@ export const MODEL_PROFILES: ModelProfile[] = [
     note: "示例能力：上下文 200k / 输出 16k；思考档位是 budget tokens，不是回复文本长度。"
   },
   {
+    id: "deepseek-flash-max",
+    name: "DeepSeek V4.1 Flash · max",
+    short: "DeepSeek V4.1",
+    provider: "DeepSeek",
+    providerId: "deepseek-official",
+    modelId: "deepseek-flash",
+    apiFormat: "openai_compatible",
+    baseUrl: "https://api.deepseek.com",
+    apiKeyEnv: "DEEPSEEK_API_KEY",
+    contextWindow: 1048576,
+    maxOutput: 393216,
+    kind: "effort",
+    defaultStop: "max",
+    stops: [
+      { value: "low", label: "low", detail: "reasoning_effort=low" },
+      { value: "high", label: "high", detail: "reasoning_effort=high" },
+      { value: "max", label: "max", detail: "reasoning_effort=max（默认）" }
+    ],
+    inputTypes: ["text", "image"],
+    capabilities: ["structured_output", "system_messages", "function_calling", "vision"],
+    reasoningParam: "reasoning_effort",
+    note: "1,048,576 上下文 / 393,216 输出；原生 text+image；effort 档位 low/high/max（官方默认 high，此处默认 max）。参数取自官方 /models。",
+    sourceUrl: "https://api-docs.deepseek.com/"
+  },
+  {
     id: "qwen-local",
     name: "Qwen 2.5 · local",
     short: "Qwen",
@@ -323,7 +347,9 @@ export function modelSettingsForProfile(profileId: string): ModelSettings {
   return clampModel({
     ...defaultModelSettings(),
     profileId: profile.id,
-    contextLimit: Math.min(128000, profile.contextWindow),
+    // 会话预算跟随模型真实上下文（此前硬编码 128k 会把 1M 模型压成 128k）；
+    // 回复长度仍保守取 8k，用户可在会话内上调到该档案的 maxOutput。
+    contextLimit: profile.contextWindow,
     maxReply: Math.min(8192, profile.maxOutput),
     thinkingStop: profile.kind === "unsupported" ? null : profile.defaultStop
   });

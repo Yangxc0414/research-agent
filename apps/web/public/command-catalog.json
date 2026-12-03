@@ -1,9 +1,9 @@
 {
   "schema_version": "workspace-0.1",
-  "generated_at": "2026-11-14T17:06:00+00:00",
-  "count": 219,
-  "curated": 51,
-  "derived": 168,
+  "generated_at": "2026-12-02T13:15:27+00:00",
+  "count": 257,
+  "curated": 57,
+  "derived": 200,
   "commands": [
     {
       "id": "study.baseline",
@@ -343,8 +343,8 @@
       "group": "证据沿袭",
       "label": "重跑受控 closure",
       "syntax": "python -m research_agent maintenance reclose --plan ... --bundle ... --demo ... --claim ...",
-      "description": "仅 recheck-only 计划会重跑 closure；人签与导出仍在外层。",
-      "safety": "read_only",
+      "description": "仅 recheck-only 计划会重跑 closure 并写报告；人签与导出仍在外层。",
+      "safety": "local_write",
       "curated": true
     },
     {
@@ -375,19 +375,73 @@
       "curated": true
     },
     {
+      "id": "model.validate",
+      "group": "模型与安全",
+      "label": "验证真实模型 API",
+      "syntax": "python -m research_agent model validate --profile ...",
+      "description": "发送最小请求并返回脱敏回执；不返回正文、不生成证据。",
+      "safety": "network_opt_in",
+      "curated": true
+    },
+    {
+      "id": "security.assess",
+      "group": "模型与安全",
+      "label": "运行安全测评研究链",
+      "syntax": "python -m research_agent pipeline run --security-domain ... --security-input ... --security-authorization ...",
+      "description": "复用调研→Idea→实验→写作链路；只做非破坏性离线测评，Claim 仍需人签。",
+      "safety": "local_write",
+      "curated": true
+    },
+    {
+      "id": "security.plan",
+      "group": "模型与安全",
+      "label": "编译安全测评计划",
+      "syntax": "python -m research_agent security plan --input ...",
+      "description": "校验授权、资产与类别；只规划，不执行测试。",
+      "safety": "read_only",
+      "curated": true
+    },
+    {
+      "id": "security.validate-evidence",
+      "group": "模型与安全",
+      "label": "校验安全测评证据",
+      "syntax": "python -m research_agent security validate-evidence --input ...",
+      "description": "验证外部证据结构与哈希，不自动晋升为 verified。",
+      "safety": "read_only",
+      "curated": true
+    },
+    {
       "id": "closure.check",
       "group": "闭合与导出",
       "label": "检查证据闭合",
       "syntax": "python -m research_agent closure check --demo ... --claim ...",
-      "description": "结构闭合检查；不等于同行评审或语义支持。",
-      "safety": "read_only",
+      "description": "结构闭合检查并写 closure 报告；不等于同行评审或语义支持。",
+      "safety": "local_write",
+      "curated": true
+    },
+    {
+      "id": "closure.finalize",
+      "group": "闭合与导出",
+      "label": "最终检查并记录本地确认",
+      "syntax": "python -m research_agent closure finalize --demo ... --claim ... --human-reason \"...\"",
+      "description": "重跑 closure 并写本地人工确认；不是密码学签名。",
+      "safety": "human_gate",
+      "curated": true
+    },
+    {
+      "id": "closure.export",
+      "group": "闭合与导出",
+      "label": "导出本地研究包",
+      "syntax": "python -m research_agent closure export --manifest ... --output-dir ...",
+      "description": "复验人工确认与全部文件哈希后写不可覆盖研究包。",
+      "safety": "local_write",
       "curated": true
     },
     {
       "id": "closure.sign",
       "group": "人工门",
       "label": "签署闭合包并锁定导出",
-      "syntax": "python -m research_agent closure sign --report ... --human-reason \"...\"",
+      "syntax": "python -m research_agent closure sign --report ... --demo ... --claim ... --human-reason \"...\"",
       "description": "人工签名与导出清单；过期报告会被拒绝。",
       "safety": "human_gate",
       "curated": true
@@ -406,8 +460,8 @@
       "group": "证据沿袭",
       "label": "检查变更传播",
       "syntax": "python -m research_agent lineage impact --baseline ... --bundle ... --fail-on-stale",
-      "description": "数据集或 Claim 变化后锁定过期导出。",
-      "safety": "read_only",
+      "description": "数据集或 Claim 变化后写影响报告并锁定过期导出。",
+      "safety": "local_write",
       "curated": true
     },
     {
@@ -423,7 +477,7 @@
       "id": "rsi.trace",
       "group": "受治理 RSI",
       "label": "校验 lease→run→confirmation",
-      "syntax": "python -m research_agent rsi trace --ledger ... --capsule ...",
+      "syntax": "python -m research_agent rsi trace --ledger ... --scope ... --capsule ...",
       "description": "只读审计，不回流准入。",
       "safety": "read_only",
       "curated": true
@@ -528,6 +582,15 @@
       "curated": false
     },
     {
+      "id": "article.export",
+      "group": "article",
+      "label": "export",
+      "syntax": "python -m research_agent article export",
+      "description": "usage: research_agent article export [-h] --draft DRAFT --out OUT\n                                     [--pages PAGES] [--format {docx,pdf}]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
       "id": "autopilot.policy.init",
       "group": "autopilot",
       "label": "init",
@@ -582,11 +645,47 @@
       "curated": false
     },
     {
+      "id": "blueprint.compile",
+      "group": "blueprint",
+      "label": "compile",
+      "syntax": "python -m research_agent blueprint compile",
+      "description": "usage: research_agent blueprint compile [-h] --input INPUT [--output OUTPUT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "blueprint.validate",
+      "group": "blueprint",
+      "label": "validate",
+      "syntax": "python -m research_agent blueprint validate",
+      "description": "usage: research_agent blueprint validate [-h] --input INPUT [--output OUTPUT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
       "id": "closure.audit",
       "group": "closure",
       "label": "audit",
       "syntax": "python -m research_agent closure audit",
       "description": "usage: research_agent closure audit [-h] --bundle BUNDLE\n                                    [--output-dir OUTPUT_DIR]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "closure.ese-check",
+      "group": "closure",
+      "label": "ese check",
+      "syntax": "python -m research_agent closure ese-check",
+      "description": "usage: research_agent closure ese-check [-h] --capsule CAPSULE --ea EA --claim\n                                        CLAIM --output-dir OUTPUT_DIR",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "closure.ese-sign",
+      "group": "closure",
+      "label": "ese sign",
+      "syntax": "python -m research_agent closure ese-sign",
+      "description": "usage: research_agent closure ese-sign [-h] --report REPORT --capsule CAPSULE\n                                       --ea EA --claim CLAIM --human-reason\n                                       HUMAN_REASON [--signer SIGNER]\n                                       [--signers-path SIGNERS_PATH]\n                                       --output-dir OUTPUT_DIR",
       "safety": "catalog_only",
       "curated": false
     },
@@ -681,6 +780,33 @@
       "curated": false
     },
     {
+      "id": "efficacy.forms",
+      "group": "efficacy",
+      "label": "forms",
+      "syntax": "python -m research_agent efficacy forms",
+      "description": "usage: research_agent efficacy forms [-h]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "efficacy.plan",
+      "group": "efficacy",
+      "label": "plan",
+      "syntax": "python -m research_agent efficacy plan",
+      "description": "usage: research_agent efficacy plan [-h] --brief BRIEF [--method METHOD]\n                                    [--evidence EVIDENCE] [--budget BUDGET]\n                                    [--allow-step ALLOWED_STEPS]\n                                    [--output OUTPUT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "efficacy.validate",
+      "group": "efficacy",
+      "label": "validate",
+      "syntax": "python -m research_agent efficacy validate",
+      "description": "usage: research_agent efficacy validate [-h] --plan PLAN",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
       "id": "empirical.check",
       "group": "empirical",
       "label": "check",
@@ -695,6 +821,24 @@
       "label": "paper",
       "syntax": "python -m research_agent empirical paper",
       "description": "usage: research_agent empirical paper [-h] --project PROJECT --run-id RUN_ID\n                                      --experiment-id EXPERIMENT_ID --output\n                                      OUTPUT [--language {zh,en}]\n                                      [--venue {zh_core_journal,software_journal,computer_journal,en_conference}]\n                                      [--max-sources MAX_SOURCES]\n                                      [--max-spans-per-source MAX_SPANS_PER_SOURCE]\n                                      [--review-rounds REVIEW_ROUNDS]\n                                      [--repair-attempts REPAIR_ATTEMPTS]\n                                      [--method-scene METHOD_SCENE | --method-template METHOD_TEMPLATE]\n                                      [--semantic-support] [--strict-support]\n                                      [--support-votes SUPPORT_VOTES]\n                                      [--judge-profile JUDGE_PROFILE]\n                                      [--ab-check] [--ab-section AB_SECTION]\n                                      [--offline-draft] [--external-lint]\n                                      [--external-skill-root EXTERNAL_SKILL_ROOT]\n                                      [--external-consistency]\n                                      [--external-consistency-registry EXTERNAL_CONSISTENCY_REGISTRY]\n                                      [--external-consistency-auto]\n                                      [--threshold THRESHOLD]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "evidence.graph.audit",
+      "group": "evidence",
+      "label": "audit",
+      "syntax": "python -m research_agent evidence graph.audit",
+      "description": "usage: research_agent evidence graph audit [-h] --project PROJECT --run-id\n                                           RUN_ID [--output OUTPUT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "evidence.graph.build",
+      "group": "evidence",
+      "label": "build",
+      "syntax": "python -m research_agent evidence graph.build",
+      "description": "usage: research_agent evidence graph build [-h] --project PROJECT --run-id\n                                           RUN_ID [--output OUTPUT]",
       "safety": "catalog_only",
       "curated": false
     },
@@ -852,6 +996,15 @@
       "curated": false
     },
     {
+      "id": "frontier.plan",
+      "group": "frontier",
+      "label": "plan",
+      "syntax": "python -m research_agent frontier plan",
+      "description": "usage: research_agent frontier plan [-h] --input INPUT [--output OUTPUT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
       "id": "grant.template",
       "group": "grant",
       "label": "template",
@@ -942,6 +1095,15 @@
       "curated": false
     },
     {
+      "id": "kernel.audit",
+      "group": "kernel",
+      "label": "audit",
+      "syntax": "python -m research_agent kernel audit",
+      "description": "usage: research_agent kernel audit [-h] --project PROJECT --run-id RUN_ID\n                                   [--signers-path SIGNERS_PATH]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
       "id": "lineage.verify",
       "group": "lineage",
       "label": "verify",
@@ -965,6 +1127,15 @@
       "label": "fetch",
       "syntax": "python -m research_agent literature fetch",
       "description": "usage: research_agent literature fetch [-h] --query QUERY --target-dir\n                                       TARGET_DIR\n                                       [--max-results {1,2,3,4,5,6,7,8,9,10}]\n                                       [--timeout TIMEOUT] [--allow-network]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "literature.harvest",
+      "group": "literature",
+      "label": "harvest",
+      "syntax": "python -m research_agent literature harvest",
+      "description": "usage: research_agent literature harvest [-h] --question QUESTION --target-dir\n                                         TARGET_DIR\n                                         [--max-sources MAX_SOURCES]\n                                         [--max-results-per-query MAX_RESULTS_PER_QUERY]\n                                         [--max-variants MAX_VARIANTS]\n                                         [--timeout TIMEOUT]\n                                         [--sort-by {submittedDate,relevance}]\n                                         [--no-expand] [--allow-network]",
       "safety": "catalog_only",
       "curated": false
     },
@@ -1041,6 +1212,114 @@
       "curated": false
     },
     {
+      "id": "method.adapt",
+      "group": "method",
+      "label": "adapt",
+      "syntax": "python -m research_agent method adapt",
+      "description": "usage: research_agent method adapt [-h] [--brief BRIEF]\n                                   [--brief-file BRIEF_FILE]\n                                   [--min-score MIN_SCORE]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.card",
+      "group": "method",
+      "label": "card",
+      "syntax": "python -m research_agent method card",
+      "description": "usage: research_agent method card [-h] --stage STAGE --method METHOD_ID",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.check",
+      "group": "method",
+      "label": "check",
+      "syntax": "python -m research_agent method check",
+      "description": "usage: research_agent method check [-h] --method METHOD_ID --design DESIGN",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.conformance",
+      "group": "method",
+      "label": "conformance",
+      "syntax": "python -m research_agent method conformance",
+      "description": "usage: research_agent method conformance [-h] --project PROJECT --run-id\n                                         RUN_ID",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.diff",
+      "group": "method",
+      "label": "diff",
+      "syntax": "python -m research_agent method diff",
+      "description": "usage: research_agent method diff [-h] method_a method_b",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.epistemics",
+      "group": "method",
+      "label": "epistemics",
+      "syntax": "python -m research_agent method epistemics",
+      "description": "usage: research_agent method epistemics [-h] [--method METHOD_ID]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.list",
+      "group": "method",
+      "label": "list",
+      "syntax": "python -m research_agent method list",
+      "description": "usage: research_agent method list [-h]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.matrix",
+      "group": "method",
+      "label": "matrix",
+      "syntax": "python -m research_agent method matrix",
+      "description": "usage: research_agent method matrix [-h] [--stage STAGE]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.plan",
+      "group": "method",
+      "label": "plan",
+      "syntax": "python -m research_agent method plan",
+      "description": "usage: research_agent method plan [-h] --method METHOD_ID",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.recommend",
+      "group": "method",
+      "label": "recommend",
+      "syntax": "python -m research_agent method recommend",
+      "description": "usage: research_agent method recommend [-h] [--brief BRIEF]\n                                       [--brief-file BRIEF_FILE]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.show",
+      "group": "method",
+      "label": "show",
+      "syntax": "python -m research_agent method show",
+      "description": "usage: research_agent method show [-h] method_id",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "method.support-check",
+      "group": "method",
+      "label": "support check",
+      "syntax": "python -m research_agent method support-check",
+      "description": "usage: research_agent method support-check [-h] --method METHOD_ID --evidence\n                                           EVIDENCE [--assertions ASSERTIONS]\n                                           [--generalises]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
       "id": "plugin.export",
       "group": "plugin",
       "label": "export",
@@ -1091,6 +1370,33 @@
       "label": "freeze design",
       "syntax": "python -m research_agent protocol freeze-design",
       "description": "usage: research_agent protocol freeze-design [-h] --design DESIGN --limitation\n                                             LIMITATION --human-reason\n                                             HUMAN_REASON\n                                             [--output-dir OUTPUT_DIR]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "research-flow.execute",
+      "group": "research-flow",
+      "label": "execute",
+      "syntax": "python -m research_agent research-flow execute",
+      "description": "usage: research_agent research-flow execute [-h] --project PROJECT --run-id\n                                            RUN_ID --purpose\n                                            {validation,confirmatory}\n                                            --plan-sha PLAN_SHA\n                                            [--allow-execute]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "research-flow.ingest",
+      "group": "research-flow",
+      "label": "ingest",
+      "syntax": "python -m research_agent research-flow ingest",
+      "description": "usage: research_agent research-flow ingest [-h] --project PROJECT --run-id\n                                           RUN_ID --purpose\n                                           {validation,confirmatory}",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "research-flow.status",
+      "group": "research-flow",
+      "label": "status",
+      "syntax": "python -m research_agent research-flow status",
+      "description": "usage: research_agent research-flow status [-h] --project PROJECT\n                                           [--run-id RUN_ID]",
       "safety": "catalog_only",
       "curated": false
     },
@@ -1433,6 +1739,33 @@
       "label": "story",
       "syntax": "python -m research_agent rsi story",
       "description": "usage: research_agent rsi story [-h] --ledger LEDGER [--output OUTPUT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "signal.distill",
+      "group": "signal",
+      "label": "distill",
+      "syntax": "python -m research_agent signal distill",
+      "description": "usage: research_agent signal distill [-h] --corpus CORPUS --year YEAR\n                                     --keywords KEYWORDS --output OUTPUT",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "signal.fetch",
+      "group": "signal",
+      "label": "fetch",
+      "syntax": "python -m research_agent signal fetch",
+      "description": "usage: research_agent signal fetch [-h] --keywords KEYWORDS --years YEARS\n                                   --venues VENUES --topic TOPIC --target-dir\n                                   TARGET_DIR [--max-papers MAX_PAPERS]\n                                   [--profile PROFILE] [--allow-network]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "signal.show",
+      "group": "signal",
+      "label": "show",
+      "syntax": "python -m research_agent signal show",
+      "description": "usage: research_agent signal show [-h] --ledger LEDGER\n                                  [--emit-frontier-signals]",
       "safety": "catalog_only",
       "curated": false
     },
@@ -1820,6 +2153,15 @@
       "label": "web",
       "syntax": "python -m research_agent web",
       "description": "usage: research_agent web [-h] [--port PORT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "workflow.plan",
+      "group": "workflow",
+      "label": "plan",
+      "syntax": "python -m research_agent workflow plan",
+      "description": "usage: research_agent workflow plan [-h] --brief BRIEF [--method METHOD]\n                                    [--state-file STATE_FILE]\n                                    [--max-cycles MAX_CYCLES]\n                                    [--output OUTPUT]",
       "safety": "catalog_only",
       "curated": false
     },

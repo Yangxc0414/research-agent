@@ -55,7 +55,7 @@ from .rsi_proposer import FrozenModelProposer
 from .modules.literature import LiteratureAgent, LiteratureRequest
 from .modules.run import RunAgent
 from .contracts import RunRequest
-from .closure import ClosureAgent, audit_pipeline_bundle
+from .closure import ClosureAgent, EseClosureAgent, audit_pipeline_bundle
 from .signers import SignerError, SignerStore
 from .task_agent import TaskAgent, TaskRequest
 from .skill_lab import SkillLab, SkillLabError
@@ -71,6 +71,7 @@ from .s5_eval import resolve_s5_seed_policy, run_s5_confirmation, run_s5_trial
 from .research_runner import ResearchRunner, load_research_tasks, run_research_cycle
 from .cli_autopilot import add_autopilot_parsers
 from .cli_design import add_design_parsers
+from .cli_research_flow import add_research_flow_parsers
 from .cli_host import add_host_parsers, print_json as _print_json
 from .specs import SpecError, SpecStore
 from .workspace import (
@@ -136,6 +137,134 @@ def _models_required() -> bool:
     return (os.environ.get("RESEARCH_AGENT_MODE") or "test").strip().lower() == "production"
 
 
+def _known_gateway_profiles() -> set:
+    """Profile ids declared in the gateway store; used to accept a bare --*-model id.
+
+    The CLI has three spellings for the same thing (auto / profile:<id> / <id>). Rather than
+    silently falling back to rules when a user passes the bare id, accept it when the store
+    actually declares it; the fallback note then only appears for genuinely unknown ids.
+    """
+    try:
+        from .models import GatewayStore
+
+        return set(GatewayStore(default_store_path()).profiles)
+    except Exception:
+        return set()
+
+
+def _wrap_with_experiment_repair(generator):
+    """One bounded shape-repair turn for model-drafted experiment fields.
+
+    The held-out rubric showed the same two failures in every arm: primary_metric written as
+    a sentence and budget written as prose. Re-calling with the explicit errors is a recipe
+    candidate (R2), not a gate: the repaired draft is still a draft that needs G2.
+    """
+
+    def wrapped(payload):
+        draft = generator(payload)
+        if not isinstance(draft, dict):
+            return draft
+        from .heldout_eval import _budget_ok, _metric_shape
+
+        problems = []
+        metric = str(draft.get("primary_metric") or "")
+        budget = str(draft.get("budget") or "")
+        if metric and not _metric_shape(metric):
+            problems.append(
+                "primary_metric must be a short identifier such as success_rate or accuracy; got: " + metric[:120]
+            )
+        if budget and not _budget_ok(budget):
+            problems.append(
+                "budget must state numbers (seeds x evaluations or a numeric cap); got: " + budget[:120]
+            )
+        if not problems:
+            return draft
+        merged = dict(payload or {})
+        merged["repair_errors"] = problems
+        merged["previous_draft"] = draft
+        print("experiment repair: " + "; ".join(problems), file=sys.stderr)
+        return generator(merged)
+
+    return wrapped
+
+
+def _load_memory_pack(path: str):
+    """Load a memory pack for read-only prompt injection (failures section preferred).
+
+    Accepts the JSON pack produced by scripts/research_memory_scan.py or a plain markdown
+    pack. The text is injected as memory_of_past_failures; nothing is written back and no
+    gate reads it.
+    """
+    target = Path(path)
+    if not target.is_file():
+        raise SystemExit("memory pack not found: " + path)
+    raw = target.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    text = ""
+    is_json = target.suffix.lower() == ".json"
+    if is_json:
+        from .storage import read_json
+
+        data = read_json(target) or {}
+        lines = []
+        for section in data.get("sections") or []:
+            if isinstance(section, dict) and section.get("name") == "failures":
+                lines.extend(str(item) for item in section.get("lines") or [])
+        text = "\n".join(lines)
+        if not text.strip():
+            raise SystemExit("memory pack has no failures section: " + path)
+    else:
+        text = raw.decode("utf-8", "replace")
+    text = text.strip()
+    if not text:
+        raise SystemExit("memory pack has no failures text: " + path)
+    return text[:8000], {"path": str(target), "sha256": digest, "chars": len(text[:8000])}
+
+
+def _wrap_with_memory(generator, memory_text: str):
+    """Return a wrapper that adds the memory pack to the payload the model sees."""
+
+    def wrapped(payload):
+        merged = dict(payload or {})
+        merged["memory_of_past_failures"] = memory_text
+        return generator(merged)
+
+    return wrapped
+
+
+def _ese_method_report(method_id, design):
+    """Advisory ESE-method completeness report for the S4 design of a pipeline run.
+
+    The generic design contract (hypothesis/baseline/metric/budget/controls) is method
+    agnostic. A chosen ESE method adds required protocol fields; this report says which are
+    still missing. It is written as an artifact and printed, never read by a gate.
+    """
+    from .method_registry import MethodRegistryError, check, task_card
+
+    try:
+        card = task_card("S4", method_id)
+        result = check(method_id, dict(design or {}))
+    except MethodRegistryError as exc:
+        raise SystemExit(str(exc))
+    missing = []
+    for finding in result.get("findings") or []:
+        for field in finding.get("missing") or []:
+            if field not in missing:
+                missing.append(field)
+    return {
+        "schema": "ese-pipeline-method-0.1",
+        "method": method_id,
+        "stage": "S4",
+        "applicable": card.get("applicable"),
+        "task": card.get("task"),
+        "protocol_fields": card.get("protocol_fields"),
+        "status": result.get("status"),
+        "missing": missing,
+        "findings": result.get("findings"),
+        "boundary": "advisory only: method completeness is reported, not enforced; no gate reads it",
+    }
+
+
 def _resolve_planner(spec: str):
     """Return (planner, note). Never raises unless production requires models."""
     from .adapters.glm_model import ModelConfigError, gateway_query_planner
@@ -164,6 +293,12 @@ def _resolve_planner(spec: str):
             store_path=default_store_path(),
             strict=strict,
         )
+    if spec in _known_gateway_profiles():
+        return gateway_query_planner(
+            profile_id=spec,
+            store_path=default_store_path(),
+            strict=strict,
+        )
     return None, "unknown planner '%s'; using rule-based queries" % spec
 
 
@@ -183,6 +318,12 @@ def _resolve_paper_writer(spec: str):
     if spec.startswith("profile:"):
         return gateway_paper_writer(
             profile_id=spec.split(":", 1)[1],
+            store_path=default_store_path(),
+            strict=strict,
+        )
+    if spec in _known_gateway_profiles():
+        return gateway_paper_writer(
+            profile_id=spec,
             store_path=default_store_path(),
             strict=strict,
         )
@@ -208,6 +349,12 @@ def _resolve_idea_proposer(spec: str):
             store_path=default_store_path(),
             strict=strict,
         )
+    if spec in _known_gateway_profiles():
+        return gateway_idea_proposer(
+            profile_id=spec,
+            store_path=default_store_path(),
+            strict=strict,
+        )
     return None, "unknown idea model '%s'; using rule-based candidates" % spec
 
 
@@ -227,6 +374,12 @@ def _resolve_experiment_designer(spec: str):
     if spec.startswith("profile:"):
         return gateway_experiment_designer(
             profile_id=spec.split(":", 1)[1],
+            store_path=default_store_path(),
+            strict=strict,
+        )
+    if spec in _known_gateway_profiles():
+        return gateway_experiment_designer(
+            profile_id=spec,
             store_path=default_store_path(),
             strict=strict,
         )
@@ -300,6 +453,27 @@ def _cmd_literature_fetch(args: argparse.Namespace) -> int:
     except (ArxivFetchError, OSError, ValueError) as exc:
         raise SystemExit(str(exc))
     _print_json(result)
+    return 0
+
+
+def _cmd_literature_harvest(args: argparse.Namespace) -> int:
+    from .arxiv_harvest import harvest, write_receipt
+
+    receipt = harvest(
+        args.question,
+        Path(args.target_dir),
+        allow_network=args.allow_network,
+        max_sources=args.max_sources,
+        max_results_per_query=args.max_results_per_query,
+        expand=not args.no_expand,
+        max_variants=args.max_variants,
+        timeout=args.timeout,
+        sort_by=args.sort_by,
+    )
+    path = write_receipt(receipt, Path(args.target_dir))
+    payload = receipt.to_dict()
+    payload["receipt_path"] = str(path)
+    _print_json(payload)
     return 0
 
 
@@ -769,6 +943,23 @@ def _cmd_revision_ab(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_article(args: argparse.Namespace) -> int:
+    from .article_export import ArticleExportError, export_article
+
+    formats = tuple(args.format or ["docx", "pdf"])
+    try:
+        result = export_article(
+            Path(args.draft),
+            Path(args.out),
+            formats=formats,
+            target_pages=args.pages,
+        )
+    except ArticleExportError as exc:
+        raise SystemExit(str(exc))
+    _print_json(result)
+    return 0
+
+
 def _cmd_revision(args: argparse.Namespace) -> int:
     from .revision import RevisionError, _gateway_model, inspect_revision, load_review_comments, run_revision
     from .revision_plan import RevisionPlanError, build_revision_plan, write_revision_plan
@@ -836,6 +1027,7 @@ def _cmd_literature_synthesize(args: argparse.Namespace) -> int:
             args.run_id,
             max_themes=args.max_themes,
             output_dir=Path(args.output_dir) if args.output_dir else None,
+            profile_id=getattr(args, "profile", "") or None,
         )
     except (SynthesisError, OSError, ValueError) as exc:
         raise SystemExit(str(exc))
@@ -2176,6 +2368,7 @@ def _cmd_run_claim(args: argparse.Namespace) -> int:
         args.scope,
         Path(args.output_dir),
         assertions=_parse_claim_assertions(getattr(args, "assertion", None)),
+        evidence_sources=getattr(args, "evidence_source", None),
     )
     _print_json(result)
     return 0
@@ -2243,6 +2436,25 @@ def _cmd_closure_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_closure_finalize(args: argparse.Namespace) -> int:
+    result = ClosureAgent().finalize(
+        Path(args.demo), Path(args.claim), args.human_reason, Path(args.output_dir)
+    )
+    _print_json(result)
+    return 0 if result.get("status") == "finalized" else 2
+
+
+def _cmd_closure_export(args: argparse.Namespace) -> int:
+    try:
+        result = ClosureAgent().export(
+            Path(args.manifest), Path(args.output_dir), args.bundle_name
+        )
+    except ClosureError as exc:
+        raise SystemExit(str(exc))
+    _print_json(result)
+    return 0
+
+
 def _cmd_closure_profiles(args: argparse.Namespace) -> int:
     from .closure_profiles import describe_profiles, detect_project_profiles
 
@@ -2262,6 +2474,33 @@ def _cmd_closure_sign(args: argparse.Namespace) -> int:
     try:
         result = ClosureAgent().sign(
             Path(args.report), Path(args.demo), Path(args.claim),
+            args.human_reason, Path(args.output_dir),
+            signer_store=signer_store,
+            signer_id=signer_id,
+        )
+    except SignerError as exc:
+        raise SystemExit(str(exc))
+    _print_json(result)
+    return 0
+
+
+def _cmd_closure_ese_check(args: argparse.Namespace) -> int:
+    result = EseClosureAgent().check(
+        Path(args.capsule), Path(args.ea), Path(args.claim), Path(args.output_dir)
+    )
+    _print_json(result)
+    return 0
+
+
+def _cmd_closure_ese_sign(args: argparse.Namespace) -> int:
+    signer_store = None
+    signer_id = ""
+    if args.signer:
+        signer_store = SignerStore(Path(args.signers_path))
+        signer_id = args.signer
+    try:
+        result = EseClosureAgent().sign(
+            Path(args.report), Path(args.capsule), Path(args.ea), Path(args.claim),
             args.human_reason, Path(args.output_dir),
             signer_store=signer_store,
             signer_id=signer_id,
@@ -2337,6 +2576,54 @@ def _cmd_closure_audit(args: argparse.Namespace) -> int:
     return 0 if result.get("status") != "structural_failure" else 1
 
 
+def _cmd_kernel_audit(args: argparse.Namespace) -> int:
+    from .kernel_audit import KernelAuditError, audit_run
+
+    signer_store = SignerStore(Path(args.signers_path)) if args.signers_path else None
+    try:
+        result = audit_run(Path(args.project), args.run_id, signer_store=signer_store)
+    except (KernelAuditError, SignerError) as exc:
+        raise SystemExit(str(exc))
+    _print_json(result)
+    return 0 if result.get("status") != "blocked" else 1
+
+
+def _cmd_evidence_graph(args: argparse.Namespace) -> int:
+    from .evidence_graph import EvidenceGraphError, audit_evidence_graph, build_evidence_graph
+
+    try:
+        if args.graph_command == "audit":
+            result = audit_evidence_graph(Path(args.project), args.run_id)
+        else:
+            result = build_evidence_graph(Path(args.project), args.run_id)
+    except EvidenceGraphError as exc:
+        raise SystemExit(str(exc))
+    if args.output:
+        _write_json(Path(args.output), result)
+    _print_json({**result, "output": str(Path(args.output)) if args.output else ""})
+    return 1 if result.get("status") == "blocked" else 0
+
+
+def _cmd_blueprint(args: argparse.Namespace) -> int:
+    from .research_blueprint import BlueprintError, compile_blueprint, validate_blueprint
+
+    try:
+        payload = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        result = (
+            validate_blueprint(payload)
+            if args.blueprint_command == "validate"
+            else compile_blueprint(payload)
+        )
+    except (OSError, ValueError, TypeError, BlueprintError) as exc:
+        raise SystemExit(str(exc))
+    if args.output:
+        _write_json(Path(args.output), result)
+    _print_json({**result, "output": str(Path(args.output)) if args.output else ""})
+    if args.blueprint_command == "validate":
+        return 0 if result.get("ok") else 1
+    return 1 if result.get("status") == "refused" else 0
+
+
 def _cmd_lineage_build(args: argparse.Namespace) -> int:
     manifest = LineageAgent().build(
         Path(args.bundle),
@@ -2386,6 +2673,11 @@ def _task_request(args: argparse.Namespace) -> TaskRequest:
         constraints=list(args.constraint or []),
         success_criteria=list(args.criterion or []),
         flow_mode=_flow_mode(args),
+        method_id=getattr(args, "method", "") or "",
+        dynamic_workflow=bool(getattr(args, "dynamic_workflow", False)),
+        workflow_state_file=getattr(args, "workflow_state_file", "") or "",
+        workflow_max_cycles=int(getattr(args, "workflow_max_cycles", 3) or 3),
+        workflow_max_workers=int(getattr(args, "workflow_max_workers", 4) or 4),
         g1_decision_file=args.g1_decision or "",
         protocol_file=getattr(args, "protocol_file", "") or "",
         claim_file=getattr(args, "claim_file", "") or "",
@@ -2537,9 +2829,34 @@ def _cmd_pipeline_run(args: argparse.Namespace) -> int:
     support_judge, support_note = _resolve_support_judge(
         getattr(args, "support_judge", "auto")
     )
-    for note in (writer_note, idea_note, experiment_note, support_note):
-        if note:
-            print(note, file=sys.stderr)
+    memory_pack = None
+    memory_text = ""
+    if getattr(args, "memory_pack", ""):
+        memory_text, memory_pack = _load_memory_pack(args.memory_pack)
+        if idea_proposer is not None:
+            idea_proposer = _wrap_with_memory(idea_proposer, memory_text)
+        if experiment_designer is not None:
+            experiment_designer = _wrap_with_memory(experiment_designer, memory_text)
+    if getattr(args, "experiment_repair", False) and experiment_designer is not None:
+        experiment_designer = _wrap_with_experiment_repair(experiment_designer)
+        print(
+            "memory pack: %d chars of durable failures injected into idea/experiment prompts"
+            % len(memory_text),
+            file=sys.stderr,
+        )
+    model_notes = {
+        key: value
+        for key, value in (
+            ("planner", planner_note),
+            ("writer", writer_note),
+            ("idea", idea_note),
+            ("experiment", experiment_note),
+            ("support_judge", support_note),
+        )
+        if value
+    }
+    for note in model_notes.values():
+        print(note, file=sys.stderr)
     runner = PipelineRunner(
         run_output_dir=out / "run",
         query_planner=planner,
@@ -2631,6 +2948,7 @@ def _cmd_pipeline_run(args: argparse.Namespace) -> int:
             grant_scheme=args.grant or "",
             figure_style=args.style,
             max_sources=max_sources,
+            max_candidates=int(getattr(args, "max_candidates", 3) or 3),
             primary_metric=args.primary_metric or "",
             controls=list(args.control or []),
             budget=args.budget or "",
@@ -2638,6 +2956,9 @@ def _cmd_pipeline_run(args: argparse.Namespace) -> int:
             claim_statements=claim_statements,
             claim_assertions=claim_assertions,
             run_dataset=run_dataset,
+            security_domain=getattr(args, "security_domain", "") or "",
+            security_input=getattr(args, "security_input", "") or "",
+            security_authorization=getattr(args, "security_authorization", "") or "",
             run_dir=args.run_dir or "",
             protocol_file=args.protocol_file or "",
             bibliography_file=args.bibliography_file or "",
@@ -2659,13 +2980,50 @@ def _cmd_pipeline_run(args: argparse.Namespace) -> int:
             ),
             claim_file=args.claim_file or "",
             adaptive_retrieval=bool(getattr(args, "adaptive_retrieval", False)),
+            method_id=getattr(args, "method", "") or "",
+            dynamic_workflow=bool(getattr(args, "dynamic_workflow", False)),
+            workflow_state_file=getattr(args, "workflow_state_file", "") or "",
+            workflow_max_cycles=int(getattr(args, "workflow_max_cycles", 3) or 3),
+            workflow_max_workers=int(getattr(args, "workflow_max_workers", 4) or 4),
         )
     )
+    ese_method_report = None
+    if getattr(args, "ese_method", ""):
+        experiment_module = result.modules.get("experiment") or {}
+        ese_method_report = _ese_method_report(args.ese_method, experiment_module)
+        method_path = Path(out) / "ese-method.json"
+        method_path.write_text(
+            json.dumps(ese_method_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            "ese method: %s | %s | missing: %s"
+            % (
+                ese_method_report["method"],
+                ese_method_report["status"],
+                ", ".join(ese_method_report["missing"]) or "(none)",
+            ),
+            file=sys.stderr,
+        )
     extra = {}
     if lease:
         extra["active_harness"] = lease
     if run_harness:
         extra["run_harness"] = run_harness
+    if model_notes:
+        # Which model produced each stage must be visible in the artifact, not only in the
+        # terminal: a run whose idea/design/paper came from rules and a run whose came from
+        # a model are not the same evidence.
+        extra["model_notes"] = model_notes
+    if memory_pack:
+        # Read-only provenance: which memory pack (and therefore which failures) this run saw.
+        extra["memory_pack"] = memory_pack
+    if getattr(args, "experiment_repair", False):
+        # Recipe provenance: the shape-repair loop is a candidate, not the default.
+        extra["experiment_repair"] = True
+    if ese_method_report is not None:
+        # ESE method provenance: which method the S4 design was checked against, and what it
+        # still misses. Advisory artifact, not a gate input.
+        extra["ese_method"] = ese_method_report
     write_pipeline_artifacts(
         result,
         out,
@@ -2684,6 +3042,10 @@ def _cmd_pipeline_run(args: argparse.Namespace) -> int:
         "output_dir": str(out),
         "figure": "data/figure.svg",
         "modules": {key: (value.get("status") if isinstance(value, dict) else None) for key, value in result.modules.items()},
+        "model_notes": model_notes,
+        "memory_pack": memory_pack,
+        "experiment_repair": bool(getattr(args, "experiment_repair", False)),
+        "ese_method": ese_method_report,
     })
     return 0
 
@@ -3351,6 +3713,229 @@ def _cmd_exec_faces(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_method_list(args: argparse.Namespace) -> int:
+    from .method_registry import list_methods
+
+    _print_json({"schema": "ese-method-list-0.1", "methods": list_methods()})
+    return 0
+
+
+def _cmd_method_show(args: argparse.Namespace) -> int:
+    from .method_registry import MethodRegistryError, get_method
+
+    try:
+        _print_json(get_method(args.method_id))
+    except MethodRegistryError as exc:
+        print(str(exc))
+        return 2
+    return 0
+
+
+def _cmd_method_matrix(args: argparse.Namespace) -> int:
+    from .method_registry import MethodRegistryError, matrix
+
+    try:
+        _print_json(matrix(stage=args.stage))
+    except MethodRegistryError as exc:
+        print(str(exc))
+        return 2
+    return 0
+
+
+def _cmd_method_card(args: argparse.Namespace) -> int:
+    from .method_registry import MethodRegistryError, task_card
+
+    try:
+        _print_json(task_card(args.stage, args.method_id))
+    except MethodRegistryError as exc:
+        print(str(exc))
+        return 2
+    return 0
+
+
+def _cmd_method_recommend(args: argparse.Namespace) -> int:
+    from .method_registry import MethodRegistryError, recommend_methods
+
+    brief = args.brief
+    if getattr(args, "brief_file", None):
+        try:
+            brief = Path(args.brief_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            print("cannot read brief: {0}".format(exc))
+            return 2
+    try:
+        _print_json(recommend_methods(brief or ""))
+    except MethodRegistryError as exc:
+        print(str(exc))
+        return 2
+    return 0
+
+
+def _cmd_method_diff(args: argparse.Namespace) -> int:
+    from .method_registry import MethodRegistryError, method_diff
+
+    try:
+        _print_json(method_diff(args.method_a, args.method_b))
+    except MethodRegistryError as exc:
+        print(str(exc))
+        return 2
+    return 0
+
+
+def _cmd_method_check(args: argparse.Namespace) -> int:
+    from .method_registry import MethodRegistryError, check
+    from .storage import read_json
+
+    try:
+        payload = read_json(Path(args.design))
+    except Exception as exc:  # JsonStoreError or OSError
+        print("cannot read design: {0}".format(exc))
+        return 2
+    if payload is None:
+        print("design file not found: {0}".format(args.design))
+        return 2
+    try:
+        report = check(args.method_id, payload)
+    except MethodRegistryError as exc:
+        print(str(exc))
+        return 2
+    _print_json(report)
+    return 0
+
+
+def _cmd_method_epistemics(args: argparse.Namespace) -> int:
+    """design/179: 显示方法认识论声明（证据形态/推论规则/带出处的顺序约束）。"""
+    from .epistemics import load_epistemics
+    from .storage import read_json
+
+    payload = load_epistemics()
+    if args.method_id:
+        entry = (payload.get("methods") or {}).get(args.method_id)
+        if entry is None:
+            print("unknown method: {0}".format(args.method_id))
+            return 2
+        _print_json({"method": args.method_id, **entry})
+        return 0
+    _print_json(payload)
+    return 0
+
+
+def _cmd_method_plan(args: argparse.Namespace) -> int:
+    """design/180: 元模型推导的编排计划 + 顺序方法论出处（只读）。"""
+    from .process_orchestration import OrchestrationError, orchestration_plan_with_why
+
+    try:
+        plan = orchestration_plan_with_why(args.method_id)
+    except (OrchestrationError, ValueError) as exc:
+        print("cannot build plan: {0}".format(exc))
+        return 2
+    _print_json(plan)
+    return 0
+
+
+def _cmd_method_adapt(args: argparse.Namespace) -> int:
+    """design/181: 研究内容 → 推荐方法 → 该方法推导的编排（只读、advisory）。"""
+    from .method_registry import MethodRegistryError, recommend_methods
+    from .process_orchestration import OrchestrationError, orchestration_plan_with_why
+
+    brief = args.brief
+    if args.brief_file:
+        brief = Path(args.brief_file).read_text(encoding="utf-8")
+    try:
+        rec = recommend_methods(brief, min_score=args.min_score)
+    except (MethodRegistryError, ValueError) as exc:
+        print("cannot recommend: {0}".format(exc))
+        return 2
+    out = {"recommendation": rec, "plan": None}
+    if rec.get("proposed"):
+        try:
+            out["plan"] = orchestration_plan_with_why(rec["proposed"])
+        except (OrchestrationError, ValueError):
+            out["plan"] = None
+    _print_json(out)
+    return 0
+
+
+def _cmd_method_conformance(args: argparse.Namespace) -> int:
+    """design/181: 只读对账方法的推导覆盖/顺序 vs 实际事件顺序。"""
+    from .process_orchestration import orchestration_conformance
+
+    run_dir = Path(args.project) / "runs" / args.run_id
+    if not run_dir.is_dir():
+        print("run does not exist: {0}".format(run_dir))
+        return 2
+    _print_json(orchestration_conformance(run_dir))
+    return 0
+
+
+def _cmd_workflow_plan(args: argparse.Namespace) -> int:
+    """Compile an evidence-driven research workflow without executing it."""
+    from .storage import read_json, write_json_atomic
+    from .workflow_orchestration import EvidenceState, WorkflowError, compile_workflow
+
+    ports = {"research_question": args.brief}
+    facts = {}
+    if args.state_file:
+        payload = read_json(Path(args.state_file))
+        if not isinstance(payload, dict) or not isinstance(payload.get("ports"), dict):
+            print("workflow state must contain a ports object")
+            return 2
+        ports.update(payload["ports"])
+        facts.update(payload.get("facts") or {})
+    try:
+        plan = compile_workflow(
+            args.method,
+            EvidenceState(ports=ports, facts=facts),
+            max_cycles=args.max_cycles,
+        ).to_dict()
+    except (WorkflowError, ValueError) as exc:
+        print("cannot compile workflow: {0}".format(exc))
+        return 2
+    if args.output:
+        write_json_atomic(Path(args.output), plan)
+    _print_json(plan)
+    return 0
+
+
+def _cmd_method_support_check(args: argparse.Namespace) -> int:
+    """design/179: 按方法的推论规则判定证据能否支撑 claim（只读，不签署）。"""
+    from .epistemics import EpistemicsError, claim_support_check
+    from .storage import read_json
+
+    try:
+        evidence = read_json(Path(args.evidence))
+    except Exception as exc:
+        print("cannot read evidence: {0}".format(exc))
+        return 2
+    if evidence is None:
+        print("evidence file not found: {0}".format(args.evidence))
+        return 2
+    items = evidence.get("items") if isinstance(evidence, dict) else evidence
+    if not isinstance(items, list):
+        print("evidence file must be a list or an object with an items list")
+        return 2
+    assertions = None
+    if args.assertions:
+        try:
+            payload = read_json(Path(args.assertions))
+        except Exception as exc:
+            print("cannot read assertions: {0}".format(exc))
+            return 2
+        assertions = (payload or {}).get("assertions") if isinstance(payload, dict) else payload
+    try:
+        verdict = claim_support_check(
+            args.method_id,
+            evidence_items=items,
+            assertions=assertions,
+            generalises=bool(args.generalises),
+        )
+    except EpistemicsError as exc:
+        print(str(exc))
+        return 2
+    _print_json(verdict)
+    return 0
+
+
 def _cmd_workspace_export(args: argparse.Namespace) -> int:
     _print_json(export_workspace_snapshots(Path(args.output_dir)))
     return 0
@@ -3996,9 +4581,298 @@ def _cmd_venue_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_frontier_plan(args):
+    from .frontier_radar import FrontierError, compile_frontier_plan
+    try:
+        payload = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        plan = compile_frontier_plan(payload)
+        text = json.dumps(plan, ensure_ascii=False, indent=2) + "\n"
+        if args.output:
+            Path(args.output).write_text(text, encoding="utf-8")
+            print("wrote", args.output, file=sys.stderr)
+        else:
+            print(text)
+    except (OSError, ValueError, FrontierError) as exc:
+        raise SystemExit(str(exc))
+    return 0
+
+
+def _cmd_signal_fetch(args):
+    from .adapters.conference_fetcher import ConferenceFetchError, fetch_top_conference_corpus
+    profile = None
+    if args.profile:
+        try:
+            profile = json.loads(Path(args.profile).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SystemExit("cannot read topic profile %s: %s" % (args.profile, exc))
+    keywords = [item.strip() for item in str(args.keywords).split(",") if item.strip()]
+    venues = [item.strip() for item in str(args.venues).split(",") if item.strip()]
+    years = []
+    for item in str(args.years).split(","):
+        item = item.strip()
+        if item:
+            try:
+                years.append(int(item))
+            except ValueError:
+                raise SystemExit("invalid year: %s" % item)
+    try:
+        result = fetch_top_conference_corpus(
+            Path(args.target_dir),
+            venues=venues,
+            years=years,
+            topic=args.topic,
+            max_papers=args.max_papers,
+            allow_network=args.allow_network,
+            topic_profile=profile,
+        )
+    except ConferenceFetchError as exc:
+        raise SystemExit(str(exc))
+    _print_json({
+        "schema_version": result.get("schema_version"),
+        "topic": result.get("topic"),
+        "topic_profile": result.get("topic_profile"),
+        "downloaded_count": result.get("downloaded_count"),
+        "corpus_manifest": str(Path(args.target_dir) / "conference-corpus.json"),
+        "boundary": result.get("boundary"),
+    })
+    return 0
+
+
+def _cmd_signal_distill(args):
+    from .host_model import ModelTurnPending
+    from .signal_distill import SignalDistillError, distill_corpus
+    keywords = [item.strip() for item in str(args.keywords).split(",") if item.strip()]
+    try:
+        result = distill_corpus(args.corpus, year=args.year, keywords=keywords, output=args.output)
+    except ModelTurnPending as exc:
+        print("pending host-model turn %s (module=signal-distill)" % exc.turn_id, file=sys.stderr)
+        print(
+            "answer with: python -m research_agent host-model respond --turn-id %s --file answer.json" % exc.turn_id,
+            file=sys.stderr,
+        )
+        print("then re-run this command; answered turns are replayed by request hash.", file=sys.stderr)
+        return 2
+    except SignalDistillError as exc:
+        raise SystemExit(str(exc))
+    _print_json({
+        "schema_version": result.get("schema_version"),
+        "year": result.get("year"),
+        "keywords": result.get("keywords"),
+        "paper_count": result.get("paper_count"),
+        "signal_count": result.get("signal_count"),
+        "fixture_mode": result.get("fixture_mode"),
+        "receipts": result.get("receipts"),
+        "output": result.get("output"),
+    })
+    return 0
+
+
+def _cmd_signal_show(args):
+    from .signal_distill import SignalDistillError, load_ledger
+    try:
+        ledger = load_ledger(args.ledger)
+    except SignalDistillError as exc:
+        raise SystemExit(str(exc))
+    if args.emit_frontier_signals:
+        _print_json({
+            "year": ledger.get("year"),
+            "keywords": ledger.get("keywords"),
+            "signals": ledger.get("signals"),
+            "fixture_mode": ledger.get("fixture_mode"),
+        })
+        return 0
+    _print_json({
+        "schema_version": ledger.get("schema_version"),
+        "year": ledger.get("year"),
+        "keywords": ledger.get("keywords"),
+        "corpus_dir": ledger.get("corpus_dir"),
+        "paper_count": ledger.get("paper_count"),
+        "signal_count": ledger.get("signal_count"),
+        "fixture_mode": ledger.get("fixture_mode"),
+        "concepts": sorted({concept for signal in ledger.get("signals") or [] for concept in signal.get("concepts") or []}),
+        "boundary": ledger.get("boundary"),
+    })
+    return 0
+
+
+def _cmd_efficacy_forms(args):
+    from .efficacy_compiler import (CLAIM_STRENGTHS, EVIDENCE_FORMS, FLIP_TESTS,
+                                    INFERENCE_RULES, METHOD_CONTRACTS, METHOD_STEPS)
+    _print_json({
+        "schema_version": "0.2",
+        "evidence_forms": EVIDENCE_FORMS,
+        "claim_strengths": list(CLAIM_STRENGTHS),
+        "inference_rules": INFERENCE_RULES,
+        "method_steps": list(METHOD_STEPS),
+        "falsification_tests": FLIP_TESTS,
+        "method_contracts": METHOD_CONTRACTS,
+    })
+    return 0
+
+
+def _cmd_efficacy_plan(args):
+    from .efficacy_compiler import CompileError, compile_plan
+    try:
+        brief = json.loads(Path(args.brief).read_text(encoding="utf-8"))
+        ledger = json.loads(Path(args.evidence).read_text(encoding="utf-8")) if args.evidence else None
+        plan = compile_plan(brief, ledger, args.budget, args.allowed_steps, args.method)
+        text = json.dumps(plan, ensure_ascii=False, indent=2) + "\n"
+        if args.output:
+            Path(args.output).write_text(text, encoding="utf-8")
+            print("wrote", args.output, file=sys.stderr)
+        else:
+            print(text)
+    except (OSError, ValueError, CompileError) as exc:
+        raise SystemExit(str(exc))
+    return 0
+
+
+def _cmd_efficacy_validate(args):
+    from .efficacy_compiler import validate_plan
+    try:
+        plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc))
+    _print_json(validate_plan(plan))
+    return 0
+
+
+def _cmd_security_plan(args: argparse.Namespace) -> int:
+    from .security_assessment import compile_plan
+
+    payload = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    result = compile_plan(payload)
+    if args.output:
+        Path(args.output).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _print_json(result)
+    return 2 if result.get("status") == "refused" else 0
+
+
+def _cmd_security_validate_evidence(args: argparse.Namespace) -> int:
+    from .security_assessment import validate_evidence
+
+    payload = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    result = validate_evidence(payload)
+    if args.output:
+        Path(args.output).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _print_json(result)
+    return 2 if result.get("status") == "refused" else 0
+
+
+def _cmd_model_validate(args: argparse.Namespace) -> int:
+    from .models.service import ModelRegistryService
+    from .models.store import GatewayStore
+
+    service = ModelRegistryService(GatewayStore(Path(args.store)))
+    receipt = service.validate(args.profile)
+    _print_json(receipt)
+    return 0 if receipt.get("ok") else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="research_agent", description="Research Agent module specs and subagents")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    model_parser = sub.add_parser("model", help="validate configured model providers")
+    model_sub = model_parser.add_subparsers(dest="model_command", required=True)
+    model_validate = model_sub.add_parser("validate", help="send a minimal live request and return a redacted receipt")
+    model_validate.add_argument("--profile", required=True)
+    model_validate.add_argument("--store", default=str(DEFAULT_MODEL_STORE_PATH))
+    model_validate.set_defaults(func=_cmd_model_validate)
+
+    security_parser = sub.add_parser("security", help="authorized security assessment planning and evidence validation")
+    security_sub = security_parser.add_subparsers(dest="security_command", required=True)
+    security_plan = security_sub.add_parser("plan", help="compile an authorized non-destructive assessment plan")
+    security_plan.add_argument("--input", required=True)
+    security_plan.add_argument("--output", default="")
+    security_plan.set_defaults(func=_cmd_security_plan)
+    security_evidence = security_sub.add_parser("validate-evidence", help="validate imported security evidence without promoting it")
+    security_evidence.add_argument("--input", required=True)
+    security_evidence.add_argument("--output", default="")
+    security_evidence.set_defaults(func=_cmd_security_validate_evidence)
+
+    kernel = sub.add_parser("kernel", help="read-only evidence-kernel diagnostics")
+    kernel_sub = kernel.add_subparsers(dest="kernel_command", required=True)
+    kernel_audit = kernel_sub.add_parser("audit", help="audit one project run without modifying artifacts")
+    kernel_audit.add_argument("--project", required=True, help="research project directory")
+    kernel_audit.add_argument("--run-id", dest="run_id", required=True)
+    kernel_audit.add_argument(
+        "--signers-path",
+        default="",
+        help="optional local signer store used to verify an HMAC closure signature",
+    )
+    kernel_audit.set_defaults(func=_cmd_kernel_audit)
+
+    evidence = sub.add_parser("evidence", help="read-only evidence relation graph")
+    evidence_sub = evidence.add_subparsers(dest="evidence_command", required=True)
+    evidence_graph = evidence_sub.add_parser("graph", help="build or audit the evidence graph")
+    evidence_graph_sub = evidence_graph.add_subparsers(dest="graph_command", required=True)
+    evidence_common = argparse.ArgumentParser(add_help=False)
+    evidence_common.add_argument("--project", required=True, help="research project directory")
+    evidence_common.add_argument("--run-id", dest="run_id", required=True)
+    evidence_common.add_argument("--output", default="", help="optional JSON output path")
+    evidence_build = evidence_graph_sub.add_parser("build", parents=[evidence_common], help="build the evidence graph")
+    evidence_build.set_defaults(func=_cmd_evidence_graph)
+    evidence_audit = evidence_graph_sub.add_parser("audit", parents=[evidence_common], help="audit evidence paths and references")
+    evidence_audit.set_defaults(func=_cmd_evidence_graph)
+
+    blueprint = sub.add_parser("blueprint", help="compile or validate a method-bound research blueprint")
+    blueprint_sub = blueprint.add_subparsers(dest="blueprint_command", required=True)
+    blueprint_common = argparse.ArgumentParser(add_help=False)
+    blueprint_common.add_argument("--input", required=True, help="blueprint payload or blueprint JSON")
+    blueprint_common.add_argument("--output", default="", help="optional JSON output path")
+    blueprint_compile = blueprint_sub.add_parser("compile", parents=[blueprint_common], help="compile a research blueprint")
+    blueprint_compile.set_defaults(func=_cmd_blueprint)
+    blueprint_validate = blueprint_sub.add_parser("validate", parents=[blueprint_common], help="validate blueprint hashes")
+    blueprint_validate.set_defaults(func=_cmd_blueprint)
+
+    frontier = sub.add_parser("frontier", help="compile year/keyword signals into method-bound research opportunities (advisory)")
+    frontier_sub = frontier.add_subparsers(dest="frontier_command", required=True)
+    frontier_plan = frontier_sub.add_parser("plan", help="assess frontier signals and compose evidence-backed candidates")
+    frontier_plan.add_argument("--input", required=True, help="JSON ledger: year, keywords, domain, signals, problems, existing_solutions")
+    frontier_plan.add_argument("--output", help="write plan JSON to this file instead of stdout")
+    frontier_plan.set_defaults(func=_cmd_frontier_plan)
+
+    signal_cmd = sub.add_parser("signal", help="fetch and distill paper corpora into frontier signal ledgers (advisory)")
+    signal_sub = signal_cmd.add_subparsers(dest="signal_command", required=True)
+    signal_fetch = signal_sub.add_parser("fetch", help="download top-venue papers for a topic profile (requires --allow-network)")
+    signal_fetch.add_argument("--keywords", required=True, help="comma-separated research keywords")
+    signal_fetch.add_argument("--years", required=True, help="comma-separated years, e.g. 2025,2026")
+    signal_fetch.add_argument("--venues", required=True, help="comma-separated venues, e.g. NeurIPS,ICLR")
+    signal_fetch.add_argument("--topic", required=True, help="short topic label stored in the corpus manifest")
+    signal_fetch.add_argument("--target-dir", required=True, help="output corpus directory")
+    signal_fetch.add_argument("--max-papers", type=int, default=8)
+    signal_fetch.add_argument("--profile", help="JSON file: topic_query/title_terms/topic_terms/strong_terms")
+    signal_fetch.add_argument("--allow-network", action="store_true")
+    signal_fetch.set_defaults(func=_cmd_signal_fetch)
+    signal_distill = signal_sub.add_parser("distill", help="distill a corpus into a signal ledger (model-bound, fail-closed)")
+    signal_distill.add_argument("--corpus", required=True, help="corpus directory containing *.meta.json papers")
+    signal_distill.add_argument("--year", type=int, required=True)
+    signal_distill.add_argument("--keywords", required=True, help="comma-separated keywords (1-8)")
+    signal_distill.add_argument("--output", required=True, help="ledger JSON path")
+    signal_distill.set_defaults(func=_cmd_signal_distill)
+    signal_show = signal_sub.add_parser("show", help="inspect a signal ledger")
+    signal_show.add_argument("--ledger", required=True)
+    signal_show.add_argument("--emit-frontier-signals", action="store_true",
+                             help="print year/keywords/signals for frontier plan input assembly")
+    signal_show.set_defaults(func=_cmd_signal_show)
+
+    efficacy = sub.add_parser("efficacy", help="compile a brief into a licensed research wiring (advisory)")
+    efficacy_sub = efficacy.add_subparsers(dest="efficacy_command", required=True)
+    efficacy_sub.add_parser("forms", help="show the closed evidence-form / inference-rule registry").set_defaults(
+        func=_cmd_efficacy_forms)
+    plan_parser = efficacy_sub.add_parser("plan", help="compile a brief; refuse when evidence cannot license it")
+    plan_parser.add_argument("--brief", required=True, help="JSON file: question, claim_strength, domain, optional method_id")
+    plan_parser.add_argument("--method", help="bind evidence form, independent unit, provenance and inference scope to a method")
+    plan_parser.add_argument("--evidence", help="JSON ledger: forms, optional independent_units/instances/provenance")
+    plan_parser.add_argument("--budget", type=int, default=10)
+    plan_parser.add_argument("--allow-step", dest="allowed_steps", action="append", default=[],
+                             help="authorise an evidence-producing step (repeatable)")
+    plan_parser.add_argument("--output", help="write plan JSON to this file instead of stdout")
+    plan_parser.set_defaults(func=_cmd_efficacy_plan)
+    validate_parser = efficacy_sub.add_parser("validate", help="re-check a plan against the registries")
+    validate_parser.add_argument("--plan", required=True)
+    validate_parser.set_defaults(func=_cmd_efficacy_validate)
 
     spec = sub.add_parser("spec", help="read or minimally update module specs")
     spec_sub = spec.add_subparsers(dest="spec_command", required=True)
@@ -4041,6 +4915,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_host_parsers(sub)
     add_autopilot_parsers(sub)
     add_design_parsers(sub)
+    add_research_flow_parsers(sub)
 
     venue_parser = sub.add_parser(
         "venue", help="Chinese-journal and NSFC/NSSFC submission checks (advisory, never signs)"
@@ -4435,6 +5310,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fetch_parser.set_defaults(func=_cmd_literature_fetch)
 
+    harvest_parser = literature_sub.add_parser(
+        "harvest",
+        help="one-click arXiv evidence chain: expand -> search -> download -> local parse -> spans",
+    )
+    harvest_parser.add_argument("--question", required=True)
+    harvest_parser.add_argument("--target-dir", required=True, help="project dir, e.g. research-project")
+    harvest_parser.add_argument("--max-sources", type=int, default=6)
+    harvest_parser.add_argument("--max-results-per-query", type=int, default=6)
+    harvest_parser.add_argument("--max-variants", type=int, default=4)
+    harvest_parser.add_argument("--timeout", type=int, default=30)
+    harvest_parser.add_argument(
+        "--sort-by", choices=["submittedDate", "relevance"], default="submittedDate",
+        help="arXiv ranking: submittedDate (hotspot/newest first, default) or relevance",
+    )
+    harvest_parser.add_argument("--no-expand", action="store_true", help="disable query expansion")
+    harvest_parser.add_argument(
+        "--allow-network", action="store_true",
+        help="explicitly allow arxiv.org network search/download (off by default)",
+    )
+    harvest_parser.set_defaults(func=_cmd_literature_harvest)
+
     discover_parser = literature_sub.add_parser(
         "discover",
         help="collect clue-only candidate papers from arXiv + HF Daily/Trending",
@@ -4471,6 +5367,11 @@ def build_parser() -> argparse.ArgumentParser:
     synth_parser.add_argument("--project", required=True)
     synth_parser.add_argument("--run-id", required=True)
     synth_parser.add_argument("--max-themes", type=int, default=7)
+    synth_parser.add_argument(
+        "--profile",
+        default="",
+        help="gateway model profile id for synthesis (default: literature binding, then DEEPSEEK_API_KEY)",
+    )
     synth_parser.add_argument("--output-dir", default="")
     synth_parser.set_defaults(func=_cmd_literature_synthesize)
 
@@ -5433,6 +6334,22 @@ def build_parser() -> argparse.ArgumentParser:
     support_eval_parser.add_argument("--output-dir", default="")
     support_eval_parser.set_defaults(func=_cmd_support_eval)
 
+    article_parser = sub.add_parser(
+        "article", help="export a finished manuscript as a paginated article"
+    )
+    article_sub = article_parser.add_subparsers(dest="article_command", required=True)
+    article_export_parser = article_sub.add_parser(
+        "export", help="render manuscript.md to DOCX/PDF and report the page count"
+    )
+    article_export_parser.add_argument("--draft", required=True, help="manuscript.md to export")
+    article_export_parser.add_argument("--out", required=True, help="output directory")
+    article_export_parser.add_argument("--pages", type=int, default=6, help="target page count")
+    article_export_parser.add_argument(
+        "--format", action="append", choices=["docx", "pdf"], default=[],
+        help="export format (repeatable; default docx+pdf)",
+    )
+    article_export_parser.set_defaults(func=_cmd_article)
+
     revision_parser = sub.add_parser(
         "revision", help="revise an existing manuscript with data-backed figures and journal export"
     )
@@ -5546,6 +6463,11 @@ def build_parser() -> argparse.ArgumentParser:
     task_common.add_argument("--run-dir", default="", help="reuse an existing RunCapsule/EA directory instead of running S5")
     task_common.add_argument("--run-seeds", type=int, default=3)
     task_common.add_argument("--flow-mode", choices=["review", "strict"], default="")
+    task_common.add_argument("--method", default="", help="ESE method id or auto; same contract as pipeline/MCP/runtime")
+    task_common.add_argument("--dynamic-workflow", action="store_true", help="execute the evidence-driven activity DAG")
+    task_common.add_argument("--workflow-state-file", default="", help="prior workflow ports/facts JSON for resume")
+    task_common.add_argument("--workflow-max-cycles", type=int, default=3)
+    task_common.add_argument("--workflow-max-workers", type=int, default=4)
     task_common.add_argument("--g1-decision", default="", help="approved G1 decision JSON")
     task_common.add_argument(
         "--idea-file",
@@ -5597,16 +6519,33 @@ def build_parser() -> argparse.ArgumentParser:
     pipeline_run.add_argument("--grant", choices=["", "nsfc", "nssfc", "generic"], default="")
     pipeline_run.add_argument("--style", choices=["comic", "roman", "modern"], default="modern")
     pipeline_run.add_argument("--max-sources", type=int, default=6)
+    pipeline_run.add_argument("--max-candidates", type=int, default=3, help="S2-S3 候选上限（1-8）；文献更宽时可放大，仍由 G1 人签收敛")
+    pipeline_run.add_argument(
+        "--method",
+        default="",
+        help="method id from the registry, or 'auto' to let the pipeline propose one from the topic (advisory; a human still confirms)",
+    )
     pipeline_run.add_argument(
         "--adaptive-retrieval",
         action="store_true",
         help="let the S1 coverage verdict widen the next retrieval budget (bounded, no human gate crossed)",
     )
+    pipeline_run.add_argument(
+        "--dynamic-workflow",
+        action="store_true",
+        help="execute the evidence-driven activity DAG instead of the classic linear stage blocks",
+    )
+    pipeline_run.add_argument("--workflow-state-file", default="", help="JSON containing prior workflow ports/facts")
+    pipeline_run.add_argument("--workflow-max-cycles", type=int, default=3, help="bounded workflow loop cycles")
+    pipeline_run.add_argument("--workflow-max-workers", type=int, default=4, help="maximum parallel independent activities")
     pipeline_run.add_argument("--primary-metric")
     pipeline_run.add_argument("--control", action="append")
     pipeline_run.add_argument("--budget")
     pipeline_run.add_argument("--claim-file")
     pipeline_run.add_argument("--run-dataset", choices=["", "iris", "breast_cancer", "chemlab"], default="")
+    pipeline_run.add_argument("--security-domain", choices=["", "waf", "ai-security", "software-security"], default="")
+    pipeline_run.add_argument("--security-input", default="", help="authorized local dataset file or software repository directory")
+    pipeline_run.add_argument("--security-authorization", default="", help="authorization JSON bound to the security input")
     pipeline_run.add_argument("--run-seeds", type=int, default=3)
     pipeline_run.add_argument(
         "--study-dataset",
@@ -5657,6 +6596,21 @@ def build_parser() -> argparse.ArgumentParser:
     pipeline_run.add_argument("--writer", default="auto", help="论文非结果章节写作：auto | off | profile:<id>；无 key 自动回退确定性草稿")
     pipeline_run.add_argument("--idea-model", default="auto", help="S2–S3 候选生成：auto | off | profile:<id>；按设置中的 idea 绑定")
     pipeline_run.add_argument("--experiment-model", default="auto", help="S4 设计草稿：auto | off | profile:<id>；按设置中的 experiment 绑定")
+    pipeline_run.add_argument(
+        "--ese-method",
+        default="",
+        help="S4 设计按哪个 ESE 方法检查协议完整性（advisory；写入 ese-method.json，不进任何门禁）",
+    )
+    pipeline_run.add_argument(
+        "--experiment-repair",
+        action="store_true",
+        help="S4 草稿形状不达标时带错误重写一次（recipe 候选，仍只是草稿，不替代 G2）",
+    )
+    pipeline_run.add_argument(
+        "--memory-pack",
+        default="",
+        help="只读注入 durable 失败记忆包（JSON 或 Markdown，来自 scripts/research_memory_scan.py）；不写回、不进任何门禁",
+    )
     pipeline_run.add_argument("--support-judge", default="auto", help="claim/引用支持审稿：auto | off | profile:<id>；按设置中的 judge 绑定")
     pipeline_run.add_argument("--corpus")
     pipeline_run.add_argument("--ledger")
@@ -5712,6 +6666,21 @@ def build_parser() -> argparse.ArgumentParser:
     closure_check.add_argument("--claim", required=True)
     closure_check.add_argument("--output-dir", default="research_agent/web/data/closure")
     closure_check.set_defaults(func=_cmd_closure_check)
+    closure_finalize = closure_sub.add_parser(
+        "finalize", help="recheck closure and record local human approval"
+    )
+    closure_finalize.add_argument("--demo", required=True)
+    closure_finalize.add_argument("--claim", required=True)
+    closure_finalize.add_argument("--human-reason", required=True)
+    closure_finalize.add_argument("--output-dir", default="research_agent/web/data/closure-final")
+    closure_finalize.set_defaults(func=_cmd_closure_finalize)
+    closure_export = closure_sub.add_parser(
+        "export", help="export a locally finalized research bundle"
+    )
+    closure_export.add_argument("--manifest", required=True)
+    closure_export.add_argument("--bundle-name", default="research-bundle")
+    closure_export.add_argument("--output-dir", default="research_agent/web/data/research-bundles")
+    closure_export.set_defaults(func=_cmd_closure_export)
     closure_sign = closure_sub.add_parser("sign")
     closure_sign.add_argument("--report", required=True)
     closure_sign.add_argument("--demo", required=True)
@@ -5721,6 +6690,26 @@ def build_parser() -> argparse.ArgumentParser:
     closure_sign.add_argument("--signers-path", default=str(DEFAULT_SIGNER_STORE_PATH))
     closure_sign.add_argument("--output-dir", default="research_agent/web/data/closure-signature")
     closure_sign.set_defaults(func=_cmd_closure_sign)
+    closure_ese_check = closure_sub.add_parser(
+        "ese-check", help="ESE study closure: capsule + EA + metrics + claim"
+    )
+    closure_ese_check.add_argument("--capsule", required=True)
+    closure_ese_check.add_argument("--ea", required=True)
+    closure_ese_check.add_argument("--claim", required=True)
+    closure_ese_check.add_argument("--output-dir", required=True)
+    closure_ese_check.set_defaults(func=_cmd_closure_ese_check)
+    closure_ese_sign = closure_sub.add_parser(
+        "ese-sign", help="sign an ESE study closure (human only)"
+    )
+    closure_ese_sign.add_argument("--report", required=True)
+    closure_ese_sign.add_argument("--capsule", required=True)
+    closure_ese_sign.add_argument("--ea", required=True)
+    closure_ese_sign.add_argument("--claim", required=True)
+    closure_ese_sign.add_argument("--human-reason", required=True)
+    closure_ese_sign.add_argument("--signer", default="", help="local signer id; otherwise legacy unsigned record")
+    closure_ese_sign.add_argument("--signers-path", default=str(DEFAULT_SIGNER_STORE_PATH))
+    closure_ese_sign.add_argument("--output-dir", required=True)
+    closure_ese_sign.set_defaults(func=_cmd_closure_ese_sign)
     closure_publish = closure_sub.add_parser("publish", help="seal signed evidence into an immutable bundle")
     closure_publish.add_argument("--manifest", required=True)
     closure_publish.add_argument("--signature", default=None)
@@ -5825,6 +6814,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--assertion",
         action="append",
         help="structured numeric assertion, e.g. metric=accuracy,value=0.95,comparator=>=,tolerance=0.01",
+    )
+    run_claim.add_argument(
+        "--evidence-source",
+        action="append",
+        default=None,
+        help="accepted EA source; default only 'run'. Repeatable (e.g. --evidence-source ese-exec).",
     )
     run_claim.add_argument("--output-dir", default="research_agent/web/data/run-claim")
     run_claim.set_defaults(func=_cmd_run_claim)
@@ -6279,6 +7274,74 @@ def build_parser() -> argparse.ArgumentParser:
     exec_sub = execp.add_subparsers(dest="exec_command", required=True)
     exec_faces = exec_sub.add_parser("faces", help="describe the registered execution faces")
     exec_faces.set_defaults(func=_cmd_exec_faces)
+
+    methodp = sub.add_parser("method", help="read-only ESE method registry: stage x method task cards")
+    method_sub = methodp.add_subparsers(dest="method_command", required=True)
+    method_list = method_sub.add_parser("list", help="list registered methods")
+    method_list.set_defaults(func=_cmd_method_list)
+    method_show = method_sub.add_parser("show", help="show one method definition")
+    method_show.add_argument("method_id")
+    method_show.set_defaults(func=_cmd_method_show)
+    method_matrix = method_sub.add_parser("matrix", help="stage x method matrix")
+    method_matrix.add_argument("--stage", default=None)
+    method_matrix.set_defaults(func=_cmd_method_matrix)
+    method_card = method_sub.add_parser("card", help="task card for one stage+method")
+    method_card.add_argument("--stage", required=True)
+    method_card.add_argument("--method", dest="method_id", required=True)
+    method_card.set_defaults(func=_cmd_method_card)
+    method_recommend = method_sub.add_parser("recommend", help="rank methods for a research brief (advisory)")
+    method_recommend.add_argument("--brief", default="")
+    method_recommend.add_argument("--brief-file", dest="brief_file", default=None)
+    method_recommend.set_defaults(func=_cmd_method_recommend)
+    method_diff = method_sub.add_parser("diff", help="explain the essential difference between two methods")
+    method_diff.add_argument("method_a")
+    method_diff.add_argument("method_b")
+    method_diff.set_defaults(func=_cmd_method_diff)
+    method_check = method_sub.add_parser("check", help="advisory check of a design against one method")
+    method_check.add_argument("--method", dest="method_id", required=True)
+    method_check.add_argument("--design", required=True)
+    method_check.set_defaults(func=_cmd_method_check)
+    method_epistemics = method_sub.add_parser(
+        "epistemics", help="evidence form / inference rule / sourced order constraints"
+    )
+    method_epistemics.add_argument("--method", dest="method_id", default="")
+    method_epistemics.set_defaults(func=_cmd_method_epistemics)
+    method_support = method_sub.add_parser(
+        "support-check", help="can this evidence support a claim under the method's inference rule"
+    )
+    method_support.add_argument("--method", dest="method_id", required=True)
+    method_support.add_argument("--evidence", required=True)
+    method_support.add_argument("--assertions", default="")
+    method_support.add_argument("--generalises", action="store_true")
+    method_support.set_defaults(func=_cmd_method_support_check)
+    method_plan = method_sub.add_parser(
+        "plan", help="metamodel-derived orchestration plan + sourced order rationale (read-only)"
+    )
+    method_plan.add_argument("--method", dest="method_id", required=True)
+    method_plan.set_defaults(func=_cmd_method_plan)
+    method_adapt = method_sub.add_parser(
+        "adapt", help="research brief -> recommended method -> derived orchestration (advisory)"
+    )
+    method_adapt.add_argument("--brief", default="")
+    method_adapt.add_argument("--brief-file", dest="brief_file", default=None)
+    method_adapt.add_argument("--min-score", dest="min_score", type=int, default=3)
+    method_adapt.set_defaults(func=_cmd_method_adapt)
+    method_conformance = method_sub.add_parser(
+        "conformance", help="audit executed stage coverage/order against the method-derived plan (read-only)"
+    )
+    method_conformance.add_argument("--project", required=True)
+    method_conformance.add_argument("--run-id", dest="run_id", required=True)
+    method_conformance.set_defaults(func=_cmd_method_conformance)
+
+    workflowp = sub.add_parser("workflow", help="evidence-driven research process modeling")
+    workflow_sub = workflowp.add_subparsers(dest="workflow_command", required=True)
+    workflow_plan = workflow_sub.add_parser("plan", help="compile a workflow DAG from method + evidence state (read-only)")
+    workflow_plan.add_argument("--brief", required=True)
+    workflow_plan.add_argument("--method", default="unbound")
+    workflow_plan.add_argument("--state-file", dest="state_file", default="")
+    workflow_plan.add_argument("--max-cycles", dest="max_cycles", type=int, default=3)
+    workflow_plan.add_argument("--output", default="")
+    workflow_plan.set_defaults(func=_cmd_workflow_plan)
 
     research = sub.add_parser("research", help="run the fixture research queue")
     research_sub = research.add_subparsers(dest="research_command", required=True)

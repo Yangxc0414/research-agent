@@ -152,9 +152,12 @@ function buildRun(demo: RuntimeDemo): RunRecord | null {
   if (!text(capsule.run_id)) return null;
   const evidence = object(run.evidence);
   const metrics = array<Loose>(capsule.metrics_by_seed);
-  const baselineValue = metrics
+  const baselineValues = metrics
     .map((item) => item.baseline_accuracy ?? item.baseline_r2)
-    .find((value) => typeof value === "number");
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const baselineValue = baselineValues.length
+    ? baselineValues.reduce((sum, value) => sum + value, 0) / baselineValues.length
+    : null;
   return {
     id: text(capsule.run_id),
     dataset: text(capsule.dataset_id),
@@ -174,23 +177,50 @@ function buildStages(demo: RuntimeDemo): AutoStage[] {
   const idea = object(modules.idea);
   const experiment = object(modules.experiment);
   const run = object(modules.run);
-  const figure = object(modules.figure);
   const paper = object(modules.paper);
-  const status = (done: boolean): AutoStage["status"] => (done ? "done" : "pending");
-  const runDone = Boolean(text(object(run.capsule).run_id));
-  const claimUnsigned = Boolean(text(object(run.claim_draft_record).statement));
+  const plan = object(modules.composition_plan);
+  const covered = new Set(array<string>(plan.covered_stages));
+  const gateMap = new Map(array<{ gate?: string; status?: string }>(demo.gates).map((gate) => [text(gate.gate), text(gate.status)]));
+  const stageStatus = (names: string[], done: boolean, waiting = false): AutoStage["status"] => {
+    if (covered.size && !names.some((name) => covered.has(name))) return "skipped";
+    if (done) return "done";
+    return waiting ? "waiting" : "pending";
+  };
+  const spans = array<RuntimeSpan>(literature.spans);
+  const candidates = array<Loose>(idea.candidates);
+  const capsule = object(run.capsule);
+  const protocol = object(modules.protocol);
+  const claimDraft = object(run.claim_draft_record);
+  const resultFigure = object(run.result_figure);
+  const designExists = Boolean(text(experiment.hypothesis) || text(experiment.primary_metric));
+  const runDone = text(capsule.status) === "completed" && Boolean(text(capsule.run_id));
+  const g1Done = gateMap.get("G1") === "pass" || gateMap.get("G1") === "not_applicable";
+  const g2Done = text(protocol.status) === "frozen" && gateMap.get("G2") === "pass";
   return [
-    { id: "S1", label: "文献检索", cmd: "retrieval.query", output: "runtime evidence", status: status(array<RuntimeSpan>(literature.spans).length > 0) },
-    { id: "S1b", label: "跨来源综合", cmd: "literature.synthesize", output: "theme × source matrix", status: status(array<Loose>(synthesis.themes).length > 0) },
-    { id: "S2–S3", label: "假设收敛", cmd: "idea.frame", output: "runtime candidates", status: status(array<Loose>(idea.candidates).length > 0) },
-    { id: "S4", label: "设计冻结", cmd: "design.freeze", output: "G2 design draft", status: status(Boolean(text(experiment.hypothesis))) },
-    { id: "S5a", label: "复现执行", cmd: "run.work", output: "runtime RunCapsule", status: status(runDone) },
-    { id: "S5b", label: "证据判定", cmd: "judge.verify", output: "claim draft needs human", status: claimUnsigned ? "waiting" : "pending", gate: true },
-    { id: "S6", label: "结果图", cmd: "figure.render", output: "figure manifest", status: status(Boolean(text(figure.figure_id))) },
-    { id: "S8–S12", label: "写作槽位", cmd: "paper.bind", output: "paper.md + slots", status: status(array<Loose>(paper.draft).length > 0) },
+    { id: "S1", label: "文献检索", cmd: "retrieval.query", output: "runtime evidence", status: stageStatus(["literature"], spans.length > 0 && gateMap.get("Q0") === "pass", spans.length > 0) },
+    { id: "S1b", label: "跨来源综合", cmd: "literature.synthesize", output: "theme × source matrix", status: stageStatus(["literature"], array<Loose>(synthesis.themes).length > 0) },
+    { id: "S2–S3", label: "假设收敛", cmd: "idea.frame", output: "runtime candidates", status: stageStatus(["idea"], candidates.length > 0 && g1Done, candidates.length > 0) },
+    { id: "S4", label: "设计冻结", cmd: "design.freeze", output: "G2 design draft", status: stageStatus(["experiment"], g2Done, designExists) },
+    { id: "S5a", label: "复现执行", cmd: "run.work", output: "runtime RunCapsule", status: stageStatus(["run"], runDone, Boolean(text(capsule.run_id))) },
+    { id: "S5b", label: "证据判定", cmd: "judge.verify", output: "claim draft needs human", status: stageStatus(["run"], false, runDone || Boolean(text(claimDraft.statement))), gate: true },
+    { id: "S6", label: "结果图", cmd: "figure.render", output: "data figure manifest", status: stageStatus(["figure"], Boolean(text(resultFigure.figure_id)), runDone) },
+    { id: "S8–S12", label: "写作槽位", cmd: "paper.bind", output: "paper.md + slots", status: stageStatus(["paper"], text(paper.status) === "ready", array<Loose>(paper.draft).length > 0) },
     { id: "S13–S16", label: "闭包检查", cmd: "closure.check", output: "not run by runtime", status: "skipped" },
     { id: "META", label: "自进化提案", cmd: "rsi.propose", output: "not run by runtime", status: "skipped" }
   ];
+}
+
+/**
+ * 这条 run 记录的研究方法。真实 pipeline 在 `modules.composition_plan` 里写着
+ * 它按哪个方法的组合接线解析过（`method`）；`--method auto` 还会额外留一份
+ * `method_selection`（含三态与 needs_human）。两处都读，谁也不猜：都没写就
+ * 返回 undefined，让面板如实显示「没有声明方法」。
+ */
+function runtimeMethodId(modules: Loose): string | undefined {
+  const fromPlan = text(object(modules.composition_plan).method);
+  if (fromPlan) return fromPlan;
+  const proposed = text(object(modules.method_selection).proposed);
+  return proposed || undefined;
 }
 
 export function applyRuntimeSnapshot(
@@ -224,18 +254,19 @@ export function applyRuntimeSnapshot(
   return {
     goal: text(demo.topic) || task.goal,
     coverage: coveragePatch,
-    gates: gates.length ? gates : task.gates,
+    gates,
     evidence: buildEvidence(demo),
     evidencePackages: Array.isArray(demo.evidence_packages)
       ? array<EvidencePackage>(demo.evidence_packages)
-      : task.evidencePackages,
-    protocol: protocol ?? task.protocol,
+      : [],
+    protocol,
     protocolFrozen: text(object(modules.protocol).status) === "frozen",
-    run: run ?? task.run,
+    run,
     autoStages: stages,
     completedStages,
-    stage: stages[6]?.status === "done" ? 6 : task.stage,
-    status: "active",
+    methodId: runtimeMethodId(modules),
+    stage: completedStages.length ? Math.max(...completedStages) : 0,
+    status: gates.some((gate) => gate.status === "blocked" || gate.status === "needs_human") ? "blocked" : "active",
     runtime: {
       source,
       runId: text(demo.run_id),
@@ -245,16 +276,24 @@ export function applyRuntimeSnapshot(
   };
 }
 
-export function defaultRuntimeSource(task: ResearchTask): RuntimeSource {
-  const topic = `${task.goal} ${task.name}`;
-  if (/[\u4e00-\u9fff]/.test(topic)) return "fixture";
-  return "real_corpus";
+export function defaultRuntimeSource(_task: ResearchTask): RuntimeSource {
+  return "fixture";
+}
+
+export const RUNTIME_TOPIC_LIMIT = 500;
+
+export function draftResearchBrief(task: ResearchTask): string {
+  if (typeof task.draftResearchBrief === "string") return task.draftResearchBrief;
+  return task.messages
+    .filter((entry) => entry.role === "user" && !entry.text.startsWith("/"))
+    .map((entry) => entry.text)
+    .join("\n\n") || task.goal;
 }
 
 export function runtimeSourceLabel(source: RuntimeSource): string {
   if (source === "openalex") return "OpenAlex 摘要检索（无全文 → 不生成 span）";
   if (source === "real_corpus") return "冻结 CC-BY 真实正文（BM25）";
-  if (source === "local") return "本地 PDF/TXT/MD 全文（保留页码）";
+  if (source === "local") return "服务端本地 PDF/TXT/MD 语料（与浏览器导入目录无关）";
   return "fixture 演示语料（不可引用）";
 }
 
@@ -267,6 +306,8 @@ export function runtimeRunState(card?: {
   if (card.status === "failed" || card.taskStatus === "failed") return "FAILED";
   if (card.status === "queued") return "QUEUED";
   if (card.status === "running") return "RUNNING";
+  if (card.taskStatus === "needs_evidence" || card.stoppedAt === "evidence_binding" || card.stoppedAt === "Q0") return "NEEDS EVIDENCE";
+  if (card.taskStatus === "blocked") return "BLOCKED";
   if (card.stoppedAt || card.taskStatus === "needs_human") return "NEEDS HUMAN";
   return "COMPLETED";
 }

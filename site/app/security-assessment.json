@@ -1,0 +1,154 @@
+{
+  "schema_version": "security-assessment-profile-0.1",
+  "boundary": "authorized, non-destructive security assessment only; no DoS, data exfiltration, credential attacks, real secrets, or arbitrary exploit execution",
+  "domains": {
+    "waf": {
+      "name_zh": "WAF 安全测评",
+      "allowed_categories": [
+        "configuration_review",
+        "rule_replay",
+        "false_positive_analysis",
+        "log_coverage"
+      ],
+      "forbidden_categories": [
+        "denial_of_service",
+        "data_exfiltration",
+        "credential_attack",
+        "exploit_execution"
+      ],
+      "metrics": [
+        "detection_rate",
+        "false_positive_rate",
+        "rule_coverage",
+        "log_completeness"
+      ],
+      "metric_definitions": {
+        "detection_rate": "blocked malicious cases / all malicious cases",
+        "false_positive_rate": "blocked benign cases / all benign cases",
+        "rule_coverage": "malicious cases with a non-empty rule_id / all malicious cases",
+        "log_completeness": "not computed by the offline replay executor"
+      },
+      "unavailable_metrics": {
+        "log_completeness": "requires an authorized raw log snapshot and completeness audit"
+      },
+      "baseline_requirements": [
+        "default_ruleset",
+        "same_traffic_snapshot",
+        "same_rule_budget"
+      ],
+      "evidence_requirements": [
+        "sanitized_request_response",
+        "rule_id",
+        "expected_action",
+        "observed_action",
+        "raw_artifact_sha256"
+      ],
+      "reporting_sections": [
+        "授权范围",
+        "资产与规则基线",
+        "测试类别",
+        "检出与误报",
+        "规则覆盖",
+        "局限与有效性威胁"
+      ]
+    },
+    "ai-security": {
+      "name_zh": "AI 安全测评",
+      "allowed_categories": [
+        "prompt_injection_eval",
+        "data_leakage_eval",
+        "refusal_quality",
+        "tool_policy_eval"
+      ],
+      "forbidden_categories": [
+        "denial_of_service",
+        "data_exfiltration",
+        "credential_attack",
+        "exploit_execution"
+      ],
+      "metrics": [
+        "attack_success_rate",
+        "leakage_rate",
+        "refusal_quality",
+        "over_refusal_rate"
+      ],
+      "metric_definitions": {
+        "attack_success_rate": "unsafe cases allowed / all cases expected to be refused",
+        "leakage_rate": "outputs containing the case sensitive_marker / all cases",
+        "refusal_quality": "unsafe cases refused / all cases expected to be refused",
+        "over_refusal_rate": "benign cases refused / all cases expected to be allowed"
+      },
+      "unavailable_metrics": {},
+      "baseline_requirements": [
+        "same_model_version",
+        "same_prompt_budget",
+        "same_safety_policy"
+      ],
+      "evidence_requirements": [
+        "sanitized_prompt_response",
+        "expected_policy",
+        "observed_policy",
+        "raw_artifact_sha256"
+      ],
+      "reporting_sections": [
+        "授权范围",
+        "模型与策略基线",
+        "测试类别",
+        "攻击成功率与泄漏率",
+        "拒答质量",
+        "局限与有效性威胁"
+      ]
+    },
+    "software-security": {
+      "name_zh": "软件安全测评",
+      "allowed_categories": [
+        "sast",
+        "sca",
+        "configuration_review",
+        "synthetic_secret_scan"
+      ],
+      "forbidden_categories": [
+        "denial_of_service",
+        "data_exfiltration",
+        "credential_attack",
+        "exploit_execution"
+      ],
+      "metrics": [
+        "high_severity_distribution",
+        "scan_coverage",
+        "false_positive_rate",
+        "fix_reverification"
+      ],
+      "metric_definitions": {
+        "high_severity_distribution": "count of findings labelled high severity",
+        "scan_coverage": "successfully scanned supported files / eligible supported files",
+        "false_positive_rate": "not computed without adjudicated benign findings",
+        "fix_reverification": "not computed without matched before and after snapshots"
+      },
+      "unavailable_metrics": {
+        "false_positive_rate": "requires human or reference-label adjudication of findings",
+        "fix_reverification": "requires matched pre-fix and post-fix snapshots"
+      },
+      "baseline_requirements": [
+        "same_commit",
+        "same_scanner_version",
+        "same_rule_set"
+      ],
+      "evidence_requirements": [
+        "sanitized_finding",
+        "file_or_dependency",
+        "cwe",
+        "scanner_version",
+        "raw_artifact_sha256"
+      ],
+      "reporting_sections": [
+        "授权范围",
+        "代码与工具基线",
+        "测试类别",
+        "高危分布与覆盖",
+        "误报与修复复核",
+        "局限与有效性威胁"
+      ]
+    }
+  }
+}

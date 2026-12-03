@@ -42,6 +42,7 @@ from ..workspace import (
     MemoryStore,
     WorkspaceStoreError,
 )
+from .ese_runs import scan_ese_runs
 from .jobs import (
     ArtifactPathError,
     JobManager,
@@ -50,15 +51,16 @@ from .jobs import (
     default_settings,
     is_relative_to,
 )
+from ..frontier_radar import FrontierError
 
 
 LOOPBACK_CLIENTS = ("127.0.0.1", "localhost", "::1", "testclient")
 MUTATING_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 WRITE_GUARD_BOUNDARY = (
-    "every mutating route on this runtime needs the same credential as the research API: a "
-    "Bearer token when RESEARCH_AGENT_API_TOKEN is set, otherwise a loopback client. Reads stay "
-    "open because the localhost UI polls them. No route here can sign, approve, freeze, publish "
-    "or export, and the generic tool dispatcher only reaches the MCP tool list"
+    "every mutating or read API route except /api/health needs the same credential as the research API: a "
+    "Bearer token when RESEARCH_AGENT_API_TOKEN is set, otherwise a loopback client. "
+    "No route here can sign, approve, freeze, publish or export, and the generic tool "
+    "dispatcher only reaches the MCP tool list"
 )
 
 
@@ -118,6 +120,13 @@ def remote_bind_problem(host: str, allow_remote: bool, token: str) -> str:
     return ""
 
 
+class FrontierCandidatePayload(BaseModel):
+    candidate_id: str = Field(min_length=1, max_length=120)
+    plan_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    ledger: Dict[str, Any]
+    blueprint: Optional[Dict[str, Any]] = None
+
+
 class RunCreate(BaseModel):
     topic: str = Field(min_length=2, max_length=500)
     task_type: Literal[
@@ -138,6 +147,9 @@ class RunCreate(BaseModel):
     mailto: str = Field(default="", max_length=120)
     planner: str = Field(default="gateway", max_length=60)
     run_dataset: Literal["", "iris", "breast_cancer", "chemlab"] = ""
+    security_domain: Literal["", "waf", "ai-security", "software-security"] = ""
+    security_input: str = Field(default="", max_length=1000)
+    security_authorization: str = Field(default="", max_length=1000)
     run_seeds: int = Field(default=3, ge=1, le=10)
     flow_mode: Literal["", "review", "strict"] = ""
     g1_decision_file: str = Field(default="", max_length=1000)
@@ -145,6 +157,14 @@ class RunCreate(BaseModel):
     claim_file: str = Field(default="", max_length=1000)
     bibliography_file: str = Field(default="", max_length=1000)
     run_dir: str = Field(default="", max_length=1000)
+    method: str = Field(default="", max_length=80)
+    dynamic_workflow: bool = False
+    workflow_state_file: str = Field(default="", max_length=1000)
+    workflow_max_cycles: int = Field(default=3, ge=1, le=10)
+    workflow_max_workers: int = Field(default=4, ge=1, le=8)
+    # 0 disables the automatic DOCX/PDF export; 6 matches the submission target.
+    article_pages: int = Field(default=6, ge=0, le=30)
+    frontier_candidate: Optional[FrontierCandidatePayload] = None
 
 
 class ProviderPayload(BaseModel):
@@ -165,7 +185,9 @@ class KeyPayload(BaseModel):
 
 class ThinkingPayload(BaseModel):
     mode: Literal["off", "effort", "budget"] = "off"
-    effort: Literal["minimal", "low", "medium", "high"] = "medium"
+    # ``models.types.EFFORTS`` is the source of truth and already includes "max";
+    # narrowing it here silently rejected DeepSeek-V4.1-Flash's documented max level.
+    effort: Literal["minimal", "low", "medium", "high", "max"] = "medium"
     budget_tokens: Optional[int] = Field(default=None, ge=1024, le=32000)
 
 
@@ -182,6 +204,7 @@ class ProfilePayload(BaseModel):
     temperature: Optional[float] = Field(default=0.2, ge=0, le=2)
     top_p: Optional[float] = Field(default=None, ge=0, le=1)
     json_mode: bool = False
+    vision_supported: bool = False
     extra_body: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -206,6 +229,41 @@ class ProbePayload(BaseModel):
     prompt: str = Field(min_length=1, max_length=20000)
     system: str = Field(default="", max_length=20000)
     max_tokens: Optional[int] = Field(default=None, ge=16, le=4096)
+
+
+class ValidatePayload(BaseModel):
+    profile_id: str = Field(min_length=1, max_length=40)
+
+
+class HarvestPayload(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    target_dir: str = Field(default="research-project", min_length=1, max_length=300)
+    allow_network: bool = False
+    max_sources: int = Field(default=6, ge=1, le=50)
+    max_results_per_query: int = Field(default=6, ge=1, le=50)
+    max_variants: int = Field(default=4, ge=1, le=8)
+    expand: bool = True
+    timeout: int = Field(default=30, ge=5, le=120)
+    sort_by: str = Field(default="submittedDate", pattern="^(submittedDate|relevance)$")
+
+
+class FrameProblemPayload(BaseModel):
+    job_id: str = Field(min_length=1, max_length=80)
+
+
+class FrameSolutionPayload(BaseModel):
+    job_id: str = Field(min_length=1, max_length=80)
+    technology_job_id: str = Field(min_length=1, max_length=80)
+    problem_id: str = Field(min_length=1, max_length=80)
+    problem_stage: str = Field(min_length=1, max_length=200)
+    expected_frame_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class FrameCombinePayload(BaseModel):
+    job_id: str = Field(min_length=1, max_length=80)
+    component_a: str = Field(min_length=1, max_length=40)
+    component_b: str = Field(min_length=1, max_length=40)
+    rationale: str = Field(default="", max_length=400)
 
 
 class MemoryCreate(BaseModel):
@@ -311,6 +369,14 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
         observation_store=evolution_observations,
         active_policy_store=evolution_active,
     )
+    from ..research_flow import ResearchFlowService
+    from .research_flow_routes import research_flow_router
+
+    research_flow = ResearchFlowService(
+        Path(settings.jobs_root).parent / "research-flow-project",
+        source_root=settings.repo_root, local_corpus=settings.local_corpus_dir,
+        real_corpus=settings.real_corpus_path, gateway=model_service.gateway,
+    )
     memory_path = settings.workspace_memory_path or (settings.jobs_root.parent / "workspace_memory.json")
     archive_root = settings.workspace_archive_root or (settings.jobs_root.parent / "workspace_archive")
     memory_store = MemoryStore(Path(memory_path))
@@ -353,6 +419,7 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
             yield
         finally:
             manager.shutdown()
+            research_flow.shutdown()
             for key in bridged_env:
                 os.environ.pop(key, None)
 
@@ -364,6 +431,8 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.manager = manager
+    app.state.research_flow_service = research_flow
+    app.include_router(research_flow_router(research_flow))
     app.state.model_service = model_service
     app.state.memory_store = memory_store
     app.state.archive_store = archive_store
@@ -398,7 +467,7 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
         # Default-deny, so a route added later is guarded without anyone remembering to guard
         # it. An HTTPException raised here would escape the exception middleware (user
         # middleware sits outside it), so the refusal is returned as a response instead.
-        if request.method in MUTATING_METHODS:
+        if request.url.path.startswith("/api/") and request.url.path != "/api/health" and request.method != "OPTIONS":
             problem = credential_problem(
                 request.client.host if request.client else "",
                 settings.research_api_token,
@@ -424,13 +493,52 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
         allow_credentials=False,
     )
 
+    def _ese_run_rows():
+        import html as _html
+
+        runs = scan_ese_runs(Path(getattr(settings, "repo_root", "")) / "runtime_data")
+        if not runs:
+            return "<p>No ESE study directories with result.json were found under runtime_data/.</p>"
+        rows = []
+        for run in runs:
+            rows.append(
+                "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td><code>%s</code></td></tr>"
+                % (
+                    _html.escape(str(run.get("study_id"))),
+                    _html.escape(str(run.get("commits"))),
+                    _html.escape(str(run.get("rate"))),
+                    _html.escape(str(run.get("adjusted_difference"))),
+                    _html.escape(str(run.get("status"))),
+                    _html.escape(str(run.get("capsule") or "(no capsule)")),
+                )
+            )
+        return (
+            "<table><thead><tr><th>study</th><th>commits</th><th>rate</th>"
+            "<th>adjusted diff</th><th>capsule status</th><th>capsule</th></tr></thead>"
+            "<tbody>" + "".join(rows) + "</tbody></table>"
+        )
+
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         return (
+            "<!doctype html><html lang='zh'><head><meta charset='utf-8'>"
+            "<title>Research Agent Local Runtime</title>"
+            "<style>body{font-family:system-ui;margin:32px;line-height:1.6}"
+            "table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:6px 10px;font-size:13px}"
+            "code{font-size:11px}</style></head><body>"
             "<h1>Research Agent Local Runtime</h1>"
-            "<p>Localhost-only. <a href='/docs'>OpenAPI docs</a> · "
-            "<a href='/api/health'>health</a></p>"
+            "<p>Localhost-only, read-only view. <a href='/docs'>OpenAPI docs</a> · "
+            "<a href='/api/health'>health</a> · <a href='/api/ese/runs'>ESE runs JSON</a></p>"
+            "<h2>ESE 研究执行（本地 runtime_data）</h2>" + _ese_run_rows() +
+            "<p><em>Read-only: gates and Claim signing stay on the CLI; this page cannot approve, sign or export.</em></p>"
+            "</body></html>"
         )
+
+    @app.get("/api/ese/runs")
+    def ese_runs() -> Dict[str, Any]:
+        from .ese_runs import summary as ese_summary
+
+        return ese_summary(Path(getattr(settings, "repo_root", "")) / "runtime_data")
 
     @app.get("/api/health")
     def health() -> Dict[str, Any]:
@@ -458,6 +566,7 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
             ),
             "default_rsi_ledger": _relative(settings.default_rsi_ledger, settings.repo_root),
             "model_gateway": True,
+            "frontier_selection": True,
             "model_store": _relative(model_store_path, settings.repo_root),
             "cors_origins": list(settings.allowed_origins),
         }
@@ -554,9 +663,249 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
     def research_tool(tool_name: str, payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
         _require_research_api(request)
         try:
-            return research_api.call_tool(tool_name, payload)
+            result = research_api.call_tool(tool_name, payload)
+            project_dir = str(payload.get("project_dir") or "").strip()
+            if project_dir:
+                root = Path(settings.research_api_root or settings.repo_root).resolve()
+                result = _redact_machine_paths(result, (root / project_dir).resolve(), project_dir)
+                result = _redact_machine_paths(result, root, ".")
+            return result
         except ResearchAgentAPIError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/literature/harvest")
+    def literature_harvest(payload: HarvestPayload, request: Request) -> Dict[str, Any]:
+        """One-click arXiv evidence chain; explicit opt-in, redacted paths.
+
+        This is an orchestration endpoint (like /api/models/*), not an MCP tool:
+        it calls the shared arxiv_harvest module so CLI and HTTP never duplicate
+        business logic. A blocked call makes zero network requests.
+        """
+        from ..arxiv_harvest import HarvestError, harvest, write_receipt
+
+        _require_research_api(request)
+        root = Path(settings.research_api_root or settings.repo_root).resolve()
+        raw = Path(payload.target_dir).expanduser()
+        target = (raw if raw.is_absolute() else root / raw).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="target_dir must stay inside the project root")
+        try:
+            receipt = harvest(
+                payload.question,
+                target,
+                allow_network=payload.allow_network,
+                max_sources=payload.max_sources,
+                max_results_per_query=payload.max_results_per_query,
+                max_variants=payload.max_variants,
+                expand=payload.expand,
+                timeout=payload.timeout,
+                sort_by=payload.sort_by,
+            )
+            receipt_path = write_receipt(receipt, target)
+        except (HarvestError, OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        result = receipt.to_dict()
+        result["receipt_path"] = str(receipt_path)
+        return _redact_machine_paths(result, target, payload.target_dir)
+
+    def _frame_input(job_id: str, name: str):
+        from ..canonical import canonical_sha256
+
+        try:
+            job = manager.get(job_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="unknown source job")
+        if job.status != "completed":
+            raise HTTPException(status_code=409, detail="source job must finish before research framing")
+        if not is_relative_to(job.output_dir.resolve(), settings.jobs_root.resolve()):
+            raise HTTPException(status_code=400, detail="source job must stay inside the runtime jobs root")
+        try:
+            path = manager.read_artifact(job, name)
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="source job has no " + name)
+        except (ArtifactPathError, OSError, ValueError):
+            raise HTTPException(status_code=400, detail="source artifact is not readable inside the job")
+        if not isinstance(value, dict):
+            raise HTTPException(status_code=400, detail="source artifact must be a JSON object")
+        if name == "literature.json" and any(not isinstance(value.get(key, []), list) for key in ("hits", "spans")):
+            raise HTTPException(status_code=400, detail="literature sources and spans must be lists")
+        return job, path, value, canonical_sha256(value)
+
+    def _frame_snapshot_current(snapshots):
+        from ..canonical import canonical_sha256
+
+        for path, digest in snapshots:
+            try:
+                current = canonical_sha256(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else None
+            except (OSError, ValueError):
+                current = None
+            if current != digest:
+                raise HTTPException(status_code=409, detail="research inputs changed; refresh and generate again")
+
+    def _write_frame_artifact(job, name: str, value):
+        from ..storage import write_json_atomic
+
+        target = job.output_dir / name
+        if target.is_symlink() or not is_relative_to(target.resolve(), job.output_dir.resolve()):
+            raise HTTPException(status_code=400, detail="research output must stay inside the job")
+        try:
+            write_json_atomic(target, value)
+        except OSError:
+            raise HTTPException(status_code=500, detail="cannot save research artifact")
+
+    @app.get("/api/research/frame/source-jobs")
+    def frame_source_jobs(request: Request) -> Dict[str, Any]:
+        _require_research_api(request)
+        sources = []
+        for record in manager.list(limit=100):
+            if record.get("status") != "completed":
+                continue
+            try:
+                job, _path, literature, digest = _frame_input(record["job_id"], "literature.json")
+            except HTTPException:
+                continue
+            hits = [hit for hit in literature.get("hits") or [] if isinstance(hit, dict)]
+            excluded = {hit.get("source_id") for hit in hits if hit.get("full_text") is False}
+            spans = [span for span in literature.get("spans") or []
+                     if isinstance(span, dict) and span.get("text") and span.get("source_id") not in excluded]
+            source_ids = {hit.get("source_id") for hit in hits if hit.get("source_id")}
+            source_ids.update(span.get("source_id") for span in spans if span.get("source_id"))
+            source_kind = next((kind for kind in ("local_corpus", "real_corpus", "openalex")
+                                if job.request.get(kind)), "fixture")
+            sources.append({
+                "job_id": job.job_id, "topic": job.request.get("topic", ""),
+                "source_count": len(source_ids), "span_count": len(spans),
+                "fixture_mode": bool(literature.get("fixture_mode")),
+                "source_kind": source_kind, "literature_sha256": digest,
+            })
+        return {"sources": sources}
+
+    @app.post("/api/research/frame/problems")
+    def frame_problems(payload: FrameProblemPayload, request: Request):
+        from ..adapters.research_models import gateway_problem_proposer
+        from ..canonical import canonical_sha256
+        from ..models.types import ModelRequiredError, ModelTurnPending
+        from ..research_frame_generic import CombinationError, FRAME_SCHEMA, compile_generic_research_frame
+
+        _require_research_api(request)
+        job, literature_path, literature, digest = _frame_input(payload.job_id, "literature.json")
+        frame_path = job.output_dir / "research-frame.json"
+        previous_digest = None
+        if frame_path.exists():
+            _job, frame_path, previous, previous_digest = _frame_input(job.job_id, "research-frame.json")
+            if previous.get("schema_version") != FRAME_SCHEMA:
+                raise HTTPException(status_code=400, detail="this frame uses a different research workflow")
+        try:
+            proposer, _note = gateway_problem_proposer(gateway=manager.model_gateway, strict=False)
+            result = compile_generic_research_frame(
+                str(job.request.get("topic") or ""), literature,
+                str(literature.get("run_id") or job.job_id),
+                problem_proposer=proposer, language=str(job.request.get("language") or "zh"),
+            )
+        except CombinationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ModelTurnPending as exc:
+            return JSONResponse(status_code=202, content={
+                "status": "pending_host_turn", "turn_id": exc.turn_id,
+                "messages_sha256": exc.messages_sha256,
+            })
+        except (ModelRequiredError, ModelCallError):
+            raise HTTPException(status_code=503, detail="problem model unavailable; check model settings")
+        result["problem_literature_sha256"] = digest
+        result["frame_sha256"] = canonical_sha256({key: value for key, value in result.items() if key != "frame_sha256"})
+        with job.lock:
+            _frame_snapshot_current([(literature_path, digest), (frame_path, previous_digest)])
+            _write_frame_artifact(job, "research-frame.json", result)
+        return result
+
+    @app.post("/api/research/frame/solutions")
+    def frame_solutions(payload: FrameSolutionPayload, request: Request):
+        from ..adapters.research_models import gateway_solution_proposer
+        from ..canonical import canonical_sha256
+        from ..models.types import ModelRequiredError, ModelTurnPending
+        from ..research_frame_generic import CombinationError, FRAME_SCHEMA, build_solution_space
+
+        _require_research_api(request)
+        if payload.job_id == payload.technology_job_id:
+            raise HTTPException(status_code=400, detail="choose an independent technology literature task")
+        job, frame_path, frame, frame_digest = _frame_input(payload.job_id, "research-frame.json")
+        if frame.get("schema_version") != FRAME_SCHEMA:
+            raise HTTPException(status_code=400, detail="this frame uses a different research workflow")
+        actual_frame_sha = canonical_sha256({key: value for key, value in frame.items() if key != "frame_sha256"})
+        if frame.get("frame_sha256") != payload.expected_frame_sha256 or actual_frame_sha != payload.expected_frame_sha256:
+            raise HTTPException(status_code=409, detail="problem frame changed; refresh before selecting a solution")
+        _job, problem_path, _problem_literature, problem_digest = _frame_input(job.job_id, "literature.json")
+        if frame.get("problem_literature_sha256") != problem_digest:
+            raise HTTPException(status_code=409, detail="problem evidence changed; generate the problem frame again")
+        technology_job, technology_path, technology, technology_digest = _frame_input(payload.technology_job_id, "literature.json")
+        try:
+            proposer, _note = gateway_solution_proposer(gateway=manager.model_gateway, strict=False)
+            result = build_solution_space(
+                frame, technology, problem_id=payload.problem_id,
+                problem_stage=payload.problem_stage, solution_proposer=proposer,
+                language=str(job.request.get("language") or "zh"),
+            )
+        except CombinationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ModelTurnPending as exc:
+            return JSONResponse(status_code=202, content={
+                "status": "pending_host_turn", "turn_id": exc.turn_id,
+                "messages_sha256": exc.messages_sha256,
+            })
+        except (ModelRequiredError, ModelCallError):
+            raise HTTPException(status_code=503, detail="solution model unavailable; check model settings")
+        result["technology_job_id"] = technology_job.job_id
+        result["technology_literature_sha256"] = technology_digest
+        result["source_pools"]["technology"]["query"] = str(technology_job.request.get("topic") or "")
+        result["solution_space_sha256"] = canonical_sha256({
+            key: value for key, value in result.items() if key != "solution_space_sha256"
+        })
+        with job.lock:
+            _frame_snapshot_current([(frame_path, frame_digest), (problem_path, problem_digest),
+                                     (technology_path, technology_digest)])
+            _write_frame_artifact(job, "solution-space.json", result)
+        return result
+
+    @app.post("/api/research/frame/combine")
+    def combine_frame_components(payload: FrameCombinePayload, request: Request) -> Dict[str, Any]:
+        """Persist a user-selected A+B combination from a run's retrieved pool.
+
+        Both components must exist in that run's ``component_pool``, so a choice
+        can only combine methods that were actually retrieved. The output is an
+        advisory candidate: no Claim/EA/gate/signature is created.
+        """
+        from ..research_frame_generic import CombinationError, build_user_combination
+
+        _require_research_api(request)
+        try:
+            job = manager.get(payload.job_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="unknown job id")
+        frame_path = Path(job.output_dir) / "research-frame.json"
+        if not frame_path.is_file():
+            raise HTTPException(status_code=404, detail="this run has no research-frame.json")
+        try:
+            frame = json.loads(frame_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="cannot read research frame: %s" % exc)
+        try:
+            result = build_user_combination(
+                frame, payload.component_a, payload.component_b, payload.rationale
+            )
+        except CombinationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        out = Path(job.output_dir) / "user-combination.json"
+        try:
+            out.write_text(
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="cannot write user combination: %s" % exc)
+        result["path"] = out.name
+        return result
 
     @app.get("/api/models")
     def model_snapshot() -> Dict[str, Any]:
@@ -619,6 +968,13 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
         except ModelCallError as exc:
             raise HTTPException(status_code=502, detail=str(exc))
+
+    @app.post("/api/models/validate")
+    def validate_model(payload: ValidatePayload) -> Dict[str, Any]:
+        try:
+            return model_service.validate(payload.profile_id)
+        except ModelConfigError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/models/calls")
     def model_calls() -> Dict[str, Any]:
@@ -951,6 +1307,8 @@ def create_app(settings: Optional[RuntimeSettings] = None) -> FastAPI:
             job = manager.submit(request)
         except QueueLimitError as exc:
             raise HTTPException(status_code=429, detail=str(exc))
+        except FrontierError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
         body = job.public(include_result=False)
         body["status"] = "queued"
         return JSONResponse(status_code=202, content=body)

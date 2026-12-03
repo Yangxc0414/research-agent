@@ -2,7 +2,7 @@
 id: writing
 name: 写作包与手稿预审
 stage: S8–S12
-version: 0.9.0
+version: 0.12.0
 status: draft
 owner: research-agent
 inputs:
@@ -20,6 +20,7 @@ outputs:
   - ReferenceCards
   - EvidenceMap
   - WritingContract
+  - PaperTemplateContract
   - WritingAudit
   - ManuscriptDraft
   - ManuscriptReview
@@ -55,9 +56,13 @@ gates:
   - S5b
   - G5
 invariants:
-  - WritingPack 是单个 run 的只读投影；不创建 Claim、EA、Gate、Signature 或 Closure
+  - 写作契约必须携带 declarative paper template；模板只规定论证顺序与章节任务，不提供事实、引用、数字或 gate
+  - empirical 模板必须覆盖摘要背景/进展/挑战/设计/代表性结果/实践意义、引言挑战拆解与贡献、含 this work 的相关工作对比表、方法、实验设计 RQ/数据/指标/baseline、讨论局限与有效性威胁、结论
+  - review 模板不得伪造实验；使用证据综合、对比表、研究议程与局限性替代实证结果
+  - 写作包是单个 run 的只读投影；不创建 Claim、EA、Gate、Signature 或 Closure
   - 只允许引用 pack 中登记的 reference_id；不得编造标题、作者、DOI 或 URL
-  - claim 未签核时 allowed_result_numbers 必须为空；结果段出现数值即阻断
+  - 既有 publication/empirical/pack 路径中 claim 未签核时 allowed_result_numbers 必须为空；结果段出现数值即阻断；不以新 phase 绕过旧审计
+  - research-flow 的 pre_experiment 只登记结果槽位；observational_working_draft 仅接受 verified confirmatory receipt 并逐 cell/seed/单位/条件及计划和纸稿 SHA-256 严验后自动填观测，不创建 Claim/EA/签名，submission_ready=false
   - 实验包写作必须计算 `experiment-evidence.json` 的 SHA-256，并要求签名 claim 的 `evidence_sha256` 一致、evidence.status=verified、human_reason 非空；任一不满足则 claim 不得标 signed，写作包必须警告
   - support 审计必须在模型 judge 前做确定性数值预检：句中的小数/百分比必须出现在引用 span 或已签 claim 的 allowed numbers 中，否则该项直接 `insufficient`，method=`deterministic_evidence_precheck`；不能把“数字有引用”当成证据
   - 实验包 EA 描述必须携带真实 evidence 路径、SHA-256、scope、claim 绑定状态；不得再返回空对象冒充 EA
@@ -87,6 +92,11 @@ invariants:
   - writer prompt 要求每句最多一个 REF；support-patch 拒绝含多个 REF 的改写句，防止把多来源支持拼成综述性断言
   - 写作包必须生成 claim_plan：每个 claim 绑定一个 ref_id 与一个 span_id，并携带该 span 的 quote；无 span 的 REF 进入 unusable_refs
   - claim_plan 是写作辅助，不是 Claim/EA/证据或语义蕴含证明；writer 只能从 claim_plan 选择主张，每句对应一个 claim/REF
+  - selected span 的 `score` 只表示写作包内的选择优先级，不表示证据质量、真实性或语义支持强度；每个 span 必须携带 `score_breakdown` 与 `score_semantics`
+  - Span 选择不得因页码、正面措辞或英文句式获得系统性加分；否定、局限、边界条件和阴性结果同样是合法证据
+  - 已通过完整性与内容过滤的 span 不得仅因低于选择分数阈值而被静默淘汰；主题相关性与选择优先级只影响排序，不伪造支持关系
+  - 手稿评审缺失或非法维度必须记为不可评估，不得默认为 1 分；`overall` 只平均已评估维度，并报告 `score_complete`、`score_coverage` 与 `missing_dimensions`
+  - 评审维度不完整时不得达到 `threshold_reached`，即使已评维度的均值较高；模型不得用填零或填一分掩盖未评估项
   - support judge 必须按批调用（默认每批 8 句，最多 20），避免长稿一次 payload 导致输出截断/非 JSON；每批校验后再合并
   - 项目内部 ID（TH/CP/SUP/CLM/EXP/PROT/BIB/SPAN 等）不得被当作结果数字；结果数值检查必须先剥离这些标识符
   - Qoder-native 支持评审必须先返回只读 items，再由 Qoder 提供 verdict；verdict 必须覆盖所有 judgeable item（strict 默认 true），id/status/evidence_refs 必须来自当前 pack
@@ -131,6 +141,16 @@ invariants:
 
 ## Contract
 
+### research-flow 工作稿阶段（v0.12.0）
+
+- 新 helper 位于 `research_agent/research_flow_writing.py`，不调用旧 `generate_manuscript` 闭环。`generate_rq_matrix(literature, problem, solution, harness, *, model=None)` 复用 experiment ModelPort：按规范 DOI/arXiv/source_id 合并论文，重组按页/章节排序的全文 span，模型语义抽取归并维度并复核重复/无支持的问题，程序严验引用归属、逐论文计票和 unknown/截断披露；三种 RQ kind 必须各有不同问题。分母只含 present 与对可用上下文显式评估的 absent，缺全文/截断/未评估为 unknown，不计入分母；语义复核不是蕴含证明。
+- `build_experiment_plan(matrix, selected_ids, config)` 要求 overall/diagnostic/ablation 全选，方法/数据集/指标单位/正整数 seeds/时间预算全部显式提供；按 RQ×数据集×方法×指标生成不超过120个 mean cell，seeds去重后不超过20个，预算不超过86400秒；所有产物用 canonical SHA-256 绑定。
+- `generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *, layout=None, model=None)` 复用 paper ModelPort 分节写作，至少七节；生成与审计共用 zh/en 和页数导出的字数预算，方法/实验为主体，每节至多一次预算修复，缺模型/pending 不回退模板。页数仅为内容预算，不保证物理排版页数；参考文献、表格和方法/待结果图占用预算并显式披露，不以附录补长度。非法引用、未登记占位符或预写本研究效果结论拒绝；结果表由程序登记 cell 级槽位，方法图是转义的 SVG 示意图。
+- `fill_working_draft(paper, experiment_plan, receipt)` 是不调用模型/不执行的纯函数。receipt 必须由服务器从真实执行产物复核获得（不得从 HTTP 接受自报 verified），要求 verified=true、purpose=confirmatory，bindings.experiment_plan_sha256 等于实验计划的 plan_sha256、bindings.paper_sha256 等于纸稿的 paper_sha256（均以 canonical_sha256 排除自身 hash 字段），receipt.plan_sha256 单独记录执行计划身份，code/execution hash 必须存在；上游有 code_sha256 时也必须一致。每个计划 cell 每个 seed 恰好一条有限值，未知/重复/缺失/单位或条件错误拒绝；程序计算 mean/样本 std 并记录 raw values、seed 和 hash 绑定，保留负结果。
+- `pre_experiment` 输出 `ready_for_confirmation`、sections/tables/slots/figures/markdown/layout/audit；完整槽位回填输出 `observational_working_draft/filled_unpublished`。两者 `submission_ready=false`，不创建 Claim/EA/signature。自动填观测权限仅属于该新未发表工作稿，不改变下面既有 publication/empirical/pack 与正式发布检查。
+
+### 既有 publication / pack 路径（保持原审计）
+
 输入：
 
 - `WritingPackRequest`：`project_dir`、`run_id`、`language`（zh/en）、`venue`（zh_core_journal/software_journal/computer_journal/en_conference）、`max_sources`、`max_spans_per_source`；
@@ -140,18 +160,19 @@ invariants:
 
 输出：
 
-- `<run>/writing-pack.json`：任务与停止点、来源卡（标题/作者/年份/arXiv id/URL/abstract/license/full_text/peer_reviewed）、选中 span、来源简报、idea、实验设计、run capsule/EA、claim 状态、写作契约、warnings、token 估算；
+- `<run>/writing-pack.json`：任务与停止点、来源卡（标题/作者/年份/arXiv id/URL/abstract/license/full_text/peer_reviewed）、选中 span（含 `score`、`score_breakdown`、`score_semantics`、`topic_hits`）、来源简报、idea、实验设计、run capsule/EA、claim 状态、写作契约、warnings、token 估算；
 - `<run>/writing-pack.md`：一页人类可读摘要；
 - `<run>/writing-audit.json`：`status=ready_for_human_review|blocked`、`submission_ready=false`、引用计数、章节检查（含 `structure.merged_headings`）、结果数值检查、占位符、fixture 检查、blockers/warnings、draft SHA-256；中文期刊 profile 下另含 `venue_audit`（advisory，venue 的 blockers 只并入 warnings，不改变整体 status）；若存在 support-panel，还包含其 status/pending_human/fingerprint/draft_matches，未裁决或 stale panel 阻断；
 - `<run>/support-panel.json`：多 judge 的逐句 verdicts、多数结果、分歧项、pending_human、pairwise observed agreement/kappa、panel_fingerprint 与 `status=ready|partial|needs_human|blocked|not_applicable`；`<run>/support-adjudication-template.json` 为分歧项的人工裁决模板；
 - `<run>/support-gold.json|md`：双人（或多人）标注的逐句 labels、majority、observed agreement、pairwise Cohen's kappa、annotator 列表，以及可选 panel-vs-gold accuracy/confusion/disagreements；`status=complete|incomplete`；
 - `<run>/support-gold-annotations-<annotator>.json` + `support-gold-template.json|md`：由 panel 生成的空白标注模板，含句子/refs/evidence 与空 status/note；不包含 panel 的 verdict/rationale，避免锚定；
 - `claim_plan`：写作包内每个候选主张绑定一个 `ref_id`/`span_id`/`quote`，并列出无可用 span 的 `unusable_refs`；writer 优先从中取句，每句一个 REF。
-- 评审环进展谓词（v0.9.0，借鉴 CCFA continuity）：`review_progress(prev, cur)` 纯函数显式定义「什么不算进展」——同一非空 `must_fix` 集合被重新打分（即使 overall 微涨）判 `no_progress_same_concerns` 并停止；no-op 修订（候选文本与现稿相同）拒收 `no_op_revision`。谓词置于阈值/分数单调检查之后，不改变过阈值即停的既有行为。`manuscript-review.json` 增 `stop_reason`（`threshold_reached/score_plateau/no_progress_same_concerns/rounds_exhausted/revision_rejected/support_no_candidate`），review 迭代增 `progress` 字段；停止原因只读披露，不创建 Claim/EA/gate。
+- 评审环进展谓词（v0.9.0，借鉴 CCFA continuity）：`review_progress(prev, cur)` 纯函数显式定义「什么不算进展」——同一非空 `must_fix` 集合被重新打分（即使 overall 微涨）判 `no_progress_same_concerns` 并停止；no-op 修订（候选文本与现稿相同）拒收 `no_op_revision`。谓词置于阈值/分数单调检查之后，不改变过阈值即停的既有行为。`manuscript-review.json` 增 `stop_reason`（`threshold_reached/score_plateau/no_progress_same_concerns/rounds_exhausted/revision_rejected/support_no_candidate/incomplete_score`），review 迭代增 `progress` 字段；每轮评审同时报告 `score_complete`、`score_coverage`、`missing_dimensions`，停止原因只读披露，不创建 Claim/EA/gate。
 
 写作契约：
 
 - `article_type`：存在 RunCapsule 时为 `reproduction`，否则为 `review`；
+- `paper_template`：来自 `modules/writing/paper-templates.json` 的章节顺序、摘要写作链、章节论证任务、对比表要求与实验设计展开顺序；empirical/review 使用不同 profile，模板不覆盖 citation/number/evidence 规则；
 - `citation_style`：草稿使用 `[REF-01]`，导出时再映射为 GB/T 7714 数字引用；
 - `allowed_result_numbers`：未签核为空；已签核时来自 claim assertions、capsule mean/std 与 verified per-method mean/std；
 - `allowed_design_numbers`：已签核实证稿可提及的已验证设计常量（seeds/test split/rows）；结果数字按容差匹配，设计常量必须精确匹配，防止用 0.9999 冒充设计常量 1；
@@ -168,13 +189,14 @@ invariants:
 - 写作包带 `pack_id`/`pack_sha256`，writer/review 自动附加 pack marker；`writing audit --semantic --strict-support --strict-pack-binding` 同时检查语义支持与稿-包绑定
 - `research_agent/empirical_loop.py`：同一个 run 的 literature/synthesis/innovation-review + 本地实验 evidence + 人签 claim → 写作包 → 初稿 → 可选多轮评审 → 带手稿的 experiment closure；输出 `runs/<RUN>/empirical-paper-loop.json|md`，`submission_ready=false`，停在人工审阅/签名前；`check` 同时校验 experiment 的 hypothesis/methods/metric/seeds 与 idea_id 是否能回到 innovation 候选；启用 review 且分数低于阈值时，loop status 为 `needs_more_work`，不会报 `ready_for_human_review`，并把最新一轮 weaknesses/must_fix 写入 loop 报告；
 - `manuscript_writer.py` 按 `article_type` 分支：review 写综述/立场，reproduction 写实证论文，只允许报告已签 claim/verified evidence 中的结果数字；写作包把 `experiment_design` 与 `experiment_package` 分开，已签核时把各方法 mean/std 纳入 `allowed_result_numbers`；
-- `manuscript_review.py` 的评审/修订提示同样区分两类文章；修订若删除全部已报告结果数字则拒绝；
+- `modules/writing/paper-templates.json` + `manuscript_templates.py` 提供 declarative empirical/review 模板；写作包携带 `paper_template`，writer prompt 与离线验收稿共用同一章节顺序、摘要写作链、对比表和实验设计展开顺序；
+- `manuscript_review.py` 的评审/修订提示同样区分两类文章；修订若删除全部已报告结果数字则拒绝；评审缺失维度记为不可评估并按已评维度计算 overall，同时输出 score_complete/score_coverage/missing_dimensions，不完整评审不得达到阈值；
 - `research_agent/manuscript_writer.py`：写作包+创新评审 → 中文综述/立场初稿 → 确定性审计 → 一次定向修复；
 - `research_agent/manuscript_review.py`：5 维 rubric 评审（evidence/contribution/method/clarity/venue_fit）→ 修订 → 再评审；候选修订需通过引用/数值/章节审计且 blockers 不变差；输出 `manuscript-review.json`、`manuscript-review-iterations.jsonl`、`final.md`、`final-audit.json`；
 - CLI `manuscript draft|review`；MCP `research_manuscript_draft|research_manuscript_review`；
 - 评分是模型辅助的稿件预审，不是同行评审；不签 Claim、不声称 submission_ready。
 
-- `research_agent/writing_pack.py`：`build_writing_pack()` / `render_writing_pack()`；PDF 句级 span 经过换行归一、代码/指令/玩具算术/致谢/图表题过滤与相关性排序；来源卡合并 arXiv 元数据、摘要、作者与 provenance；新增 `_build_claim_plan()`，将每个候选主张绑定到一个 ref/span/quote，并标记无 span 的 unusable_refs；实验包路径生成真实 `ea` 描述并校验 `claim.evidence_sha256 == sha256(experiment-evidence.json)`、evidence.status=verified、human_reason；不匹配的 claim 标 invalidated 并阻止结果数字；
+- `research_agent/writing_pack.py`：`build_writing_pack()` / `render_writing_pack()`；PDF 句级 span 经过换行归一、代码/指令/玩具算术/致谢/图表题过滤与相关性排序；span 分数只表示选择优先级，并携带完整性、具体性、章节信号、主题相关性、立场清晰度 breakdown；合法低分 span 不再被阈值静默丢弃；来源卡合并 arXiv 元数据、摘要、作者与 provenance；新增 `_build_claim_plan()`，将每个候选主张绑定到一个 ref/span/quote，并标记无 span 的 unusable_refs；实验包路径生成真实 `ea` 描述并校验 `claim.evidence_sha256 == sha256(experiment-evidence.json)`、evidence.status=verified、human_reason；不匹配的 claim 标 invalidated 并阻止结果数字；
 - `research_agent/writing_audit.py`：`audit_manuscript()` / `write_audit()`；检查 `[REF-xx]`/数字引用、九个中文章节、结果数值策略、占位符、fixture 来源、预印本警告；
 - MCP `research_writing_pack` / `research_manuscript_audit`；CLI 暂无独立命令，复用 MCP/HTTP/Python 契约；
 - 2026-10-26 真实运行：4 篇 arXiv 全文、4 个来源卡、16 处引用、中文综述稿审计 `ready_for_human_review`（claim missing，review 类型）；
@@ -200,6 +222,9 @@ invariants:
 5. 跑全量测试与至少一个真实 run 的写作包/审计。
 
 ## Changelog
+- 2026-12-02 · v0.12.0 · status=draft · 六阶段M4-M6新增语义RQ矩阵、有界单元格计划、全篇预算占位稿与verified观测槽位回填；仅适用于未发表工作稿，保留publication路径的Claim与发布审计。
+- 2026-11-29 · v0.11.0 · status=draft · 新增 declarative `paper-template-0.1`：empirical 模板实现摘要四段式论证链、引言挑战/例子/结果/贡献、含 this work 的相关工作对比表、方法、实验设计 RQ→数据→指标→baseline→结果表→回答 RQ、讨论局限与有效性威胁；review 模板改为证据综合与研究议程。写作包与 writer prompt 共用同一模板，模板不提供事实或数字。
+- 2026-11-28 · v0.10.0 · status=draft · 评分语义纠偏：Span 分数改为可解释的写作选择优先级，移除页码与正面措辞加分，合法低分 span 不再被硬阈值静默淘汰；手稿评审缺失维度不再默认为 1 分，overall 只平均已评维度并披露评分完整性，维度不完整时不得达到通过阈值。不改变 Claim/EA/签名/闭合权限。
 
 - 2026-11-11 · v0.9.0 · status=draft · 评审环进展谓词（借鉴 CCFA continuity，71-§4.2 设计输入 6）：review_progress 纯函数显式定义「什么不算进展」——同一 must_fix 集合被重新打分（即使分数微涨）= 空转，停止并记 stop_reason=no_progress_same_concerns；no-op 修订（文本不变）拒收 reason=no_op_revision。result 增 stop_reason（threshold_reached/score_plateau/no_progress_same_concerns/rounds_exhausted/revision_rejected/support_no_candidate），review 迭代增 progress 字段。谓词置于阈值/单调检查之后，现有过阈值多轮测试不受影响。tests/test_review_loops 增 3 项。
 - 2026-11-02 · v0.8.2 · status=draft · 新增 script.punctuation 审计：按写作包声明的语言检查文字/标点脚本泄漏（en 稿出现全角标点或汉字即报警，zh 稿只检查夹在两个汉字之间的半角标点），两个方向都输出分母计数；语言缺失时记为 not_assessable 并写入 warnings，不再静默全绿。

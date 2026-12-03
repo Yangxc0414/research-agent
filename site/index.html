@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Research Agent — 可核验的科研智能体</title>
-<meta name="description" content="Research Agent：把检索、复现、写作、核验接成一条可核验的证据链。公开工作台支持 OpenAlex 真实检索、证据卡、门禁与案例回放；LLM 与实验执行留在本地运行时。" />
+<title>Research Agent — 让结论有出处，让失败改方法</title>
+<meta name="description" content="Research Agent：让每个结论有出处，让每次失败改方法。内层证据闭合（span/RunCapsule/人签 claim/closure）已实现；外层方法演化（失败图谱、held-out 研究任务、人采纳与回滚）是 roadmap。" />
 <meta name="keywords" content="科研智能体,证据链,科研自动化,RWMT,证据运营,Research Agent" />
 <meta name="author" content="YXC" />
 <meta name="color-scheme" content="light" />
@@ -13,15 +13,15 @@
 <link rel="canonical" href="https://yangxc0414.github.io/research-agent/" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Research Agent" />
-<meta property="og:title" content="Research Agent — 可核验的科研智能体" />
-<meta property="og:description" content="把科研自动化，做成一条可核验的证据链。真实 OpenAlex 检索、证据卡、导出门禁与变更回放。" />
+<meta property="og:title" content="Research Agent — 让结论有出处，让失败改方法" />
+<meta property="og:description" content="让每个结论有出处，让每次失败改方法。证据闭合已实现；方法演化是 roadmap。" />
 <meta property="og:url" content="https://yangxc0414.github.io/research-agent/" />
 <meta property="og:image" content="https://yangxc0414.github.io/research-agent/assets/og.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="Research Agent — 可核验的科研智能体" />
-<meta name="twitter:description" content="把科研自动化，做成一条可核验的证据链。" />
+<meta name="twitter:title" content="Research Agent — 让结论有出处，让失败改方法" />
+<meta name="twitter:description" content="让每个结论有出处，让每次失败改方法。" />
 <meta name="twitter:image" content="https://yangxc0414.github.io/research-agent/assets/og.png" />
 <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
 <link rel="manifest" href="./manifest.webmanifest" />
@@ -46,6 +46,7 @@
 .flow-convention span{display:inline-flex;align-items:center;gap:7px}
 .flow-convention i{display:inline-block;width:20px;border-top:2px solid #16181d}
 .flow-convention i.fb{border-top:2px dashed #0f766e}
+.flow-convention i.road{width:20px;border-top:2px dashed #94a3b8}
 .flow-convention i.human{width:10px;height:10px;border:1.5px solid #b91c1c;background:#fecaca;border-radius:2px}
 .flow-convention i.auto{width:10px;height:10px;border:1.5px solid #0f766e;background:#a7f3d0;border-radius:2px}
 .gate-map{max-width:920px;margin:18px auto 0;padding:16px 20px;border:1px solid #e5e9f0;background:#f8fbff;border-radius:14px}
@@ -76,9 +77,16 @@
 .flow-title{font-size:16px;font-weight:700;color:#1f2937;margin:22px 16px 0}
 .flow-gallery .flow-title:first-of-type{margin-top:14px}
 .flow-pane.is-active{display:block}
-.flow-pane svg{display:block;width:100%;height:auto;max-width:920px;margin:0 auto;font-family:inherit}
+.flow-pane svg,.flow-pane>img{display:block;width:100%;height:auto;max-width:920px;margin:0 auto;font-family:inherit}
+.flow-pane>img{border:1px solid #e3e7ef;border-radius:10px;background:#fff}
 .flow-pane figcaption{margin:12px auto 0;max-width:860px;font-size:12px;line-height:1.7;color:#5b6472;text-align:center}
 .flow-source{margin-top:12px}
+.figure-notes{margin-top:6px;font-size:11px;color:#64748b}
+.figure-notes summary{cursor:pointer;color:#2563eb;font-weight:700}
+.strategy-details{max-width:920px;margin:14px auto 0;padding:12px 16px;border:1px solid #e5e9f0;border-radius:14px;background:#fff}
+.strategy-details>summary{cursor:pointer;font-size:13px;font-weight:800;color:#1f2937}
+.strategy-details[open]>summary{margin-bottom:10px}
+.strategy-details .strategy-map{margin:12px 0 0}
 .flow-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 @media (max-width:760px){.flow-pane{padding:12px 8px}.flow-convention{gap:6px 12px;font-size:11px}.gate-map{padding:12px 14px}}
 
@@ -176,54 +184,55 @@
 .lp-glossary li{margin:6px 0}
 @media (max-width:760px){.lp-stats{gap:12px 22px}.lp-stats b{font-size:22px}}
 .lp-foot{border-top:1px solid #e5e9f0;padding:22px;text-align:center;color:#5f6d80;font-size:12px}
-@media (max-width:760px){.lp-hero{padding:44px 16px 32px}.lp-hero h1{font-size:30px}.lp-nav{padding:10px 14px}.lp-menu{display:none}.lp-section{padding:30px 14px}}
+@media (max-width:760px){.lp-hero{padding:44px 16px 32px}.lp-hero h1{font-size:30px}.lp-nav{padding:10px 14px;flex-wrap:wrap;gap:8px}.lp-menu{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.lp-menu::-webkit-scrollbar{display:none}.lp-section{padding:30px 14px}}
 </style>
 </head>
 <body class="lp" data-dl-page="home">
 <a class="skip-link" href="#main">跳到内容</a>
 <header class="lp-nav">
-  <a class="lp-brand" href="./">RESEARCH AGENT <small>· 可核验的科研智能体</small></a>
+  <a class="lp-brand" href="./">RESEARCH AGENT <small>· 让结论有出处 · 让失败改方法</small></a>
   <nav class="lp-menu" aria-label="页内导航">
     <a href="#features">特性</a>
     <a href="#vision">愿景</a>
     <a href="#metrics">指标</a>
     <a href="#design">系统设计</a>
     <a href="#demos">演示与接入</a>
+    <a href="./method/">动态编排</a>
     <a href="#scope">平台分工</a>
     <a href="#boundary">边界</a>
     <a href="./docs/">文档</a>
   </nav>
-  <a class="lp-navcta" href="./app/">进入工作台 ↗</a>
+  <a class="lp-navcta" href="./app/">打开静态工作台 →</a>
 </header>
 <main id="main">
   <section class="lp-hero">
     <span class="lp-badge">静态演示镜像 · STATIC DEMO · 无真实执行</span>
-    <h1>把科研自动化，<br>做成一条<span>可核验的证据链</span>。</h1>
-    <p class="lp-lede">Research Agent 是一个证据可审计、能力可插拔、流程可组合的科研智能体运行时：文献检索、独立复现、科研写作与核验接成闭环，并在冻结模型权重下做受治理的程序级自改进。本页是 <b>早期 demo / 静态展示镜像</b>（无真实执行）；智能体产品本体是 <a href="https://github.com/Yangxc0414/Wellspring-Agent">Wellspring-Agent</a>——打开前端即工作台 + 本地 CLI + MCP，真实执行只在产品仓库的本地 runtime / CLI。</p>
+    <h1>让每个结论有出处，<br>让<span>每次失败改方法</span>。</h1>
+    <p class="lp-lede"><b>证据闭合已实现</b>：检索 → span → 复现 → Claim → Closure，人工门保留。<b>方法与证据状态驱动活动编排</b>；受治理自改进已接通，但跨任务能力增益仍未证明。</p>
     <div class="lp-cta">
-      <a class="lp-btn primary" href="./app/">进入科研工作台 →</a>
+      <a class="lp-btn primary" href="./app/">打开静态工作台 →</a>
       <a class="lp-btn ghost" href="./innovation/">看 105 秒创新演示</a>
-      <a class="lp-btn ghost" href="./demo/">研究运行回放</a>
+      <a class="lp-btn ghost" href="./demo/">真实运行回放</a>
     </div>
     <div class="lp-chips">
-      <span>span-only 证据</span><span>独立重跑复现</span><span>升级人签 · 降级自动</span><span>MCP / HTTP / CLI</span><span>host-model 无外部 key</span>
+      <span>span-only 证据</span><span>独立重跑复现</span><span>升级人签 · 降级自动</span><span>阶段×方法注册表</span><span>类型化研究记忆</span><span>MCP / HTTP / CLI</span><span>host-model 无外部 key</span>
     </div>
     <div class="lp-stats" aria-label="当前实现规模">
-      <div><b>32</b><span>模块 SPEC</span></div>
+      <div><b>35</b><span>模块 SPEC</span></div>
       <div><b>46</b><span>MCP 工具</span></div>
-      <div><b>1300+</b><span>自动测试用例</span></div>
+      <div><b data-site-stat="tests">1931</b><span>自动测试用例</span></div>
       <div><b>4</b><span>人工门 · G1/G2/S5b/G5</span></div>
-      <div><b>4/4</b><span>反馈环改变下一步动作 · 默认关</span></div>
+      <div><b>3/5</b><span>反馈环直接改变生成 · 5 环注册 · 默认关</span></div>
     </div>
-    <p class="lp-stats-note">数字截至 2026-11，随版本变化；测试数取自已记录的判定，不写成宣传口径。</p>
+    <p class="lp-stats-note">以上为结构指标，不代表研究质量提升；能力读数见<a href="#capability-metrics">能力指标</a>。</p>
     <details class="lp-glossary">
       <summary>这些数字对第一次看的人意味着什么？</summary>
       <ul>
-        <li><b>32 模块 SPEC</b> —— 每个能力先写「合同」再写代码：改行为必须先改合同，代码不能偷偷越权。价值：别人（或别的 Agent）扩展平台时，边界是读得懂、测得到的。</li>
-        <li><b>46 MCP 工具</b> —— Claude Code / Qoder / Codex / Zcode 用同一份工具表接入；里面<b>没有任何签名/批准按钮</b>。价值：外部 Agent 能干活，但签字永远在人手里。</li>
-        <li><b>1300+ 自动测试</b> —— 每条边界（摘要不能当证据、未签不能导出、fixture 必须自报…）都有测试钉住。价值：改坏了立刻红，而不是演示时才发现。</li>
-        <li><b>4 人工门</b> —— 选想法 G1、批设计 G2、签结果 S5b、签导出 G5 必须人签（或人预先写策略授权 autopilot 代签并留痕）。价值：自动化跑门与门之间，高杠杆决定留给人。</li>
-        <li><b>4/4 反馈环</b> —— 上一轮的判定（证伪 / 评审 / 同质化 / 失效）会真实改变下一轮动作：否证条件带进新假设、被评审否掉的候选降权、单一视角强制换轴、失效沿哈希链锁导出。默认关闭、逐环开启；约束来源哈希过期即拒绝。价值：反思不是日志，是下一步的输入。</li>
+        <li><b>SPEC</b>：先定义输入、输出与不变量，再实现代码。</li>
+        <li><b>MCP</b>：统一工具表，不含签名、批准、冻结、发布与导出。</li>
+        <li><b>测试</b>：证据、门禁、fixture 与发布边界均有回归。</li>
+        <li><b>人工门</b>：G1 选题、G2 设计、S5b 结果、G5 闭包。</li>
+        <li><b>反馈</b>：3 环改变生成，2 环产生回执或提案；默认关闭，stale 拒绝。</li>
       </ul>
     </details>
   </section>
@@ -235,346 +244,132 @@
       <p>每个按钮进入一个具体的科研智能体页面；真实执行、模型调用与人工签署只在本地 CLI / runtime。</p>
     </div>
     <div class="rel-grid">
-      <a class="rel-card" href="./app/"><b>Agent 工作台（构建产物预览）</b><span>Wellspring-Agent 产品的对话式科研工作台：证据、自进化、签署视图；真实执行需本地 runtime。</span><em>./app/</em></a>
-      <a class="rel-card" href="./demo/"><b>研究运行控制台</b><span>9 幕叙事压缩的 SIM 回放（门禁对齐 S0–S16 canonical）：对象流 / 指令流 / 失败分支。</span><em>./demo/</em></a>
-      <a class="rel-card" href="./innovation/"><b>创新点七幕演示</b><span>把创新点变成七个可看见的状态，105 秒 walkthrough。</span><em>./innovation/</em></a>
-      <a class="rel-card" href="./qoder/"><b>接入矩阵</b><span>Qoder / Claude Code / Cursor / Cline / Codex CLI … 同一份工具表与门禁。</span><em>./qoder/</em></a>
-      <a class="rel-card" href="./rsi/"><b>自进化接缝</b><span>执行交给 Harness²，平台只留判据、台账与人签；含一次真实运行的账本。</span><em>./rsi/</em></a>
-      <a class="rel-card" href="./models/"><b>模型网关</b><span>OpenAI / Anthropic / 兼容端点（需本地 runtime）。</span><em>./models/</em></a>
-      <a class="rel-card" href="./live/"><b>本地运行时</b><span>pipeline 执行 + RSI 审计（需本地 runtime）。</span><em>./live/</em></a>
+      <a class="rel-card" href="./app/"><b>Agent 工作台</b><span>对话、证据与运行历史；真实执行需本地 runtime。</span><em>./app/</em></a>
+      <a class="rel-card" href="./demo/"><b>真实运行回放</b><span>8 篇与 24 篇两版产物、阶段与门禁快照。</span><em>./demo/</em></a>
+      <a class="rel-card" href="./innovation/"><b>七幕创新演示</b><span>105 秒看懂核心机制与边界。</span><em>./innovation/</em></a>
+      <a class="rel-card" href="./method/"><b>阶段 × 方法编排</b><span>方法/证据状态生成活动 DAG；推导序为 advisory。</span><em>./method/</em></a>
+      <a class="rel-card" href="./qoder/"><b>客户端接入</b><span>MCP / HTTP / CLI 共用工具表与门禁。</span><em>./qoder/</em></a>
+      <a class="rel-card" href="./rsi/"><b>自进化接缝</b><span>Harness² 执行，平台负责准入、租约与人签。</span><em>./rsi/</em></a>
+      <a class="rel-card" href="./models/"><b>模型网关</b><span>统一模型 profile 与 key 管理。</span><em>./models/</em></a>
+      <a class="rel-card" href="./live/"><b>本地运行时</b><span>pipeline 执行、事件与产物 API。</span><em>./live/</em></a>
     </div>
   </section>
   <section class="lp-section" id="features">
     <div class="lp-sechead">
-      <p class="index">FEATURES / 四个判定</p>
+      <p class="index">FEATURES / 四个证据判定 + 一条演化闭环</p>
       <h2>不是再做一个论文生成器。</h2>
-      <p>差异在四个判定的交集：资格、完成、失效、供给。稳定的是证据与门禁，可变的是工具、流程与接入方式。</p>
+      <p>核心创新是<b>可信判定驱动的科研运行时</b>：证据与门禁稳定，方法、工具和编排可替换；判定通过类型化反馈改变下一步。跨任务能力增益仍需 held-out 验证。</p>
     </div>
     <div class="lp-feats">
-      <div class="lp-feat"><i>1</i><b>资格判定 · 证据闭合</b><p>句子必须落到已持有 span 或人签实验证据；claim 只由 Evidence 创建，摘要不能当全文证据。</p></div>
-      <div class="lp-feat"><i>2</i><b>完成判定 · 可复现</b><p>RunCapsule + 独立重跑 + EA；Work 与 Judge 分离，失败也留下可审计的运行胶囊与成本。</p></div>
-      <div class="lp-feat"><i>3</i><b>失效判定 · 变更传播</b><p>spec/data/code/evidence/claim 以 SHA-256 串联；输入变了沿链标 stale，导出 fail-closed。</p></div>
-      <div class="lp-feat"><i>4</i><b>供给判定 · 受治理自改进</b><p>模型可换（含无 key 的 host-model），但证据资格不可移植；经验准入/租约/撤销，升级人签、降级自动。</p></div>
+      <div class="lp-feat"><i>1</i><b>资格判定</b><p>结论必须落到 span 或人签实验证据；摘要只作线索。</p></div>
+      <div class="lp-feat"><i>2</i><b>完成判定</b><p>RunCapsule、独立重跑与 EA 留下可审计过程。</p></div>
+      <div class="lp-feat"><i>3</i><b>失效判定</b><p>上游变更沿哈希链传播 stale，导出 fail-closed。</p></div>
+      <div class="lp-feat"><i>4</i><b>供给判定</b><p>模型可替换；经验经准入、租约与撤销治理。</p></div>
+      <div class="lp-feat"><i>5</i><b>演化判定 · roadmap</b><p>方法/配方改动需 held-out 任务验证，当前未证明增益。</p></div>
     </div>
   </section>
 
   <section class="lp-section" id="design">
     <div class="lp-sechead">
       <p class="index">DESIGN / 系统投影</p>
-      <h2>同一系统的四个投影。</h2>
-      <p>下面四张图与《科研智能体策略论证》原文 SVG 完全一致，是设计投影而非实现地图。读法：③ 先定授权与停止边界 → ① 看主循环的前向与反馈 → ② 看记忆准入门 → ④ 看执行与路由。</p>
+      <h2>同一系统，五个互补投影。</h2>
+      <p>五张图均为当前实现的机制投影，不是运行结果；按 ①→⑤ 阅读。</p>
     </div>
-    <div class="flow-convention" aria-label="四张流程图的统一读图约定">
-      <span><i></i>实线 · 研究过程前向</span>
-      <span><i class="fb"></i>虚线 · 反馈环（回指更早阶段，且改变下一步动作）</span>
-      <span><i class="human"></i>红方块 · 人工门</span>
-      <span><i class="auto"></i>青方块 · 自动门（默认拒绝）</span>
+    <div class="flow-convention" aria-label="五张流程图的统一读图约定">
+      <span><i></i>实线 · 前向 / 产出 / 消费</span>
+      <span><i class="fb"></i>青色虚线 · 已接通反馈（改变下一步）</span>
+      <span><i class="road"></i>灰色虚线 · roadmap（未实现）</span>
+      <span><i class="human"></i>红杠 · 人工门（不是流线）</span>
+      <span><i class="auto"></i>青色节点 · 已实现机制</span>
+      <span><i style="border-top:2px solid #2563eb"></i>蓝实线 · 只读查询</span>
+      <span><i style="border-top:2px solid #b91c1c"></i>红实线 · 默认拒绝 / 停止</span>
     </div>
     <section class="section" id="strategy">
     <div class="flow-gallery panel">
-    <h3 class="flow-title">① 过程可信主循环</h3>
+    <h3 class="flow-title">① 方法驱动的研究主循环</h3>
     <figure class="flow-pane" data-flow-pane="loop">
-      <svg viewBox="0 0 900 650" role="img" aria-label="过程可信主循环">
-        <title>过程可信主循环流程图</title>
-        <desc>七个阶段：文献检索、假设生成、实验设计、执行与数据分析、三层验证、评审反馈、证据绑定陈述；四个反馈：T6b 证伪/反事实、信念修订、溯源/失效传播、同质化监测；四个人工/统计门。</desc>
-        <defs>
-          <marker id="ah" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#16181d"/></marker>
-          <marker id="ahT" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#0f766e"/></marker>
-          <marker id="ahP" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#7c3aed"/></marker>
-          <marker id="ahB" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#b45309"/></marker>
-        </defs>
-        <g>
-          <rect x="330" y="16" width="250" height="46" rx="10" fill="#eef2ff" stroke="#1d4ed8"/>
-          <text x="455" y="35" text-anchor="middle" font-size="14" font-weight="700">文献检索与关系推理</text>
-          <text x="455" y="52" text-anchor="middle" font-size="11" fill="#1d4ed8">T1 · 文献关系记忆</text>
-          <rect x="330" y="100" width="250" height="46" rx="10" fill="#f5f3ff" stroke="#7c3aed"/>
-          <text x="455" y="119" text-anchor="middle" font-size="14" font-weight="700">假设生成与开放探索</text>
-          <text x="455" y="136" text-anchor="middle" font-size="11" fill="#7c3aed">T2 · 多样性约束</text>
-          <rect x="330" y="184" width="250" height="46" rx="10" fill="#f6f7f9" stroke="#9aa3af"/>
-          <text x="455" y="203" text-anchor="middle" font-size="14" font-weight="700">实验设计 + 执行契约</text>
-          <text x="455" y="220" text-anchor="middle" font-size="11" fill="#5b6472">T3 · 可证伪性一等约束</text>
-          <rect x="330" y="268" width="250" height="46" rx="10" fill="#f6f7f9" stroke="#9aa3af"/>
-          <text x="455" y="287" text-anchor="middle" font-size="14" font-weight="700">执行与数据分析</text>
-          <text x="455" y="304" text-anchor="middle" font-size="11" fill="#5b6472">T4 · 过程可重建</text>
-          <rect x="330" y="352" width="250" height="46" rx="10" fill="#ecfdf5" stroke="#0f766e"/>
-          <text x="455" y="371" text-anchor="middle" font-size="14" font-weight="700">三层验证</text>
-          <text x="455" y="388" text-anchor="middle" font-size="11" fill="#0f766e">T6a · 结果/过程/证据链复现</text>
-          <rect x="330" y="436" width="250" height="46" rx="10" fill="#f6f7f9" stroke="#9aa3af"/>
-          <text x="455" y="455" text-anchor="middle" font-size="14" font-weight="700">评审与反馈</text>
-          <text x="455" y="472" text-anchor="middle" font-size="11" fill="#5b6472">T5 · 角色—评审—消费—复验</text>
-          <rect x="330" y="520" width="250" height="46" rx="10" fill="#ecfdf5" stroke="#0f766e"/>
-          <text x="455" y="539" text-anchor="middle" font-size="14" font-weight="700">证据绑定的成果陈述</text>
-          <text x="455" y="556" text-anchor="middle" font-size="11" fill="#0f766e">T7 · 陈述→证据溯源</text>
-        </g>
-        <g stroke="#16181d" stroke-width="1.6" fill="none">
-          <line x1="455" y1="62" x2="455" y2="100" marker-end="url(#ah)"/>
-          <line x1="455" y1="146" x2="455" y2="184" marker-end="url(#ah)"/>
-          <line x1="455" y1="230" x2="455" y2="268" marker-end="url(#ah)"/>
-          <line x1="455" y1="314" x2="455" y2="352" marker-end="url(#ah)"/>
-          <line x1="455" y1="398" x2="455" y2="436" marker-end="url(#ah)"/>
-          <line x1="455" y1="482" x2="455" y2="520" marker-end="url(#ah)"/>
-        </g>
-        <g>
-          <!-- 门禁 -->
-          <rect x="449" y="161" width="12" height="8" rx="2" fill="#fecaca" stroke="#b91c1c" stroke-width="1.2"/>
-          <line x1="461" y1="165" x2="585" y2="165" stroke="#b91c1c" stroke-width="1" stroke-dasharray="3 2"/>
-          <text x="592" y="168" font-size="11" fill="#b91c1c" font-weight="700">人门·假设选择</text>
-          
-          <rect x="449" y="245" width="12" height="8" rx="2" fill="#fecaca" stroke="#b91c1c" stroke-width="1.2"/>
-          <line x1="461" y1="249" x2="585" y2="249" stroke="#b91c1c" stroke-width="1" stroke-dasharray="3 2"/>
-          <text x="592" y="252" font-size="11" fill="#b91c1c" font-weight="700">人门·设计批准 / 契约</text>
-          
-          <rect x="449" y="329" width="12" height="8" rx="2" fill="#a7f3d0" stroke="#0f766e" stroke-width="1.2"/>
-          <line x1="461" y1="333" x2="585" y2="333" stroke="#0f766e" stroke-width="1" stroke-dasharray="3 2"/>
-          <text x="592" y="336" font-size="11" fill="#0f766e" font-weight="700">统计/复现门（自动）</text>
-          
-          <rect x="449" y="497" width="12" height="8" rx="2" fill="#fecaca" stroke="#b91c1c" stroke-width="1.2"/>
-          <line x1="461" y1="501" x2="585" y2="501" stroke="#b91c1c" stroke-width="1" stroke-dasharray="3 2"/>
-          <text x="592" y="504" font-size="11" fill="#b91c1c" font-weight="700">人门·签署</text>
-        </g>
-        <!-- 反馈环 -->
-        <path d="M330,375 L255,375 L255,116 L330,116" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ahT)"/>
-        <text x="240" y="250" text-anchor="middle" transform="rotate(-90 240 250)" font-size="11.5" fill="#0f766e" font-weight="700">T6b · 证伪 / 反事实</text>
-        
-        <path d="M330,459 L175,459 L175,130 L330,130" fill="none" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ahP)"/>
-        <text x="160" y="300" text-anchor="middle" transform="rotate(-90 160 300)" font-size="11.5" fill="#7c3aed" font-weight="700">信念修订 / 假设再激活 C</text>
-        
-        <!-- 同质化监测自环 -->
-        <path d="M580,112 L620,112 L620,132 L580,132" fill="none" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ahP)"/>
-        <text x="626" y="125" font-size="11" fill="#7c3aed" font-weight="700">同质化监测 (C)</text>
-        
-        <path d="M580,543 L660,543 L660,375 L580,375" fill="none" stroke="#b45309" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ahB)"/>
-        <text x="680" y="460" text-anchor="middle" transform="rotate(-90 680 460)" font-size="11.5" fill="#b45309" font-weight="700">溯源 / 失效传播 B</text>
-        
-        <text x="450" y="605" text-anchor="middle" font-size="12" fill="#5b6472">人工门保留在高杠杆节点；所有反馈环必须改变下一步行动，而非只写反思文本（PerturbTrace / 可证伪问题二）。</text>
-        <text x="450" y="625" text-anchor="middle" font-size="12" fill="#5b6472">T6 在本文拆为 T6a 三层验证（门）与 T6b 证伪 / 反事实（反馈环）；补全模块：信念修订（C）、同质化监测、溯源 / 失效（B）。</text>
-      </svg>
-      <figcaption>实线向下 = 研究过程前向；红色方块 = 人工门，青色方块 = 自动门；虚线向上 = 反馈环（证伪/反事实、信念修订、溯源/失效）；「假设生成」阶段右侧自环 = 多样性/同质化监测。反馈均回指更早阶段，与前向流区分。</figcaption>
+      <img src="./assets/diagrams/01-process-loop.svg" alt="一个过程模型支持确认式、探索式和综合式三条研究路径；工作流按证据状态编译活动 DAG，五条反馈改变下一步" loading="lazy">
+      <figcaption>方法 profile 选择确认式、探索式或 SLR 路径；动态工作流按证据状态补活动、并行与有界循环。阶段×方法推导序仍为 advisory。<br><a href="./assets/diagrams/01-process-loop.svg" target="_blank" rel="noopener">查看原图</a><details class="figure-notes"><summary>实现边界</summary><p>5 条反馈已注册（含 <code>orchestration_review</code>），3 条改变生成；G1/G2/S5b/G5 人签，非统计方法停在 <code>needs_evidence</code>。</p><span class="fineprint" data-figure-provenance="schematic" data-artifact="scripts/build_demo_diagrams.py">来源：process-model.json / workflow_orchestration.py；method plan 与回执见 workflow-plan/receipt。</span></details></figcaption>
     </figure>
-    <h3 class="flow-title">② 记忆协调与证据准入</h3>
+    <h3 class="flow-title">② 类型化记忆与学习证据准入</h3>
     <figure class="flow-pane" data-flow-pane="memory">
-      <svg viewBox="0 0 900 400" role="img" aria-label="记忆协调与学习证据准入">
-        <title>类型化记忆协调与学习证据准入流程图</title>
-        <desc>新经验经学习证据准入门，通过则写入记忆图谱、未过则拒绝（默认拒绝）；记忆图谱供研究各阶段消费；每条记忆绑定执行契约/溯源数据；上游变更触发失效并回指准入门复验。</desc>
-        <defs>
-          <marker id="m1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#16181d"/></marker>
-          <marker id="m2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#0f766e"/></marker>
-          <marker id="m3" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#b45309"/></marker>
-          <marker id="m4" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#b91c1c"/></marker>
-        </defs>
-        <rect x="250" y="20" width="400" height="70" rx="10" fill="#eef2ff" stroke="#1d4ed8"/>
-        <text x="450" y="40" text-anchor="middle" font-size="13.5" font-weight="700">类型化记忆图谱 + 协调协议</text>
-        <text x="450" y="58" text-anchor="middle" font-size="11" fill="#1d4ed8">文献关系 · 领域知识 · 假设证据 · 执行技能</text>
-        <text x="450" y="76" text-anchor="middle" font-size="10.5" fill="#5b6472">消费关系 · 复验状态</text>
-        
-        <rect x="30" y="140" width="150" height="56" rx="9" fill="#fff" stroke="#9aa3af"/>
-        <text x="105" y="172" text-anchor="middle" font-size="13" font-weight="600">新经验 / 修复</text>
-        
-        <rect x="230" y="140" width="200" height="56" rx="9" fill="#ecfdf5" stroke="#0f766e"/>
-        <text x="330" y="163" text-anchor="middle" font-size="13" font-weight="700">学习证据准入门</text>
-        <text x="330" y="181" text-anchor="middle" font-size="10.5" fill="#0f766e">迁移 / 保留 / 退化 / 成本</text>
-        
-        <rect x="730" y="140" width="150" height="56" rx="9" fill="#fff" stroke="#9aa3af"/>
-        <text x="805" y="172" text-anchor="middle" font-size="13" font-weight="600">研究各阶段消费</text>
-        
-        <rect x="500" y="140" width="200" height="56" rx="9" fill="#fffbeb" stroke="#b45309"/>
-        <text x="600" y="163" text-anchor="middle" font-size="12.5" font-weight="700">绑定执行契约</text>
-        <text x="600" y="181" text-anchor="middle" font-size="10.5" fill="#b45309">+ 溯源数据（可溯源）</text>
-        
-        <rect x="230" y="250" width="200" height="48" rx="9" fill="#fef2f2" stroke="#b91c1c"/>
-        <text x="330" y="270" text-anchor="middle" font-size="12" font-weight="700" fill="#b91c1c">✕ 拒绝 / 不写入</text>
-        <text x="330" y="286" text-anchor="middle" font-size="10" fill="#b91c1c">默认拒绝 · 降级为线索</text>
-        
-        <line x1="180" y1="168" x2="230" y2="168" stroke="#16181d" stroke-width="1.5" marker-end="url(#m1)"/>
-        <line x1="330" y1="140" x2="330" y2="90" stroke="#0f766e" stroke-width="1.7" marker-end="url(#m2)"/>
-        <text x="340" y="120" font-size="10.5" fill="#0f766e" font-weight="600">通过→写入</text>
-        
-        <line x1="330" y1="196" x2="330" y2="250" stroke="#b91c1c" stroke-width="1.5" marker-end="url(#m4)"/>
-        <text x="340" y="226" font-size="10.5" fill="#b91c1c" font-weight="600">未过→拒绝</text>
-        
-        <path d="M650,55 L805,55 L805,140" fill="none" stroke="#16181d" stroke-width="1.5" marker-end="url(#m1)"/>
-        <text x="815" y="100" font-size="10.5" fill="#5b6472">读/消费</text>
-        
-        <line x1="600" y1="90" x2="600" y2="140" stroke="#16181d" stroke-width="1.5" marker-end="url(#m1)"/>
-        <text x="610" y="118" font-size="10.5" fill="#5b6472">每条记忆绑定</text>
-        
-        <line x1="430" y1="168" x2="500" y2="168" stroke="#0f766e" stroke-width="1.7" marker-end="url(#m2)"/>
-        <text x="465" y="158" text-anchor="middle" font-size="10.5" fill="#0f766e" font-weight="600">通过即绑定</text>
-        
-        <path d="M600,196 L600,230 L330,230 L330,196" fill="none" stroke="#b45309" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#m3)"/>
-        <text x="465" y="222" text-anchor="middle" font-size="10.5" fill="#b45309" font-weight="700">变更 → 失效 → 复验</text>
-        
-        <text x="450" y="330" text-anchor="middle" font-size="12" fill="#5b6472">准入门四向：左入新经验，右出「通过即绑定」，上出写入记忆图谱，下出拒绝（默认出口）。</text>
-        <text x="450" y="350" text-anchor="middle" font-size="12" fill="#5b6472">记忆须绑定执行契约 / 溯源数据；上游变更触发失效并回指准入门复验（虚线）。</text>
-      </svg>
-      <figcaption>中：新经验经学习证据准入门——通过则写入记忆图谱、未过则拒绝（默认拒绝）；上：记忆图谱供研究各阶段消费；右：通过即绑定执行契约/溯源数据；虚线：上游变更→失效→回指准入门复验。箭头均指向框边，反馈回指准入门而非边框。</figcaption>
+      <img src="./assets/diagrams/02-memory-admission.svg" alt="新经验经四策略准入门写入类型化记忆图谱，投影为预算化记忆包；未过准入默认拒绝" loading="lazy">
+      <figcaption>四策略准入 → 记忆图谱 → 预算包；S2/S4 显式开启 <code>--memory-pack</code> 才消费。默认 <code>store_all</code>；严格策略拒绝与 stale 阻断已实现。<br><a href="./assets/diagrams/02-memory-admission.svg" target="_blank" rel="noopener">查看原图</a><details class="figure-notes"><summary>实现边界</summary><p>跨任务收益、默认注入与其余存储写入收敛仍未测。</p><span class="fineprint" data-figure-provenance="schematic" data-artifact="scripts/build_demo_diagrams.py">来源：MemoryWritePort / memory_port.py。</span></details></figcaption>
     </figure>
     <h3 class="flow-title">③ 科研持续委托闭环</h3>
     <figure class="flow-pane" data-flow-pane="delegate">
-      <svg viewBox="0 0 900 430" role="img" aria-label="科研持续委托闭环">
-        <title>科研持续委托闭环流程图</title>
-        <desc>顶部为目标与授权范围；右侧红框为目标撤销/失效时停止并撤销授权；六个阶段：识别触发、构建上下文、形成可执行方案、获批后执行、核验外部结果、更新并继续负责；虚线为持续负责回路。</desc>
-        <defs>
-          <marker id="d1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#16181d"/></marker>
-          <marker id="d2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#5b6472"/></marker>
-          <marker id="dStop" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#b91c1c"/></marker>
-        </defs>
-        <rect x="280" y="10" width="340" height="48" rx="10" fill="#f5f3ff" stroke="#7c3aed"/>
-        <text x="450" y="30" text-anchor="middle" font-size="13.5" font-weight="700">研究目标与授权范围</text>
-        <text x="450" y="47" text-anchor="middle" font-size="11" fill="#7c3aed">希望证明什么 · 可读取什么 · 哪些动作需人签</text>
-        
-        <rect x="650" y="10" width="150" height="48" rx="10" fill="#fef2f2" stroke="#b91c1c" stroke-dasharray="5 3"/>
-        <text x="725" y="30" text-anchor="middle" font-size="12" font-weight="700" fill="#b91c1c">目标撤销 / 失效</text>
-        <text x="725" y="47" text-anchor="middle" font-size="11" fill="#b91c1c">→ 停止并撤销授权</text>
-        <line x1="620" y1="34" x2="650" y2="34" stroke="#b91c1c" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#dStop)"/>
-        
-        <path d="M450,58 L450,80 L160,80 L160,100" fill="none" stroke="#16181d" stroke-width="1.6" marker-end="url(#d1)"/>
-        
-        <g>
-          <rect x="40" y="100" width="240" height="64" rx="10" fill="#eef2ff" stroke="#1d4ed8"/>
-          <text x="160" y="126" text-anchor="middle" font-size="13.5" font-weight="700">01 识别触发</text>
-          <text x="160" y="146" text-anchor="middle" font-size="11" fill="#1d4ed8">新证据/事件 · 先相关性检查</text>
-          
-          <rect x="330" y="100" width="240" height="64" rx="10" fill="#eef2ff" stroke="#1d4ed8"/>
-          <text x="450" y="126" text-anchor="middle" font-size="13.5" font-weight="700">02 构建上下文</text>
-          <text x="450" y="146" text-anchor="middle" font-size="11" fill="#1d4ed8">链式召回溯源数据 / 记忆</text>
-          
-          <rect x="620" y="100" width="240" height="64" rx="10" fill="#eef2ff" stroke="#1d4ed8"/>
-          <text x="740" y="126" text-anchor="middle" font-size="13.5" font-weight="700">03 形成可执行方案</text>
-          <text x="740" y="146" text-anchor="middle" font-size="11" fill="#1d4ed8">证据充分度/收益/风险 · 两级过滤</text>
-          
-          <rect x="620" y="240" width="240" height="64" rx="10" fill="#ecfdf5" stroke="#0f766e"/>
-          <text x="740" y="266" text-anchor="middle" font-size="13.5" font-weight="700">04 获批后执行</text>
-          <text x="740" y="286" text-anchor="middle" font-size="11" fill="#0f766e">人工门 · 异步 · 路由/执行工</text>
-          
-          <rect x="330" y="240" width="240" height="64" rx="10" fill="#ecfdf5" stroke="#0f766e"/>
-          <text x="450" y="266" text-anchor="middle" font-size="13.5" font-weight="700">05 核验外部结果</text>
-          <text x="450" y="286" text-anchor="middle" font-size="11" fill="#0f766e">三层验证 / 回执 / 独立复核</text>
-          
-          <rect x="40" y="240" width="240" height="64" rx="10" fill="#eef2ff" stroke="#1d4ed8"/>
-          <text x="160" y="266" text-anchor="middle" font-size="13.5" font-weight="700">06 更新并继续负责</text>
-          <text x="160" y="286" text-anchor="middle" font-size="11" fill="#1d4ed8">记忆准入 / 失效传播 / 跟进未完成</text>
-        </g>
-        
-        <g stroke="#16181d" stroke-width="1.6" fill="none">
-          <line x1="280" y1="132" x2="330" y2="132" marker-end="url(#d1)"/>
-          <line x1="570" y1="132" x2="620" y2="132" marker-end="url(#d1)"/>
-          <line x1="740" y1="164" x2="740" y2="240" marker-end="url(#d1)"/>
-          <line x1="620" y1="272" x2="570" y2="272" marker-end="url(#d1)"/>
-          <line x1="330" y1="272" x2="280" y2="272" marker-end="url(#d1)"/>
-        </g>
-        <text x="752" y="205" font-size="11" fill="#b91c1c" font-weight="600">必要时人签</text>
-        
-        <path d="M160,304 L160,350 L20,350 L20,132 L40,132" fill="none" stroke="#5b6472" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#d2)"/>
-        <text x="90" y="338" text-anchor="middle" font-size="10.5" fill="#5b6472" font-weight="600">回指触发（目标未达成）</text>
-        
-        <text x="450" y="386" text-anchor="middle" font-size="12" fill="#5b6472">闭环验收单位：一段时间内，科研委托是否被妥善办完（签署 + 核验 + 维护），而非单轮回复/单篇论文质量。</text>
-        <text x="450" y="406" text-anchor="middle" font-size="12" fill="#5b6472">目标撤销或失效时停止并撤销授权；收到新事件先检查是否仍与目标相关。</text>
-      </svg>
-      <figcaption>承接持续委托闭环：授权范围前置 → 触发(相关性检查) → 上下文(链式召回) → 方案(两级过滤) → 获批执行(人门/异步) → 核验外部结果(回执) → 更新记忆并继续负责 → 回指触发；虚线为持续负责回路，目标撤销/失效即停（右上红框）。</figcaption>
+      <img src="./assets/diagrams/03-delegation-loop.svg" alt="科研持续委托闭环：授权、触发、相关性检查、执行、核验、更新与回指；常驻触发器为 roadmap" loading="lazy">
+      <figcaption>事件只作数据；相关性检查、事件账本与下一次 run 消费已接通。实际委托需 policy，常驻进程未实现。<br><a href="./assets/diagrams/03-delegation-loop.svg" target="_blank" rel="noopener">查看原图</a><details class="figure-notes"><summary>实现边界</summary><p>autopilot 为单次委托；撤销/越界立即停止。</p><span class="fineprint" data-figure-provenance="schematic" data-artifact="scripts/build_demo_diagrams.py">来源：research_agent/waitpoints.py / autopilot policy。</span></details></figcaption>
     </figure>
-    <h3 class="flow-title">④ 执行与路由架构</h3>
+    <h3 class="flow-title">④ 执行面与路由：真实三面</h3>
     <figure class="flow-pane" data-flow-pane="routing">
-      <svg viewBox="0 0 900 420" role="img" aria-label="执行与路由架构">
-        <title>执行与路由架构图</title>
-        <desc>触发事件经两级过滤（快层程序→慢层语义）入路由层；路由层冷启动分派隔离执行单元池；已订阅任务线程后续事件直通执行单元池；独立外部监督控制回路监控进展/偏离；人只在门禁/验收交互；过滤层判定不行动时默认静默。</desc>
-        <defs>
-          <marker id="e1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#16181d"/></marker>
-          <marker id="e2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#1d4ed8"/></marker>
-          <marker id="e3" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,3 L0,6 Z" fill="#b45309"/></marker>
-        </defs>
-        <!-- 顶部一行 -->
-        <g>
-          <rect x="20" y="60" width="150" height="50" rx="9" fill="#f6f7f9" stroke="#9aa3af"/>
-          <text x="95" y="82" text-anchor="middle" font-size="12.5" font-weight="700">触发事件</text>
-          <text x="95" y="99" text-anchor="middle" font-size="10.5" fill="#5b6472">新证据/CI/评审/邮件</text>
-          
-          <rect x="200" y="60" width="130" height="50" rx="9" fill="#eef2ff" stroke="#1d4ed8"/>
-          <text x="265" y="82" text-anchor="middle" font-size="12.5" font-weight="700">快层·程序过滤</text>
-          <text x="265" y="99" text-anchor="middle" font-size="10.5" fill="#1d4ed8">确定性滤噪</text>
-          
-          <rect x="360" y="60" width="130" height="50" rx="9" fill="#f5f3ff" stroke="#7c3aed"/>
-          <text x="425" y="82" text-anchor="middle" font-size="12.5" font-weight="700">慢层·语义过滤</text>
-          <text x="425" y="99" text-anchor="middle" font-size="10.5" fill="#7c3aed">大模型判候选</text>
-          
-          <rect x="520" y="55" width="160" height="60" rx="9" fill="#eef2ff" stroke="#1d4ed8" stroke-width="2"/>
-          <text x="600" y="80" text-anchor="middle" font-size="11.5" font-weight="700">协调 / 路由调度</text>
-          <text x="600" y="97" text-anchor="middle" font-size="10.5" fill="#1d4ed8">不执行 · 全局序点</text>
-          
-          <rect x="700" y="10" width="180" height="190" rx="12" fill="#fbfdff" stroke="#9aa3af" stroke-dasharray="5 4"/>
-          <text x="790" y="192" text-anchor="middle" font-size="10.5" fill="#5b6472" font-weight="600">隔离执行单元池（互不串门）</text>
-          
-          <rect x="715" y="20" width="150" height="38" rx="8" fill="#fff" stroke="#9aa3af"/>
-          <text x="790" y="36" text-anchor="middle" font-size="11.5" font-weight="600">执行单元 1</text>
-          <text x="790" y="50" text-anchor="middle" font-size="10" fill="#5b6472">隔离上下文</text>
-          
-          <rect x="715" y="72" width="150" height="38" rx="8" fill="#fff" stroke="#9aa3af"/>
-          <text x="790" y="88" text-anchor="middle" font-size="11.5" font-weight="600">执行单元 2</text>
-          <text x="790" y="102" text-anchor="middle" font-size="10" fill="#5b6472">隔离上下文</text>
-          
-          <rect x="715" y="124" width="150" height="38" rx="8" fill="#fff" stroke="#9aa3af"/>
-          <text x="790" y="140" text-anchor="middle" font-size="11.5" font-weight="600">执行单元 3</text>
-          <text x="790" y="154" text-anchor="middle" font-size="10" fill="#5b6472">异步推理</text>
-        </g>
-        
-        <!-- 顶部箭头 -->
-        <g stroke="#16181d" stroke-width="1.5" fill="none">
-          <line x1="170" y1="85" x2="200" y2="85" marker-end="url(#e1)"/>
-          <line x1="330" y1="85" x2="360" y2="85" marker-end="url(#e1)"/>
-          <line x1="490" y1="85" x2="520" y2="85" marker-end="url(#e1)"/>
-          <line x1="680" y1="85" x2="700" y2="85" marker-end="url(#e1)"/>
-        </g>
-        
-        <text x="425" y="48" text-anchor="middle" font-size="10.5" fill="#7c3aed" font-weight="600">新任务冷启动</text>
-        
-        <!-- 静默处理：统一的标签框 -->
-        <rect x="250" y="125" width="210" height="24" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 2"/>
-        <text x="355" y="141" text-anchor="middle" font-size="11" fill="#475569" font-weight="600">✕ 噪音/不相关 → 静默丢弃 (默认拒绝)</text>
-        <line x1="265" y1="110" x2="265" y2="125" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="3 2"/>
-        <line x1="425" y1="110" x2="425" y2="125" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="3 2"/>
-
-        <!-- 底部一行 -->
-        <g>
-          <rect x="20" y="240" width="160" height="50" rx="9" fill="#fffbeb" stroke="#b45309"/>
-          <text x="100" y="262" text-anchor="middle" font-size="12.5" font-weight="700">人</text>
-          <text x="100" y="279" text-anchor="middle" font-size="10.5" fill="#b45309">仅在门禁/验收交互</text>
-          
-          <rect x="210" y="240" width="180" height="50" rx="9" fill="#eef2ff" stroke="#1d4ed8"/>
-          <text x="300" y="262" text-anchor="middle" font-size="12.5" font-weight="700">任务线程 #研究主张</text>
-          <text x="300" y="279" text-anchor="middle" font-size="10.5" fill="#1d4ed8">同一研究问题后续事件</text>
-          
-          <rect x="470" y="240" width="200" height="50" rx="9" fill="#fffbeb" stroke="#b45309"/>
-          <text x="570" y="262" text-anchor="middle" font-size="12.5" font-weight="700">独立外部监督</text>
-          <text x="570" y="279" text-anchor="middle" font-size="10.5" fill="#b45309">监控实质进展 / 目标偏离</text>
-        </g>
-        
-        <!-- 人 -> Router -->
-        <path d="M100,240 L100,160 L540,160 L540,115" fill="none" stroke="#16181d" stroke-width="1.5" marker-end="url(#e1)"/>
-        <text x="300" y="180" text-anchor="middle" font-size="11" fill="#5b6472" font-weight="600">人 · 仅门禁/验收交互（批准后路由继续）</text>
-        
-        <!-- Thread -> Worker 池 -->
-        <path d="M300,290 L300,330 L790,330 L790,200" fill="none" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#e2)"/>
-        <text x="545" y="350" text-anchor="middle" font-size="11" fill="#1d4ed8" font-weight="600">已订阅任务线程直通对应执行单元（不经路由）</text>
-        
-        <!-- Watchdog -> Worker 池 -->
-        <path d="M570,240 L570,180 L700,180" fill="none" stroke="#b45309" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#e3)"/>
-        <text x="640" y="220" text-anchor="middle" font-size="10.5" fill="#b45309" font-weight="600">外部控制回路 · 监控池</text>
-        
-        <text x="450" y="380" text-anchor="middle" font-size="12" fill="#5b6472">存算分离：智能体循环无状态云端 + 状态持久化；执行环境留用户原地（守护进程 / 本地环境）。</text>
-        <text x="450" y="400" text-anchor="middle" font-size="12" fill="#5b6472">执行单元隔离上下文 → 过程可复现 + 供给独立；路由层不执行 → 人注意力只花在门禁/验收。</text>
-      </svg>
-      <figcaption>承接 DeepSeek Super-agent：触发事件经两级过滤（快层程序→慢层语义）入路由层；路由层冷启动分派隔离执行单元池；已订阅任务线程后续事件直通执行单元池；独立外部监督控制回路监控进展/偏离；人仅在门禁/验收交互；过滤层判定不行动时统一静默丢弃（默认拒绝）；存算分离使执行环境留在用户原地。</figcaption>
+      <img src="./assets/diagrams/04-execution-routing.svg" alt="事件经快层程序过滤到协调路由，ExecPort 登记 inprocess、bridge、host_agent 三个真实执行面；慢层过滤、统一分派与外部监督为 roadmap" loading="lazy">
+      <figcaption>三种执行面已登记，直接调用与结果回执已接通。慢层过滤、统一分派与外部监督仍为 roadmap。<br><a href="./assets/diagrams/04-execution-routing.svg" target="_blank" rel="noopener">查看原图</a><details class="figure-notes"><summary>实现边界</summary><p>ExecPort 查询是只读依赖，不是反馈；平台没有虚构调度池。</p><span class="fineprint" data-figure-provenance="schematic" data-artifact="scripts/build_demo_diagrams.py">来源：ExecPort / exec_port.py。</span></details></figcaption>
     </figure>
     </div>
     <div class="gate-map">
-      <h4>门禁口径（canonical）· 四张图与所有子页共用</h4>
-      <p>四个人工门：<code>G1 想法选择 = S3</code> · <code>G2 设计批准 = S4</code> · <code>S5b 结果人签 = S5c</code> · <code>G5 闭包签署 = S16</code>。升级人签、降级自动；自动门（Q0 / Q1 / G3 / G4）未过走默认拒绝，不静默放行；四个门都不能由模型代签。</p>
-      <p>图① 的「人门·假设选择 / 设计批准·契约 / 签署」分别对应 G1 / G2 / <b>S5b 结果签署</b>，青色「统计 / 复现门」是自动门。<b>G5 闭包签署在导出边界</b>（图③ 核验外部结果之后的授权收口），不在图① 的七阶段投影内 —— 不要把两者混读；图③ 的「必要时人签」落到实现就是 G2 / S5b。</p>
-      <p>四条反馈（T6b 证伪 / 反事实、信念修订 / 假设再激活、同质化监测、溯源 / 失效传播）都<b>回指更早阶段并改变下一步动作</b>，而不是只写反思文本。子页 <a href="./demo/">S0–S16 全链</a>、<a href="./qoder/">接入闭环</a>、<a href="./innovation/">七幕演示</a> 与自进化循环按同一套语义绘制，门禁标签不另造口径。</p>
+      <h4>门禁口径（canonical）· 五张图与所有子页共用</h4>
+      <p>人工门：<code>G1 选题</code> · <code>G2 设计</code> · <code>S5b 结果</code> · <code>G5 闭包</code>；自动门未过默认拒绝，模型不能代签。</p>
+      <p>非统计方法缺专用 Claim/Closure 时停在 <code>needs_evidence</code>。5 条反馈中 3 条改变生成、2 条产生回执或提案；默认关闭，stale 拒绝。</p>
     </div>
-    <div class="strategy-map">
-      <h4>研究主线 · 四条策略 × 三个方向 × 四个可证伪问题（1110 组会口径）</h4>
-      <p class="sm-lede">一句话主张：<b>不做端到端「自动写论文」</b>——做两件事：<b>让过程可信</b>，<b>让判定真正改变下一步行动</b>。四条策略都是待验证的计划，不是已实现的功能；每条带一个能把它证伪的入口。新颖性只落在四处：<b>证据链复现 · 失效传播 · 判定消费 · 学习证据准入</b>。</p>
+    <div class="strategy-map" id="task-fit">
+      <h4>当前适用边界 · 不同任务不能强行套同一条链</h4>
+      <p class="sm-lede">活动可编排不等于所有证据都能闭合。</p>
+      <div class="sm-rows">
+        <div class="sm-row"><span class="sm-key">统计 / 实证</span><p>内置 iris / breast_cancer / chemlab；ESE 走独立证据臂，其他数据需外部执行。</p></div>
+        <div class="sm-row"><span class="sm-key">文献综述</span><p>支持检索、覆盖、综合矩阵与稿件草稿；缺协议冻结、筛选台账和专用闭合通道，停在 <code>needs_evidence</code>。</p></div>
+        <div class="sm-row"><span class="sm-key">定性 / 设计</span><p>可编译 DAG；访谈、问卷、制品评估 handler 与闭合通道未补齐。</p></div>
+        <div class="sm-row"><span class="sm-key">写作 / 图表</span><p>结果数字只来自 verified evidence 或人签 Claim；schematic 不作结果图。</p></div>
+      </div>
+    </div>
+    <div class="strategy-map" id="two-loops">
+      <h4>两条循环 · 为什么现在还不是「自改进科研智能体」</h4>
+      <p class="sm-lede">上面 ①–④ 讲的是<b>内层：单个研究怎么做得可信</b>；这张图补上<b>外层：方法改动是否让下一次研究更好</b>。控制面已实现，但跨任务能力增益仍是 roadmap。</p>
+      <figure class="flow-pane" style="margin:0 0 14px">
+        <img src="./assets/diagrams/05-two-loops.svg" alt="内层统计研究闭环与外层受治理自改进控制面；能力增益仍为 roadmap" style="width:100%;height:auto;border:1px solid #e3e7ef;border-radius:10px" loading="lazy">
+        <figcaption>内层可信执行已落地；外层受治理控制面已实现，held-out 跨任务增益未证明。<br><a href="./assets/diagrams/05-two-loops.svg" target="_blank" rel="noopener">查看原图</a><details class="figure-notes"><summary>实现边界</summary><p>非统计方法缺专用 Claim/Closure；各环直接观察来源产物，总线主要服务 next_actions。</p><span class="fineprint" data-figure-provenance="schematic" data-artifact="scripts/build_demo_diagrams.py">来源：workflow / verdict-ledger / feedback / rsi。</span></details></figcaption>
+      </figure>
+      <div class="sm-rows">
+        <div class="sm-row"><span class="sm-key">已有</span><p>结果臂闭合、判定总线、带输入哈希/依赖顺序/人工复核标记的 <code>MaintenanceTask</code> DAG、RSI 租约与回滚。<b>边界：</b>S1 span → Claim 的直接血缘仍 roadmap。</p></div>
+        <div class="sm-row"><span class="sm-key">ESE 案例</span><p>8 篇全文 / 6198 span；3 个仓库 / 5132 次提交；手稿审计 <code>ready_for_human_review</code>；G3 为确定性稿件契约检查，无 Claim。</p></div>
+        <div class="sm-row"><span class="sm-key">下一步</span><p>非统计方法闭合、多任务 held-out、方法级配方改动。</p></div>
+      </div>
+    </div>
+    <div class="strategy-map" id="capability-metrics">
+      <h4>能力指标（空态） · 研究质量到底有没有变好</h4>
+      <p class="sm-lede">未测就写未测，不用结构指标代替研究质量。</p>
+      <div class="sm-rows">
+        <div class="sm-row"><span class="sm-key">Claim 存活</span><p>未测；需跨项目、跨时间复查。</p></div>
+        <div class="sm-row"><span class="sm-key">独立复现</span><p>仅 search-study 有；ESE 尚无 replication。</p></div>
+        <div class="sm-row"><span class="sm-key">失败复用</span><p>已有 6 条 durable 失败；复用率未测。</p></div>
+        <div class="sm-row"><span class="sm-key">Held-out</span><p>小样本符合性评分已有；跨任务增益不显著。</p></div>
+        <div class="sm-row"><span class="sm-key">人工成本</span><p>未测；需记录审阅、签署与修订时间。</p></div>
+      </div>
+      <p class="fineprint">逐项定义与读数见 <code>docs/fact-baseline.md</code>。</p>
+    </div>
+    <!-- ESE-RUN-PANEL:START -->
+<div class="strategy-map" id="ese-run">
+  <h4>最近一次真实 ESE 全链运行 · PIPE-20261118T120549Z-f36858</h4>
+  <p class="sm-lede">本地真实 API 执行（非 fixture）；门按设计停住。面板由 scripts/build_ese_run_panel.py 从 demo.json 生成，不是手写。</p>
+  <div class="sm-rows">
+    <div class="sm-row"><span class="sm-key">literature</span><p>ok · 3 warning(s)</p></div>
+    <div class="sm-row"><span class="sm-key">synthesis</span><p>synthesized</p></div>
+    <div class="sm-row"><span class="sm-key">idea</span><p>candidates_need_human · 12 warning(s)</p></div>
+    <div class="sm-row"><span class="sm-key">experiment</span><p>needs_human · 8 warning(s)</p></div>
+    <div class="sm-row"><span class="sm-key">figure</span><p>schematic_ready</p></div>
+    <div class="sm-row"><span class="sm-key">paper</span><p>needs_evidence · 6 warning(s)</p></div>
+    <div class="sm-row"><span class="sm-key">manuscript-review</span><p>needs_more_work · rounds=1 · accepted=True</p></div>
+    <div class="sm-row"><span class="sm-key">final-audit</span><p>ready_for_human_review · citations=73 · han=9401 · submission_ready=False</p></div>
+    <div class="sm-row"><span class="sm-key">gates</span><p>Q0=pass · G1=needs_human · G2=needs_human · G3=blocked · G5=blocked</p></div>
+  </div>
+  <p class="fineprint">static mirror of one real local run; gates need a human, no Claim/EA/signature is created by this panel</p>
+</div>
+<!-- ESE-RUN-PANEL:END -->
+    <details class="strategy-details">
+      <summary>研究策略与可证伪问题</summary>
+      <div class="strategy-map">
+      <h4>研究主线 · 四条策略 × 三个方向 × 四个可证伪问题</h4>
+      <p class="sm-lede">一句话主张：<b>不做端到端「自动写论文」</b>——做两件事：<b>让过程可信</b>，<b>让判定真正改变下一步行动</b>。四条策略都是待验证的计划，不是已实现的功能；每条带一个能把它证伪的入口。新颖性只落在四处：<b>证据链复现 · 失效传播 · 判定消费 · 学习证据准入</b>。2026-11 起，系统还能把同一流水线用于 ESE 研究执行（repository-mining 起，探索性结果、人签前；design/101–107）。</p>
       <div class="sm-strategies">
         <div class="sm-strategy"><b>策略① 过程可信底座<em>方向 B · 守内核</em></b><span>三层可验证（结果 / 过程 / 证据链）+ 溯源数据 + 失效传播。验证入口：留出集改上游，看系统能否推准失效范围。</span></div>
         <div class="sm-strategy"><b>策略② 反馈 → 行动（判定消费）<em>Q2 · 第一个诊断实验</em></b><span>同一任务给真实 / 打乱 / 过时 / 含噪 / 矛盾五类反馈，看下一步行动是否按证据质量变。反馈敏感性与信息价值一致 → 切口不成立。</span></div>
@@ -582,21 +377,24 @@
         <div class="sm-strategy"><b>策略④ 多样性保持 + 证伪 / 信念修订<em>方向 C · 后续前沿</em></b><span>盯群体同质化 + 反事实证伪；证据打架时决定修订信念、保留不确定或再激活被否决假设。评测环境自建，成本高放后面。</span></div>
       </div>
       <div class="sm-rows">
-        <div class="sm-row"><span class="sm-key">顺序</span><p><b>B 守内核，A 做第一个切口，C 放后面</b>；②始终作为诊断实验贯穿。读图顺序 ③ → ① → ② → ④。</p></div>
+        <div class="sm-row"><span class="sm-key">顺序</span><p><b>B 守内核，A 做第一个切口，C 放后面</b>；②始终作为诊断实验贯穿。读图顺序 ① → ② → ③ → ④ → ⑤。</p></div>
         <div class="sm-row"><span class="sm-key">里程碑</span><p><b>M0</b> 最小证据闭合实例（能签署且变更锁导出）→ <b>M1</b> 五类反馈对照（Q2）→ <b>M2</b> 四存储策略 + 失效探针（Q3/N4）→ <b>M3</b> 论文与外部评审。每步的验收都是「可失败的」：达不到就重述口径，不换指标。</p></div>
-        <div class="sm-row"><span class="sm-key">四不做</span><p>不追端到端生成（42% 实验失败、基线幻觉 90% 的赛道）；<b>不重造度量</b>（ARS / CCFA 信封借来用）；不照搬静态 skill 目录；不放开无约束自主执行——人工门留在假设选择、设计批准、签署三处，自动化只跑门与门之间。</p></div>
+        <div class="sm-row"><span class="sm-key">四不做</span><p>不追端到端生成（外部审计：AI Scientist 42% 实验失败仍成文、Co-Scientist 无验证时严重结果幻觉 ~90%；见 design/1110 讨论与 arXiv 2502.14297）；<b>不重造度量</b>（ARS / CCFA 信封借来用）；不照搬静态 skill 目录；不放开无约束自主执行——人工门留在假设选择、设计批准、签署三处，自动化只跑门与门之间。</p></div>
         <div class="sm-row"><span class="sm-key">工程借鉴</span><p>控制面 / 执行面分离、两级过滤（程序快层 → 语义慢层）、任务线程直通、异步推理、存算分离、独立外部监督——来自 DeepSeek 两篇工程文章（非同行评审，只作设计参照）。</p></div>
       </div>
-    </div>
-    <div class="strategy-map">
-      <h4>接下来做什么 · 一个总线 + 四个端口（71 号设计文档 · 2026-11-10 立项）</h4>
+      </div>
+    </details>
+    <details class="strategy-details">
+      <summary>实现进展与下一步</summary>
+      <div class="strategy-map">
+      <h4>一个总线 + 四个端口</h4>
       <p class="sm-lede">四图对照的起点：四条反馈环曾只有「溯源 / 失效传播」一条真实自动闭环。本轮把其余三条的<b>回指侧</b>也接通——判定变成下一轮假设生成的输入（默认关闭、逐环开启、来源哈希过期即拒绝），并给图③补上「触发 → 相关性检查 → 下一次 run 消费」的委托骨架。解耦设计把"判定改变下一步行动"做成<b>可插拔、可单独开关与测量的对象</b>——这正是四条策略的实验台。</p>
       <div class="sm-strategies">
-        <div class="sm-strategy"><b>第一步 · 判定总线（Verdict Ledger）<em>✅ 已落地 · verdict-ledger 0.2.0</em></b><span>append-only 判定账本：三态判定 / closure blockers / lineage stale / rsi regressed / 护栏拦截统一入账；消费者（next_actions、反馈环、autopilot）只读总线。生产者不变、门禁语义不变、缺失 fail-closed。实测已抓到真实缺陷：autopilot 代签后 capsule 快照仍报 CLOSURE_UNSIGNED——漂移从静默变为一等行（<code>verdicts collect</code>）。</span></div>
-        <div class="sm-strategy"><b>第二步 · FeedbackPort（反馈环一等化）<em>✅ 4/4 环接入下一步动作 · feedback 0.6.0</em></b><span>observe → propose → gate → apply → record；四环各为可开关实现。消费侧类型化：约束带 <code>constraint_kind + payload</code>，生成端按类型分派（文本仅供人读，旧账本消费边缘一次性推断）——改一句措辞不会让闭环静默失效。T6b 携带已执行否证条件、信念修订对「revise or drop」候选降权、同质化强制第二视角；idea.json 写 <code>feedback_constraints_applied</code> provenance。消费时重算来源 sha256，stale 默认拒绝。关闭全部环 = 逐字节一致。</span></div>
+        <div class="sm-strategy"><b>第一步 · 判定总线（Verdict Ledger）<em>✅ 已落地 · verdict-ledger 0.2.0</em></b><span>确定性只读判定投影：canonical run 的 closure/claim、local experiment、search study 与 snapshot drift 按来源 sha256 入账；next_actions 与反馈环读总线，不另造判定。生产者与门禁语义不变，缺失 fail-closed。实测已抓到真实缺陷：autopilot 代签后 capsule 快照仍报 CLOSURE_UNSIGNED——漂移从静默变为一等行（<code>verdicts collect</code>）。<b>边界：</b>RSI 租约/regressed 与 lineage 全量入账仍是 roadmap。</span></div>
+        <div class="sm-strategy"><b>第二步 · FeedbackPort（反馈环一等化）<em>✅ 5 环注册 · 3 环改变生成 · feedback 0.7.1</em></b><span>observe → propose → gate → apply → record；5 环各自可开关。T6b 否证携带、评审候选降权、同质化换轴直接改变下一轮假设生成；lineage 复验与编排自检产生只读回执或人工提案。约束带 <code>constraint_kind + payload</code>，idea.json 写 <code>feedback_constraints_applied</code> provenance；经典与动态 pipeline 都消费新鲜约束，stale 默认拒绝。关闭全部环 = 逐字节一致。</span></div>
         <div class="sm-strategy"><b>第三步 · M1 五类反馈对照<em>✅ 判别力 supported · 多 run 测量待执行</em></b><span>真实 / 打乱 / 过时 / 含噪 / 矛盾五类反馈跑在 FeedbackPort 上：real 1.0 / 退化均值 0.333 / 矛盾 5/5 升级人工；决策表接入 next_actions 端到端 behavior_changed=True。多 run 统计脚本就绪、按指示延后取数。</span></div>
         <div class="sm-strategy"><b>第四步 · MemoryWritePort + M2<em>◐ 准入半程 · memory-port 0.1.0</em></b><span>四准入策略（全存 / 全不存 / 重放后存 / 独立验证后存）可插拔，严格度对照 4/4→2/4→1/4→0/4 两两互异（verdict=supported）；跨任务收益需多会话测量，按 73- 号设计延后。类型化记忆图谱等 M2 结果出来再定型，不提前固化。</span></div>
-        <div class="sm-strategy"><b>第五步 · ExecPort + waitpoints<em>◐ 骨架+接缝落地 · waitpoints 0.2.0 / exec-port 0.1.0</em></b><span>事件进 waitpoint → 程序快层相关性检查（无 scope / 无匹配 = 默认拒绝带收据）→ 追加式事件账本 → 下一次 run 消费并标 acted（图③ 01/06 回指）；next_actions 增 delegation_event。ExecPort 把三执行面（inprocess 3.8 / bridge 3.12 / host_agent）登记为可注册接缝（<code>exec faces</code> 只读），新面可注册；「路由只经端口分派」仍 roadmap。不引入常驻进程，autopilot 单次委托语义不动。</span></div>
+        <div class="sm-strategy"><b>第五步 · ExecPort + waitpoints<em>◐ 骨架+接缝落地 · waitpoints 0.2.0 / exec-port 0.2.0</em></b><span>事件进 waitpoint → 程序快层相关性检查（无 scope / 无匹配 = 默认拒绝带收据）→ 追加式事件账本 → 下一次 run 消费并标 acted（图③ 01/06 回指）；next_actions 增 delegation_event。ExecPort 把三执行面（inprocess 3.8 / bridge 3.12 / host_agent）登记为可注册接缝（<code>exec faces</code> 只读），新面可注册；「路由只经端口分派」仍 roadmap。不引入常驻进程，autopilot 单次委托语义不动。</span></div>
         <div class="sm-strategy"><b>贯穿 · 接入面收尾<em>Zcode / Qoder / Codex</em></b><span>SKILL.md 第 0 步 = 先比 build fingerprint 再读结果（宿主里"测过"默认测的是历史快照）；接入矩阵随发行同步，产品仓自证 46 工具 ready + 零签名入口。</span></div>
       </div>
       <div class="sm-rows">
@@ -604,13 +402,13 @@
         <div class="sm-row"><span class="sm-key">四个问题</span><p><b>Q1</b> 指标收益与独立证据是否脱钩（优先预实验）· <b>Q2</b> 反馈何时真改变行动 · <b>Q3</b> 一次成功何时值得沉淀为经验 · <b>Q4</b> 自主循环是否越走越窄。</p></div>
         <div class="sm-row"><span class="sm-key">出处</span><p><a href="https://github.com/Yangxc0414/research-agent/blob/main/design/71-四图对照与解耦设计-判定总线与反馈环一等化.md">71-四图对照与解耦设计</a>（四图逐环节对照 + 可失败的验收）· <a href="https://github.com/Yangxc0414/research-agent/blob/main/design/73-M1M2收尾设计-单会话与多会话可选的反馈测量.md">73-M1/M2 收尾设计</a>（单会话/多会话可选）· 逐项实测读数见仓库 docs/fact-baseline.md。</p></div>
       </div>
-    </div>
-    <p class="fineprint">门禁与读法以上方 canonical 卡片为准；demo 阶段映射 G1=S3 · G2=S4 · S5b=S5c · G5=S16，各子页投影的标签均映射到此统一口径。</p>
-    <p class="fineprint flow-source">图来源：科研智能体策略论证（1110 可读性修订版）· 第 07 节。四张图是策略投影，不是实现地图；当前实现状态以功能地图为准，本站为静态镜像、无真实执行。</p>
+      </div>
+    </details>
+    <p class="fineprint flow-source">图源：scripts/build_demo_diagrams.py；静态镜像不执行科研。</p>
     <div class="flow-links">
       <a class="nav-cta" href="./innovation/">看七幕创新演示 ↗</a>
-      <a class="nav-cta" href="./app/">进 Agent 工作台 ↗</a>
-      <a class="nav-cta" href="./demo/#console">跑一次研究运行 ↗</a>
+      <a class="nav-cta" href="./app/">进入工作台 ↗</a>
+      <a class="nav-cta" href="./demo/">查看真实运行回放 ↗</a>
       <a class="nav-cta" href="./qoder/">客户端接入 ↗</a>
     </div>
   </section>
@@ -703,17 +501,17 @@
       <div class="vision-card"><b>SPEC 模块契约</b><p><b>含义</b>：每个子智能体先有 Markdown 契约（输入/输出/门禁/不变量）。<b>价值</b>：改一个模块不必理解全部代码；同学可据此做细粒度自进化而不破坏边界。</p></div>
       <div class="vision-card"><b>自动测试数</b><p><b>含义</b>：离线回归测试总量，随提交增长。<b>价值</b>：任何改动破坏证据链/门禁会立刻红，保证"可核验"不是口号。</p></div>
       <div class="vision-card"><b>人工门禁 G1/G2/S5b/G5</b><p><b>含义</b>：想法选择/设计批准/结果人签/闭包签署四个把关节点。<b>价值</b>：机器起草、人作判断；未签名的结论进不了导出，杜绝"AI 自己说了算"。</p></div>
-      <div class="vision-card"><b>0 外部 API · 0 效果数字</b><p><b>含义</b>：静态 demo 不联网、不引用外部效果数。<b>价值</b>：展示的是机制与证据结构，而非不可复现的营销数字；真实效果须由本地 run+EA+人签产生。</p></div>
+      <div class="vision-card"><b>0 次现场 API 调用 · 0 个本平台效果结论</b><p><b>含义</b>：静态 demo 不联网；页面中的外部研究读数逐项标注来源，不冒充本平台增益。<b>价值</b>：展示的是机制、证据结构与可复现案例，而不是不可复现的营销数字。</p></div>
     </div>
   </section>
 
   <section class="lp-section" id="boundary">
     <div class="lp-bound">
       <b>边界与诚实声明</b>
-      本公开站为静态镜像：无真实 LLM、实验执行、claim 签名或 runtime job；数值来自 CACHED 快照或 SIM 演示。人工门（G1/G2/claim/closure/export）只在本地 CLI。本仓库（research-agent）定位为早期 demo / 展示项目，智能体产品本体在 <a href="https://github.com/Yangxc0414/Wellspring-Agent">Wellspring-Agent</a>，开发一律以产品仓库定位为准。fixture 与模拟分数不得当作真实证据；不提供代写、伪造数据/引用、规避检测或自动投稿。AI 生成内容是草稿，科学决策与署名责任由作者/PI 保留。
+      静态镜像不执行 LLM、实验或签名；数值来自 CACHED/SIM。人工门只在本地 CLI，fixture 不当真实证据；不代写、不伪造、不自动投稿。AI 内容仅为草稿，科学责任由人承担。产品工作台见 <a href="https://github.com/Yangxc0414/Wellspring-Agent">Research Agent</a>。
     </div>
   </section>
 </main>
-<footer class="lp-foot">Research Agent · demo 展示镜像 · 智能体产品：<a href="https://github.com/Yangxc0414/Wellspring-Agent">Wellspring-Agent</a>（打开前端即工作台）</footer>
+<footer class="lp-foot">Research Agent · demo 展示镜像 · 智能体产品：<a href="https://github.com/Yangxc0414/Wellspring-Agent">Research Agent</a>（打开前端即工作台）</footer>
 </body>
 </html>

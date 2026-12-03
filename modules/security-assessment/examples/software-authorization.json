@@ -1,0 +1,11 @@
+{
+  "owner": "security-team",
+  "approved_by": "asset-owner",
+  "asset_ids": ["repo"],
+  "scope": "local synthetic acceptance only",
+  "valid_from": "2020-01-01T00:00:00Z",
+  "valid_until": "2100-01-01T00:00:00Z",
+  "allowed_categories": ["sast", "sca", "configuration_review", "synthetic_secret_scan"],
+  "data_classification": "synthetic",
+  "authorization_sha256": "c055821debdee7bc31e37c7dda3625a0096c6d4ff5a6d08529ad5c50df81cffd"
+}

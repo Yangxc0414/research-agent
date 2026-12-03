@@ -3,7 +3,7 @@ export type RuntimeSource = "fixture" | "real_corpus" | "local" | "openalex";
 export type RuntimeTaskType = "auto" | "literature_review" | "hypothesis_design" | "experiment_validation" | "full_research";
 export type RuntimeFlowMode = "review" | "strict";
 export type AccessMode = "read_only" | "ask" | "full";
-export type ContextTab = "brief" | "run" | "evidence" | "projects" | "evolution" | "eval";
+export type ContextTab = "brief" | "run" | "frame" | "evidence" | "projects" | "evolution" | "eval" | "ese" | "flow" | "local";
 export type SettingsSection =
   | "general"
   | "appearance"
@@ -17,6 +17,7 @@ export type SettingsSection =
   | "runtime"
   | "usage"
   | "lineage"
+  | "methodModel"
   | "archive"
   | "data"
   | "guide"
@@ -30,6 +31,7 @@ export interface WorkspaceFolder {
   files: number;
   bytes: number;
   importedAt: string;
+  source?: "files" | "handle";
 }
 
 export interface ContextAttachment {
@@ -110,7 +112,7 @@ export interface SkillDraft {
   origin?: string;
 }
 
-export type PermissionKind = "start_auto" | "step_auto" | "run_experiment" | "approve_candidate" | "approve_tool";
+export type PermissionKind = "start_auto" | "step_auto" | "run_experiment" | "approve_candidate" | "approve_tool" | "rerun_runtime";
 
 export interface PermissionRequest {
   id: string;
@@ -427,8 +429,11 @@ export interface EvidenceItem {
    * Where a "signed" claim state came from. A browser click must never be read as a
    * human signature, so demo previews and imported CLI artifacts are labelled at the
    * data level; absent means the legacy/CLI-backed state (read-only snapshot).
+   * "delegated" is an autopilot signature under a written policy — it produces a
+   * signature record but is NOT a human signature, and must never render as one.
    */
-  origin?: "cli" | "cli-import" | "demo";
+  origin?: "cli" | "cli-import" | "demo" | "delegated";
+  signatureVerified?: boolean;
 }
 
 export interface EvidencePackage {
@@ -458,6 +463,9 @@ export interface RunRecord {
   baseline: number | null;
   ea: string;
   status: string;
+  /** Optional provenance/scoping line shown next to the reading. Used to say
+   *  what the number does and does not support (e.g. pooled vs per-project). */
+  note?: string;
 }
 
 export interface AutomationPlanStage {
@@ -654,9 +662,18 @@ export type Card =
       id: string;
       dataset: string;
       seeds: number;
+      /** What was actually measured. This is the card's headline label, so a
+       *  repository-mining rate must not be rendered under a T80 heading. */
       metric: string;
       mean: number;
-      baseline: number;
+      /** null when the run has no single baseline (e.g. a comparison between
+       *  two commit classes); the card then omits DELTA instead of inventing one. */
+      baseline: number | null;
+      /** Unit suffix ("h" for T80 hours). Omitted for rates and R². */
+      unit?: string;
+      /** Provenance line. Defaults to the demo wording only when absent, so real
+       *  readings are never labelled "演示数据". */
+      note?: string;
       status: string;
       ea: string;
     }
@@ -692,7 +709,10 @@ export type Card =
       status: "queued" | "running" | "completed" | "failed";
       events: number;
       runId?: string;
+      methodId?: string;
       fixtureMode?: boolean;
+      frontierSelection?: FrontierSelectionReceipt;
+      frontierReview?: FrontierReviewReceipt;
       verdictBus?: {
         closure: {
           subject?: string;
@@ -731,8 +751,22 @@ export type Card =
         stage?: string | null;
         message: string;
         ts?: string;
+        data?: Record<string, unknown>;
       }>;
       gates?: Array<{ gate: string; status: string; reason: string }>;
+      article?: {
+        status: "on_target" | "under" | "over" | "estimated" | "skipped" | "disabled" | "error";
+        target_pages?: number;
+        pages?: number | null;
+        page_estimate?: number;
+        word_count?: number;
+        appendix_passes?: number;
+        docx?: string;
+        pdf?: string;
+        warnings?: string[];
+        reason?: string;
+        error?: string;
+      };
       evidencePackages?: EvidencePackage[];
       supportAudit?: {
         status?: string;
@@ -742,7 +776,8 @@ export type Card =
         path?: string;
       };
       warnings: string[];
-      artifacts: Array<{ path: string; size: number; kind: string; url: string }>;
+      artifacts: Array<{ path: string; size: number; kind: string; sha256?: string; url: string }>;
+      artifactErrors?: string[];
       error?: string;
       failure?: {
         schema_version?: string;
@@ -791,13 +826,85 @@ export type Card =
       result?: string;
     };
 
+export type HistoryOrigin = "teaching" | "recorded_run" | "live_run";
+
 export interface Message {
   id: string;
   role: MessageRole;
   at: string;
   text: string;
   card?: Card;
+  /** Flow stage this message belongs to (e.g. "S4"). Enables flow-node -> message jump. */
+  stage?: string;
+  /** Immutable provenance of the transcript entry. Older seeded entries may omit
+   *  this field and are classified from the task replay basis for display only. */
+  origin?: HistoryOrigin;
 }
+
+/**
+ * S1 literature annotation, transcribed from what a session's own artifacts and
+ * messages state (same data-layer discipline as replay.basis): the six-facet
+ * coverage is copied from the run's literature ledger statement, never inferred
+ * from keywords. Absent field = the session did not register facet coverage,
+ * and the ledger panel must say so instead of guessing.
+ */
+export interface LiteratureFacet {
+  id: "core" | "survey" | "method" | "evaluation" | "limitation" | "recent";
+  label: string;
+  covered: boolean;
+}
+
+export interface LiteratureAnnotation {
+  facets?: LiteratureFacet[];
+  /** Which artifact/message the facets were transcribed from. */
+  source?: string;
+}
+
+export interface FrontierReference {
+  candidateId: string;
+  planSha256: string;
+  fixture: boolean;
+  scope: string;
+  title: string;
+  problem: string;
+  method: string;
+  mechanism: string;
+  observation: string;
+  baselines: string[];
+  signalRefs: string[];
+  problemRef: string;
+  nearestRefs: string[];
+  planInput?: Record<string, unknown>;
+  blueprint?: Record<string, unknown>;
+  blueprintSha256?: string;
+  blueprintStatus?: string;
+}
+
+export interface FrontierSelectionReceipt {
+  candidate_id: string;
+  plan_sha256: string;
+  title: string;
+  method_id: string;
+  fixture_mode: boolean;
+  artifact: string;
+  blueprint_sha256?: string;
+  blueprint_status?: string;
+}
+
+export type FrontierReviewReceipt = {
+  status: "not_reached";
+  stopped_at: string;
+} | {
+  status: "found" | "no_additional" | "search_failed";
+  query: string;
+  source_scope: string[];
+  hit_count: number;
+  full_text_hits: number;
+  known_neighbours: number;
+  off_topic_sources?: number;
+  hits?: Array<{ title: string; url: string; full_text: boolean; fixture: boolean }>;
+  artifact: string;
+};
 
 export interface ResearchTask {
   id: string;
@@ -827,6 +934,28 @@ export interface ResearchTask {
   protocol: Protocol | null;
   protocolFrozen: boolean;
   run: RunRecord | null;
+  /**
+   * 这条任务声明的研究方法（modules/method-registry 的 method id）。RESEARCH
+   * FLOW 按它把「方法 → 组合接线 → 阶段顺序」投影出来；缺失时面板只能按会话
+   * 标签派生，且必须说明自己没有方法依据（design/169）。
+   */
+  methodId?: string;
+  /**
+   * Where a seeded session's numbers come from. Panels used to label every
+   * non-runtime task "演示数据", which understates a real replay and would let a
+   * fixture run borrow the credibility of a real one. Declared at the data level
+   * so each surface renders the same word.
+   */
+  replay?: {
+    basis: "real" | "fixture" | "demo";
+    source?: string;
+  };
+  /** S1 ledger annotation (six-facet coverage transcribed from artifacts). */
+  literature?: LiteratureAnnotation;
+  conversationDraft?: boolean;
+  draftResearchBrief?: string;
+  draftMethodId?: string;
+  frontierReferences?: FrontierReference[];
   runtime?: { source: RuntimeSource; runId?: string; appliedAt: string };
   runtimeLoop?: RuntimeLoop;
   autoPlan?: AutomationPlan | null;
@@ -881,9 +1010,42 @@ export interface SettingsOrigin {
   kind: "welcome" | "task";
   taskId: string;
   label: string;
+  lineageJobId?: string;
+}
+
+export type DemoStoryline = "teaching" | "real" | "ese";
+
+/** Gates that get a dedicated dialog. S5b/Q0 keep routing to the existing
+ * ClaimGateDialog, so the dialog id set is G1/G2/G5 only. */
+export type HumanGateDialogId = "G1" | "G2" | "G5";
+
+/**
+ * One-click full-flow demo player state. Lives on UIState only — it is NOT part
+ * of PersistedWorkspace, so a refresh always clears it and a demo can never be
+ * mistaken for persisted task state (same discipline as FlowDemo's in-memory
+ * 模拟人签).
+ */
+export interface DemoPlayerState {
+  storyline: DemoStoryline;
+  /** The seeded session whose transcript is replayed. */
+  taskId: string;
+  /** Messages revealed so far (transcript renders messages.slice(0, revealCount)). */
+  revealCount: number;
+  /** Stage tag of the most recently revealed staged message (null before S1). */
+  stageId: string | null;
+  /** Bumps whenever stageId changes, so highlight effects re-trigger. */
+  stageTick: number;
+  playing: boolean;
+  /** In-memory demo signature (teaching storyline only). Never touches the task. */
+  signed: boolean;
+  finished: boolean;
 }
 
 export interface UIState {
+  /** Non-null while the one-click demo player drives the conversation. */
+  demoPlayer: DemoPlayerState | null;
+  /** Human-gate dialog (G1/G2/G5) currently open; S5b routes to claimGateOpen. */
+  gateDialog: HumanGateDialogId | null;
   contextTab: ContextTab;
   search: string;
   expandedWorkspaces: Record<string, boolean>;
@@ -908,6 +1070,10 @@ export interface UIState {
   filesWorkspaceId: string;
   focusComposerTick: number;
   claimGateOpen: boolean;
+  /** Flow-node -> conversation jump. tick forces re-trigger on repeated clicks. */
+  focusStage: { id: string; tick: number } | null;
+  /** Human-turn -> conversation jump (BRIEF/panels quote the person's own words). */
+  focusMessage: { id: string; tick: number } | null;
 }
 
 export interface PersistedWorkspace {

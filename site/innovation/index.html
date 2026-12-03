@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Research Agent · 创新点演示</title>
+<title>创新点演示 · Research Agent</title>
 <meta name="description" content="Research Agent 创新点演示：SPEC 驱动模块、证据 span、AstraDraw SVG provenance、论文/基金待证据槽位；纯静态、无 API、fixture。" />
 <link rel="canonical" href="https://yangxc0414.github.io/research-agent/innovation/" />
 <meta name="theme-color" content="#0b1220" />
@@ -43,7 +43,7 @@
         <div class="hero-copy">
           <p class="eyebrow">EVIDENCE-CLOSED RESEARCH RUNTIME / 毕设创新点演示</p>
           <h1>不是把论文写长，<br/><span>而是让每个结论有出处。</span></h1>
-          <p class="lede">六个演示模块共享同一套 <b>SPEC / artifact / gate</b>：文献留下 span，实验设计只产草稿，图表留下 provenance，论文结果槽在 EA 到达前保持 pending。不是“全自动写完”，而是把科研过程做成可复核、可阻断、可维护的运行时。最新 64 种子预注册扩样把创新点收敛为<b>度量有效性</b>：raw 交互 4/4，AUC 交互 0/4，且三个环境的 AUC 上界低于 raw 效应量级——不把 event-count 产物写成效率或机制发现。</p>
+          <p class="lede">六个演示模块共享同一套 <b>SPEC / artifact / gate</b>：文献留下 span，实验设计只产草稿，图表留下 provenance，论文结果槽在 EA 到达前保持 pending。不是“全自动写完”，而是把科研过程做成可复核、可阻断、可维护的运行时。最新 64 种子预注册扩样把创新点收敛为<b>度量有效性</b>：raw 交互 4/4，AUC 交互 0/4，且三个环境的 AUC 上界低于 raw 效应量级——不把 event-count 产物写成效率或机制发现。 <a href="https://github.com/Yangxc0414/research-agent/blob/main/docs/fact-baseline.md">查看读数与口径</a></p>
           <div class="hero-actions">
             <button type="button" class="primary-btn" id="start-btn">开始 105 秒演示 <span aria-hidden="true">→</span></button>
             <a class="ghost-btn" href="#proof">看技术证据</a>
@@ -52,7 +52,7 @@
             <span><b id="fact-specs">6</b> 模块 SPEC</span>
             <span><b id="fact-tests">—</b> 自动测试</span>
             <span><b>0</b> API 调用</span>
-            <span><b>6</b> 幕演示</span>
+            <span><b>7</b> 幕演示</span>
             <span><b>MCP</b> Qoder 接入</span>
           </div>
         </div>
@@ -65,7 +65,7 @@
               <path d="M74 300 C160 300 170 215 245 215" />
               <path d="M300 190 C370 190 380 118 442 118" />
               <path d="M300 215 C370 215 380 300 442 300" />
-              <path class="dash" d="M300 202 C380 202 390 360 442 360" />
+              <path d="M300 202 C380 202 390 360 442 360" />
               <path d="M245 60 C245 90 245 120 245 150" />
             </svg>
             <span class="orbit-node n1"><i></i>文献</span>
@@ -82,26 +82,26 @@
             <div class="board-tag tag-a">SPEC VERSIONED</div>
             <div class="board-tag tag-b">SVG AUDITED</div>
           </div>
-          <div class="hero-caption"><span class="live-dot"></span>FIXTURE · 实线 = 前向 · 虚线 = 反馈回指（与主页主循环同一语义）</div>
+          <div class="hero-caption"><span class="live-dot"></span>FIXTURE · 实线 = 前向依赖；反馈回指见下方全景，不把装饰曲线当反馈机制</div>
         </div>
       </div>
-      <div class="scroll-cue"><span></span>往下看六个场景</div>
+      <div class="scroll-cue"><span></span>往下看七幕演示</div>
     </section>
 
     <section class="panorama" id="panorama">
       <div class="pano-wrap">
         <div class="pano-head">
-          <div><p class="eyebrow">RUNTIME AT A GLANCE / 证据闭合全景</p><h2>一条链，八个状态，七道门。</h2></div>
+          <div><p class="eyebrow">RUNTIME AT A GLANCE / 证据闭合全景</p><h2>一条链，八个状态，六道治理门。</h2></div>
           <p>从问题卡到导出包，每一步都留下 artifact 与哈希；门禁不过就停，不静默放行。下面的状态来自一次 fixture run，不是推测。</p>
         </div>
         <div class="pano-track" role="list">
-          <article class="pano-node is-done" role="listitem"><span class="pano-idx">01</span><b>问题卡</b><small>TaskSpec</small><i class="pano-gate auto">G0</i></article>
+          <article class="pano-node is-done" role="listitem"><span class="pano-idx">01</span><b>问题卡</b><small>TaskSpec</small></article>
           <span class="pano-edge" aria-hidden="true"></span>
           <article class="pano-node is-done" role="listitem"><span class="pano-idx">02</span><b>检索 · span</b><small>QueryPlan → Span</small><i class="pano-gate auto">Q0</i></article>
           <span class="pano-edge" aria-hidden="true"></span>
-          <article class="pano-node is-done" role="listitem"><span class="pano-idx">03</span><b>假设</b><small>3 candidates</small><i class="pano-gate human">G1</i></article>
+          <article class="pano-node is-current" role="listitem"><span class="pano-idx">03</span><b>假设</b><small>3 candidates · G1 待人工</small><i class="pano-gate human">G1</i></article>
           <span class="pano-edge" aria-hidden="true"></span>
-          <article class="pano-node is-done" role="listitem"><span class="pano-idx">04</span><b>设计</b><small>protocol · TaskSpec</small><i class="pano-gate human">G2</i></article>
+          <article class="pano-node is-current" role="listitem"><span class="pano-idx">04</span><b>设计</b><small>protocol · G2 待人工</small><i class="pano-gate human">G2</i></article>
           <span class="pano-edge" aria-hidden="true"></span>
           <article class="pano-node is-done" role="listitem"><span class="pano-idx">05</span><b>确证</b><small>verdict + EA</small></article>
           <span class="pano-edge" aria-hidden="true"></span>
@@ -111,7 +111,7 @@
           <span class="pano-edge is-block" aria-hidden="true"></span>
           <article class="pano-node is-blocked" role="listitem"><span class="pano-idx">08</span><b>导出</b><small>EB 包</small><i class="pano-gate human">G5</i></article>
         </div>
-        <p class="pano-feedback"><span aria-hidden="true">↩</span>溯源 / 失效传播：导出前检查上游变更 → 回确证复验。虚线一律回指更早阶段，而且必须改变下一步动作。</p>
+        <p class="pano-feedback"><span aria-hidden="true">↩</span>溯源 / 失效传播：导出前检查上游变更 → 形成复验回执或人工下一步，不自动重跑。反馈必须改变下一步动作，不能只写反思文本。</p>
         <div class="pano-status" id="pano-status">读取 fixture run…</div>
       </div>
     </section>
@@ -120,15 +120,15 @@
       <div class="section-intro">
         <div>
           <p class="eyebrow">THE 105-SECOND WALKTHROUGH</p>
-          <h2>把“创新点”变成七个可看见的状态。</h2>
+          <h2>把“创新点”变成七个可看见的状态：先问质量，再看机制。</h2>
         </div>
-        <p>不是流程图。每一幕都对应仓库里真实存在的 SPEC、artifact 或 audit；数字来自 fixture，不冒充实验结果。反馈环与主页主循环一致：T6b 证伪/反事实、信念修订/假设再激活、溯源/失效传播、同质化监测——反馈必须改变下一步行动，而非只写反思文本。</p>
+        <p>七幕分别对应 SPEC、artifact 与 audit；fixture 只演示机制，不冒充实验结果。</p>
       </div>
 
       <div class="stage-frame" id="stage">
         <div class="stage-top">
           <div class="stage-heading">
-            <span class="eyebrow">INNOVATION STAGE / <span id="stage-act-label">01 / 06</span></span>
+            <span class="eyebrow">INNOVATION STAGE / <span id="stage-act-label">01 / 07</span></span>
             <b id="stage-title">先写契约，再写代码。</b>
           </div>
           <div class="stage-controls" aria-label="演示控制">
@@ -155,11 +155,11 @@
     <section class="roadmap" id="roadmap">
       <div class="roadmap-head">
         <div><p class="eyebrow">ROADMAP / 从纵切到平台</p><h2>今天能演示的，和下一轮要补的。</h2></div>
-        <p>不把 roadmap 说成已完成。三段分开写：现在跑通的、下一轮要接的、目标态由谁负责。</p>
+        <p>已实现、待补齐与目标态分开标注。</p>
       </div>
       <div class="roadmap-grid">
-        <article class="roadmap-col is-now"><span class="mono">TODAY · M0 已跑通</span><h3>六模块 + 证据闭合</h3><ul><li>SPEC / artifact / gate 同构</li><li>span-only，摘要不进证据</li><li>结果槽 pending，G5 fail-closed</li><li>模块 / 事件链 / CLI / 前端快照的自动测试</li><li><a href="../rsi/">Harness² 自进化接缝</a>：R=4k/P=3k 账本、c1..c8、留出 1/1</li><li>最小证据闭合的 fixture 版（M0 · 策略①内核）：能签署路径已通，变更锁导出在 fixture 上成立</li></ul><em>fixture 纵切 · 确定性夹具 · 0 API</em></article>
-        <article class="roadmap-col is-next"><span class="mono">NEXT · M1–M2 待接</span><h3>真实检索 + EA 账本</h3><ul><li>OpenAlex 全文与句级 span</li><li>RunCapsule / EA / claim 人签</li><li>DeepSeek 基座 + 小数据集验证</li><li>论文投稿反馈与 Skill 提炼场景</li><li>把确定性执行器换成真实 agent 执行器（接缝已通，换执行不改判据）</li><li>M1 · 五类反馈对照（Q2 判定消费）→ M2 · 四存储策略（Q3）+ 失效传播探针（N4）</li></ul><em>本轮 roadmap · 未实测 · 每步验收可失败</em></article>
+        <article class="roadmap-col is-now"><span class="mono">TODAY · 当前已实现</span><h3>方法约束 + 证据闭合</h3><ul><li>阶段 × 方法注册表与可哈希执行上下文</li><li>真实检索、全文 span 与覆盖回执</li><li>本地 RunCapsule / EA；Claim 与 closure 仍须人签</li><li>S4/S5b 方法检查与支撑回执（advisory）</li><li><a href="../rsi/">Harness² 自进化接缝</a>：接口证据已通，当前留出集为 0 组</li><li>真实 ESE 回放已有 Capsule + EA，但未签 Claim</li></ul><em>真实运行回放 + fixture 纵切 · 边界分开标注</em></article>
+        <article class="roadmap-col is-next"><span class="mono">NEXT · 仍需补齐</span><h3>非统计方法闭环 + 真实排序</h3><ul><li>案例研究 / 调查 / 设计科学等证据的 Claim/Closure 通道</li><li>方法推导顺序真正驱动执行器，而不只是报告 order_mismatch</li><li>跨任务、多次重复的记忆与反馈收益测量</li><li>真实 agent 执行器替换确定性 Harness² demo</li><li>论文投稿反馈与 Skill 提炼场景</li><li>常驻触发、消息通知与独立外部监督</li></ul><em>roadmap · 未实测 · 每步验收可失败</em></article>
         <article class="roadmap-col is-target"><span class="mono">TARGET · 分工</span><h3>平台 + RSI 基础设施</h3><ul><li>平台：数据基础与自改进判据</li><li>基础设施：编排 / 回滚 / 细粒度反馈</li><li>评测：Token 预算与留出集</li><li>人签门始终留在平台</li></ul><em>与 RSI 基础设施对接</em></article>
       </div>
     </section>
@@ -168,7 +168,7 @@
       <div class="proof-head">
         <p class="eyebrow">WHY THIS IS DIFFERENT / 可检验的工程差异</p>
         <h2>不是“又一个写作 Agent”，<br/>而是把证据约束做成底座。</h2>
-        <p>下面每一条都能在代码、SPEC 或测试里找到对应物；没有效果数字，也不宣称通用能力。</p>
+        <p>每条差异都有代码、SPEC 或测试对应物。</p>
       </div>
       <div class="proof-grid">
         <article class="proof-card"><span class="mono">01 / SPEC</span><h3>模块先有契约</h3><p>每个演示模块各有一份 SPEC.md；CLI 只做最小更新，改一个模块不必理解全部代码。</p><div class="proof-foot"><span id="proof-spec-foot">6 SPEC · 版本化</span> <span>→</span></div></article>
@@ -187,7 +187,6 @@
         <summary>技术证据与边界（点击展开；这段含较多内部术语）</summary>
         <p class="proof-note">边界：当前是 fixture + CC-BY 论文正文 probe 的纵切；没有真实检索 API、用户研究或论文效果。H1–H4 仍是待验证假设。受治理 RSI 控制面（StepLedger / pending / lease / MetaTracker）已实现；S1 compare 选中 MiniLM+budget3 并回灌 pipeline；S5 iris 选 seeds3、breast_cancer 选 seeds2，均被 run 消费并通过新协议 sealed 复核；pipeline 用 S5 lease 跑真实 run，产出 EA + claim draft，人签 claim 后才把 paper.result.primary 标为 bound_claim；ChemLab 真实反应数据做受控 baseline（Ridge R²0.193 vs mean −0.048），人签 claim + 数据图后绑定；protocol 冻结 + 数据图 + 4 条 DataCite 元数据后 closure 11/11 ready，人签 export manifest（submission=false）（协议验证，非新发现）。本地 Qwen2.5-0.5B 的 3-prompt 审计 1/3 eligible。**仍无可靠开放式 proposer、peer-review benchmark、真实研究实验，不宣称 RSI**；详见仓库内 <b>24- 工程反思</b> 与 <b>25- 受治理的 RSI</b>。</p>
       </details>
-      <p class="proof-note">一句话：本页用固定样本演示「证据封存 → 人签 claim → 闭合检查」的链路；H1–H4 仍是待验证假设，页面明确不宣称已具备开放式自改进能力。</p>
     </section>
   </main>
 

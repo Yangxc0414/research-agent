@@ -103,6 +103,8 @@
   .bound{border:1px solid #fde68a;background:#fffdf5;border-radius:12px;padding:15px 18px;font-size:12.5px;line-height:1.8;color:#6b5010}
   .bound b{display:block;margin-bottom:5px;color:#7c2d12}
   .src{margin:12px 0 0;font-size:11px;line-height:1.7;color:var(--muted)}
+  details.rsi-details{margin-top:12px}
+  details.rsi-details summary{cursor:pointer;color:#2563eb;font-weight:700}
   .src code{font-family:var(--mono);font-size:10.5px;background:#eef3fb;border:1px solid #dde6f4;border-radius:4px;padding:0 4px}
 
 
@@ -144,7 +146,7 @@
 </style>
 </head>
 <body data-dl-page="rsi">
-<div class="sp-top"><a class="sp-home" href="../">← 返回主页</a><span class="sp-chip">自进化接缝 · 真实运行产物</span><nav class="sp-sib"><a href="../demo/">运行</a><a href="../innovation/">创新</a><a href="../app/">工作台</a><a href="../qoder/">接入</a></nav></div>
+<div class="sp-top"><a class="sp-home" href="../">← 返回主页</a><span class="sp-chip">自进化接缝 · simulation=true</span><nav class="sp-sib"><a href="../demo/">运行</a><a href="../innovation/">创新</a><a href="../app/">工作台</a><a href="../qoder/">接入</a></nav></div>
 
 <header class="rsi-hero">
   <div class="wrap">
@@ -152,7 +154,7 @@
       <div>
         <p class="eyebrow">SELF-EVOLUTION / SEAM</p>
         <h1>递归改进的执行交给 Harness²，<br/>平台只留下<em>判据、台账与人签</em>。</h1>
-        <p class="lede">本页不是又一套自进化循环。平台把候选任务包交给 Harness² 的 Propose–Probe–Compose，收回的是一份<code>harness2-run-0.1</code> 产物：预算恒等式、被采纳的组件改动、经验条目与留出检查。平台只做三件事——提供数据基础、把产物映射成受治理的候选、在门下等人签字。</p>
+        <p class="lede">Harness² 负责执行；平台只做候选映射、准入台账与人签。当前产物为确定性演练，不是能力增益证据。</p>
       </div>
       <div class="tiles" id="hero-tiles">
         <div class="tile"><span>递归预算 R / P</span><b>—</b><em>R = 4k · P = 3k</em></div>
@@ -205,11 +207,11 @@
         <path d="M690 105 L750 105" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
         <text x="694" y="96" font-size="9.5" fill="#5f6d80">一次运行</text>
 
-        <path d="M1040 182 L1040 212 L60 212 L60 186" fill="none" stroke="#6d28d9" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arV)"/>
-        <text x="560" y="236" font-size="10.5" fill="#6d28d9" text-anchor="middle">产物回指：采纳的组件 → Candidate（pending）→ 治理门 → 人签 → 租约</text>
+        <path d="M1040 182 L1040 212 L60 212 L60 186" fill="none" stroke="#0f766e" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arV)"/>
+        <text x="560" y="236" font-size="10.5" fill="#0f766e" text-anchor="middle">产物回指：采纳的组件 → Candidate（pending）→ 治理门 → 人签 → 租约</text>
         <text x="560" y="256" font-size="9.5" fill="#5f6d80" text-anchor="middle">没过门的候选留在 pending_human，不生效；租约回到下一轮任务被消费</text>
       </svg>
-      <p class="src">这张图标的是职责边界，不是实现地图：左侧全部已在本仓库实现（<code>modules/rsi</code>），中间是外部依赖（<code>harness2-main</code>），右侧是两边唯一允许交换的格式。</p>
+      <p class="src">左侧为平台治理，中间为 Harness²，右侧为唯一交换格式。</p>
     </div>
   </section>
 
@@ -217,7 +219,7 @@
     <div class="wrap">
       <div class="sec-head">
         <div><p class="eyebrow">01 / RUN</p><h2>这一次实际跑了什么</h2></div>
-        <p>数字全部来自 <code>runtime_data/harness2/latest.json</code>，页面不写死任何结果。没有产物时下方直接显示为空，不补默认值。</p>
+        <p>读数来自 <code>data/harness2.json</code>；无产物显示空态。</p>
       </div>
       <div id="run-body"><div class="r-empty">正在读取产物…</div></div>
     </div>
@@ -243,7 +245,7 @@
         </div>
       </div>
       <div id="gen-warn"></div>
-      <p class="src">这里记录的是“哪版代码 + 哪版 harness 产出了哪份证据”，不是“越跑越强”。回退与复验是人的动作，台账只负责让它可追溯。</p>
+      <p class="src">世代账本只保证可追溯，不证明“越跑越强”。</p>
     </div>
   </section>
 
@@ -272,21 +274,21 @@
     <div class="wrap">
       <div class="sec-head">
         <div><p class="eyebrow">05 / GOVERNANCE</p><h2>产物怎么变成一条待签记录</h2></div>
-        <p>右侧清单是本次运行的机器自检；左侧是它在平台里必须走完的路。任何一步缺失，episode 停在 <code>pending_human</code>。</p>
+        <p>缺任一步，episode 停在 <code>pending_human</code>。</p>
       </div>
       <div class="gov">
         <div class="panel">
           <h3>从产物到租约</h3>
-          <p class="sub">候选只写台账，不写代码；真正生效要等下一次运行消费租约。</p>
+          <p class="sub">候选先入台账，生效需人签与租约。</p>
           <ol class="seam-flow">
-            <li class="auto" data-n="1"><b>归一化</b><span>schema / 预算恒等式 / 任务状态 / 经验证据，任一不满足即拒绝入库</span></li>
-            <li data-n="2"><b>映射候选</b><span>按组件去重 → Candidate(kind, target, patch)；不可变面命中则 blocked</span></li>
-            <li class="human" data-n="3"><b>dry-run + public</b><span>改进分片的回执；没有它不算测过</span></li>
-            <li class="human" data-n="4"><b>hidden / 留出集</b><span>提案者没见过的任务；缺这一项就不能声称泛化</span></li>
-            <li class="human" data-n="5"><b>具名人签 + scope</b><span>人只在门禁与验收交互，签的是准入理由，不是代码</span></li>
-            <li class="auto" data-n="6"><b>租约与撤销</b><span>到期失效；上游变更会传播失效并回指复验</span></li>
+            <li class="auto" data-n="1"><b>归一化</b><span>schema、预算、状态与证据校验</span></li>
+            <li data-n="2"><b>映射候选</b><span>组件去重；不可变面拒绝</span></li>
+            <li class="auto" data-n="3"><b>dry-run + public</b><span>必须留回执</span></li>
+            <li class="auto" data-n="4"><b>hidden</b><span>独立留出任务</span></li>
+            <li class="human" data-n="5"><b>具名人签</b><span>准入理由与 scope</span></li>
+            <li class="auto" data-n="6"><b>租约 / 撤销</b><span>到期或回归自动停用</span></li>
           </ol>
-          <p class="src" style="margin-top:14px">对应命令：<code>python -m research_agent.cli rsi harness2 run</code> → <code>... record</code> → <code>... admit</code>（admit 需要 public/hidden 回执、dry-run、具名人）。页面只读产物，不提供任何签核按钮。</p>
+          <details class="rsi-details"><summary>命令与签核边界</summary><p class="src"><code>rsi harness2 run</code> → <code>record</code> → <code>admit</code>；页面只读，不提供签核。</p></details>
         </div>
         <div class="panel">
           <h3>本次运行的自检</h3>
@@ -315,7 +317,7 @@
         </tbody>
       </table>
       </div>
-      <p class="src">本轮实测：probe 通过（3.12.10，来源 <code>py -3.12</code>）；run 3/3 任务、R=48/48、P=36/36、10/10 自检；record 写入 1 条 pending、0 租约；HTTP 200；story 警告存在。</p>
+      <p class="src" id="harness2-interface-readout">正在从 harness2.json 读取本次接口读数…</p>
     </div>
   </section>
 
@@ -323,14 +325,13 @@
     <div class="wrap">
       <div class="sec-head">
         <div><p class="eyebrow">07 / BOUNDARY</p><h2>这条证据能证明什么</h2></div>
-        <p>把"接口通了"和"能力涨了"分开写，是这个项目唯一不能让步的地方。</p>
+        <p>接口证据不等于能力证据。</p>
       </div>
       <div class="bound">
         <b>确定性执行 = 接口证据，不是能力证据。</b>
         本轮的执行器与提案者都是确定性脚本（<code>deterministic-science-fixture</code>），所以产物强制标 <code>simulation=true</code>、<code>claim_eligible=false</code>，台账里也不会出现 capability claim。它证明的是：任务包能被 Harness² 消费、预算恒等式成立、采纳树能被映射成受治理的候选、留出检查能跑通。它<strong>不</strong>证明科研能力提升。
       </div>
-      <p class="src">下一步（未实现，写在这里而不是写成已支持）：把确定性执行器换成 DeepSeek 基座上的真实 agent 执行器，接一个真实科研任务包（论文投稿反馈处理 / Skill 提炼），再跑同样的 k 与留出集；那时才允许讨论增益，且仍需 hidden + 人签。</p>
-      <p class="src">数据出处：<code>runtime_data/harness2/latest.json</code>（运行产物）· <code>runtime_data/harness2/story.json</code>（本页读取的投影）· <code>research_agent/rsi_harness2.py</code>（映射与校验）· <code>scripts/harness2_run.py</code>（3.12 运行桥）· <code>harness2-main/</code>（上游，Apache-2.0）。</p>
+      <details class="rsi-details"><summary>下一步与数据来源</summary><p class="src">下一步：真实 agent 执行器 + 科研任务包 + hidden/人签。来源：<code>data/harness2.json</code>、<code>rsi_harness2.py</code>、<code>harness2-main/</code>。</p></details>
     </div>
   </section>
 
@@ -338,26 +339,23 @@
     <div class="wrap">
       <div class="sec-head">
         <div><p class="eyebrow">08 / PLATFORM CONTROL PLANE</p><h2>平台自身的自改进：判定先入总线，环再消费总线</h2></div>
-        <p>Harness² 进化 agent；平台用同一套纪律进化自己：判定入总线、环消费总线、准入默认拒绝、升级人签。一个总线 + 四个端口，逐项可开关、可测量。</p>
+        <p>平台自改进也走判定、反馈、默认拒绝与人签。</p>
       </div>
       <div class="gov">
         <div class="panel">
           <h3>一个总线 + 四个端口（71 号设计文档）</h3>
-          <p class="sub">关闭全部环 = 与今日行为逐字节一致；任一环单独开 = 判定真实改变下一步动作。</p>
+          <p class="sub">3 环改变生成，2 环产生回执或提案。</p>
           <ol class="seam-flow">
-            <li class="auto" data-n="1"><b>判定总线 · verdict-ledger 0.1.0</b><span>判定从单点生产者重算入账；快照漂移成一等行；消费者只读，缺失 fail-closed。research_status 的 capsule 摘要已改读时重算（快照只留历史与 runtime META）</span></li>
-            <li class="auto" data-n="2"><b>FeedbackPort · feedback 0.6.0</b><span>4/4 环改变下一步动作；约束类型化（constraint_kind + payload，文本仅供人读），旧账本消费边缘一次性推断；消费侧重算来源 sha256，stale 默认拒绝；idea.json 写 provenance</span></li>
-            <li class="auto" data-n="3"><b>MemoryWritePort · memory-port 0.1.0</b><span>四准入策略可插拔；严格度对照两两互异（4/4→2/4→1/4→0/4）；跨任务收益待多会话测量</span></li>
-            <li class="auto" data-n="4"><b>委托骨架 · waitpoints 0.2.0</b><span>事件 → 程序快层相关性检查（默认拒绝）→ 事件账本 → 下一次 run 消费并标 acted；无常驻进程</span></li>
-            <li class="auto" data-n="5"><b>ExecPort · exec-port 0.1.0</b><span>三执行面（inprocess 3.8 / bridge 3.12 / host_agent）已登记为可注册接缝，<code>exec faces</code> 只读投影；新面可注册、未知 kind 拒绝。「路由只经端口分派」仍是 roadmap，现有 dispatch 不变</span></li>
+            <li class="auto" data-n="1"><b>判定总线</b><span>只读重算；快照漂移可见</span></li>
+            <li class="auto" data-n="2"><b>FeedbackPort</b><span>类型化约束；stale 拒绝</span></li>
+            <li class="auto" data-n="3"><b>MemoryWritePort</b><span>四策略准入；收益未测</span></li>
+            <li class="auto" data-n="4"><b>Waitpoints</b><span>事件账本；下一次 run 消费</span></li>
+            <li class="auto" data-n="5"><b>ExecPort</b><span>三执行面；统一分派仍 roadmap</span></li>
           </ol>
         </div>
         <div class="panel">
-          <h3>对第一次看的人意味着什么</h3>
-          <p class="sub">自改进不是「模型自己改自己」。</p>
-          <div class="bound">
-            每次改进先变成<b>判定</b>（测没测过、退没退化、上游变没变），判定入总线，环把判定变成下一步动作，动作再被默认拒绝与人工门禁约束。平台能证明的是「接口通了、判定被消费、失效会传播」；<strong>不</strong>证明「能力涨了」——后者要 hidden 留出集与人签，与上一节同口径。
-          </div>
+          <h3>一句话</h3>
+          <div class="bound">判定先入账，反馈再行动；接口接通不代表能力提升。</div>
           <p class="src">实测锚：tests/test_verdict_ledger · tests/test_feedback · tests/test_pipeline（FeedbackLoopWiringTest）· scripts/m1_feedback_sensitivity.py（verdict=supported）· scripts/m2_memory_strategies.py。逐项读数见 docs/fact-baseline.md。</p>
         </div>
       </div>
@@ -388,19 +386,30 @@
 
   function el(id) { return document.getElementById(id); }
 
+  function adoptedComponentCount(story) {
+    var seen = new Set();
+    (story.adopted || []).forEach(function (item) {
+      (item.changes || []).forEach(function (change) {
+        seen.add((change.path || "") + "\n" + (change.diff || ""));
+      });
+    });
+    return seen.size;
+  }
+
   function paintTiles(story) {
     var budget = story.budget || {};
     var identity = budget.R === budget.expected_R && budget.P === budget.expected_P;
-    var adopted = (story.adopted || []).length;
+    var adopted = adoptedComponentCount(story);
     var held = story.held_out || {};
+    var simulation = Boolean(story.classification && story.classification.simulation);
     var tiles = [
       ["递归预算 R / P", budget.R + " / " + budget.expected_R, "P " + budget.P + " / " + budget.expected_P, identity ? "ok" : "warn"],
       ["已采纳改动", String(adopted), "去重后的组件", adopted ? "ok" : "warn"],
       ["留出验证", held.n ? held.passed + " / " + held.n : "—", held.n ? "base " + (held.base_passed || 0) + " / " + held.n : "无留出集", held.n && held.passed === held.n ? "ok" : "warn"],
-      ["契约一致性", story.checklist_ok ? "PASS" : "FAIL", (story.checklist || []).length + " 项自检", story.checklist_ok ? "ok" : "warn"]
+      ["契约一致性", story.checklist_ok ? (simulation ? "演练 PASS" : "PASS") : "FAIL", (story.checklist || []).length + " 项自检", story.checklist_ok ? "ok" : "warn"]
     ];
     el("hero-tiles").innerHTML = tiles.map(function (t) {
-      return '<div class="tile ' + t[3] + '"><span>' + esc(t[0]) + "</span><b>" + esc(t[1]) + "</b><em>" + esc(t[2]) + "</em></div>";
+      return '<div class="tile ' + t[3] + '"><span>' + (simulation ? "演练 · " : "") + esc(t[0]) + "</span><b>" + esc(t[1]) + "</b><em>" + esc(t[2]) + "</em></div>";
     }).join("");
   }
 
@@ -414,8 +423,16 @@
       ["ADAPTER", run.adapter || "—", run.executor || ""],
       ["k / MODE", "k=" + (run.k || 0), (run.modes || []).join(" + ") || "—"],
       ["WALL", (run.wall_s || 0) + " s", "platform " + String(story.platform_fingerprint || "—").slice(0, 8) + "…"],
+      ["GENERATED", story.generated_at || "—", story.classification && story.classification.simulation ? "simulation=true" : "recorded run"],
       ["TASKS", tasks.filter(function (t) { return t.status === "ok"; }).length + " / " + tasks.length, "留出 " + (held.n ? held.passed + "/" + held.n : "—")]
     ];
+    var readout = el("harness2-interface-readout");
+    if (readout) {
+      readout.textContent = "本次接口读数：" + tasks.filter(function (t) { return t.status === "ok"; }).length + "/" + tasks.length +
+        " 任务，R=" + budget.R + "/" + budget.expected_R + "，P=" + budget.P + "/" + budget.expected_P +
+        "，" + adoptedComponentCount(story) + " 个去重采纳组件，" + (story.checklist || []).filter(function (c) { return c.ok; }).length +
+        "/" + (story.checklist || []).length + " 项自检；留出集 " + (held.n || 0) + " 组。来源：harness2.json。";
+    }
     var rows = tasks.map(function (t) {
       return "<tr><td><b>" + esc(t.task_id) + "</b></td><td>" + esc(t.domain || "") + '</td><td><span class="r-pill ' + (t.status === "ok" ? "ok" : "warn") + '">' + esc(t.status) + "</span></td></tr>";
     }).join("");
@@ -451,10 +468,14 @@
       var cls = line.indexOf("+++") === 0 || line.indexOf("---") === 0 || line.indexOf("@@") === 0 ? "meta" : (line.charAt(0) === "+" ? "add" : (line.charAt(0) === "-" ? "del" : ""));
       return '<span class="' + cls + '">' + esc(line) + "</span>";
     }).join("\n");
-    var seen = adopted.length;
+    var unique = new Set(adopted.map(function (item) {
+      return String(item.adopted_sha256 || "") + "|" + String((item.changes || [])[0] || {}).path;
+    }));
+    var generated = story.generated_at ? new Date(story.generated_at).toLocaleString() : "未记录";
     el("adopted-body").innerHTML =
-      '<div class="diff"><div class="diff-head"><span>' + esc(change.path || "") + "</span><em>sessions " + seen + " 次采纳 · 去重后 1 条候选 · tree " + esc(String(first.adopted_sha256 || "").slice(0, 12)) + "…</em></div><pre>" + lines + "</pre></div>" +
-      '<p class="src">这条改动来自 <code>scripts/coverage.py</code>：基础 harness 用 span id 的全局集合判断支撑，于是引用了别人的 span 的 claim 也算"有证据"。改进后的脚本按 (claim_id, span_id) 连接并校验偏移。注意这只是夹具任务，不是科研结论。</p>';
+      '<div class="diff"><div class="diff-head"><span>' + esc(change.path || "未记录路径") + "</span><em>sessions " + adopted.length + " 次采纳 · 去重后 " + unique.size + " 条候选 · tree " + esc(String(first.adopted_sha256 || "").slice(0, 12)) + "…</em></div><pre>" + lines + "</pre></div>" +
+      '<p class="src">' + esc(first.lesson || first.notes || "该条目没有额外说明。") + ' 来源：' + esc(first.task_id || "未知任务") + " / " + esc(first.mode || "未知模式") + "；产物生成时间 " + esc(generated) + "。" +
+      (story.classification && story.classification.simulation ? " 这是确定性夹具，只验证治理接缝，不是科研能力结论。" : "") + "</p>";
   }
 
   function paintChecks(story) {

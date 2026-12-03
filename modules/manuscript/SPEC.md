@@ -2,7 +2,7 @@
 id: manuscript
 name: 中文投稿工作稿与审计
 stage: S8–S12
-version: 0.9.4
+version: 0.9.8
 status: pilot
 owner: research-agent
 inputs:
@@ -98,6 +98,10 @@ invariants:
 
 ## Changelog
 
+- 2026-12-01 · v0.9.8 · status=pilot · 收敛算法修正"附录超页不回头"：v0.9.7 只在"初始页数 < 目标"分支里做放大调整，加附录后若反而超页（真实 run 出现 5 页 → 附录 → 7 页）就直接报 `over` 不再收紧。改为附录后统一一次偏差修正，按内容当前所处方向（< 目标放大 / > 目标收紧）走排版阶梯，取第一个命中目标的设置；附录分支不再自带独立的超页盲区。排版阶梯扩到 6 档（最紧 9.5pt/1.20/2.0cm），并新增 `PAGE_CAPACITY` 实测容量用于估算。补"收敛矩阵"测试（5/6/7/9/12 节）固定直接命中 / 仅附录 / 附录+放大 / 附录超页收紧 / 长稿收紧五条路径全部落在 6 页；`article-export.json` 的 `target_pages` 不再被中间渲染的 `target_pages=0` 覆盖。
+- 2026-12-01 · v0.9.7 · status=pilot · 交付导出进入 run 链路：每次非 fixture 的 runtime run 结束后，`JobManager._export_article` 自动对 `manuscript.md` 调 `export_for_job(target_pages=目标页数)`，产出 `article.docx` / `article.pdf` / `article-export.json`，并把 `article` 回执写进 run 结果与前端「成稿 · ARTICLE」面板。页数收敛分两级、都只用真实内容：① 页数不足时追加由本次 run 产物生成的附录 A（检索溯源表 + Q0 状态 + 复现命令）与附录 B（产物索引 + SHA256 前缀），最多 2 次；② 仍不足或超页时按固定排版阶梯（10.0pt/1.25/2.2cm … 12.0pt/1.60/2.6cm）调整字号、行距、页边距并重新测量，阶梯内取第一个命中目标页数的设置。**不编造句子、不截断正文**；`article-export.json` 记录 `appendix_passes`、`layout_passes`、`typography` 与最终 `status`（`on_target`/`under`/`over`/`estimated`/`skipped`），`under`/`over` 一律写 warning。fixture run 不导出（手稿是流程演示）；导出失败只记 `status=error`，不让 run 失败，也不改 gate/Claim/EA。`article_pages=0` 可关闭。
+- 2026-11-30 · v0.9.6 · status=pilot · 交付导出：新增 `research_agent/article_export.py` 与 CLI `article export --draft manuscript.md --out <dir> --pages 6`。把已完成手稿按 A4/10.5pt/1.35 行距/2.4cm 页边距渲染为 DOCX（标题/章节/表格/列表/引用块 + 页码），有 LibreOffice 时转 PDF 并用 PyMuPDF 读实际页数；与目标页数偏差 ≥1 页时写 warning。只排版既有文本，不新增内容/数字/引用；不产 Claim/EA/gate/signature。
+- 2026-11-18 · v0.9.5 · status=pilot · 评审模型解析失败时带上网关绑定为何不可用的原因（例如缺 AUTODL_API_KEY），不再只报 requires DEEPSEEK_API_KEY
 - 2026-11-02 · v0.9.4 · status=pilot · v0.9.4 renders the keyword label separator in the paper's own language: an English-language draft now reads **Keywords:** while the Chinese draft keeps **关键词：**. The colon was the one constant left in a statement that already switched its label and its list separator by language, so English drafts carried full-width CJK punctuation. The first cut of this change dropped the closing bold markers and every generated draft lost its bold on that line; the manuscript test caught it, which is the same lesson as the session's other print-the-real-output rules. Detection lists were deliberately left alone: DESIGN_STATEMENT_MARKERS keeps both ASCII and full-width variants on purpose, because a Chinese-only list once let an English boundary sentence pass as an unsupported claim.
 - 2026-11-01 · v0.9.3 · status=pilot · Provenance adds the third sourcing outcome: a draft decimal rendered with MORE decimals than the artifact stores is reported in decimals_over_precision with a warning, because the paper then implies precision the evidence does not carry. Found on the metric-validity draft: the breast_cancer AUC interval lower bound is written as -0.033070 while study-design-metric-validity.json stores -0.03307. Sign is strict and matches inside the draft folder are rejected, so rounding never becomes self-citation.
 - 2026-11-01 · v0.9.2 · status=pilot · Provenance adds a rounding tier: a draft value whose literal differs from the artifact by rendering precision is reported as decimals_rounded_match with both forms, the source file and the digit counts, provided the match lies outside the draft own folder. Without it, -0.033070 in the metric-validity draft was flagged as existing only inside the paper folder, when study-design-metric-validity.json actually stores -0.03307 at five decimals. Sign is kept strict, self-copies are rejected as matches, and the warning still says the rendering precision is a human call.

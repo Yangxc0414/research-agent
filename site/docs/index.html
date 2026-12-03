@@ -7,6 +7,9 @@
 <meta name="description" content="Research Agent 公开站随包发布的设计文档索引；原始 Markdown，静态镜像，无真实执行。" />
 <link rel="canonical" href="https://yangxc0414.github.io/research-agent/docs/" />
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="../assets/demo-shell.css" />
+<link rel="stylesheet" href="../assets/demo-legibility.css" />
+<script src="../assets/demo-legibility.js" defer></script>
 <style>
 :root{--bg:#f8fbff;--ink:#0f172a;--muted:#5b6472;--line:#e4e9f2;--blue:#2563eb;--teal:#0f766e}
 *{box-sizing:border-box}
@@ -38,14 +41,8 @@ h1{font-size:34px;letter-spacing:-.03em;margin:0 0 12px}
 </style>
 </head>
 <body>
-<header class="top">
-  <div><a class="brand" href="../">RESEARCH AGENT <small>· DOCS</small></a></div>
-  <nav class="nav" aria-label="站点导航">
-    <a href="../">主页</a><a href="../app/">工作台</a><a href="../demo/">运行回放</a><a href="../innovation/">创新演示</a><a href="../qoder/">接入</a>
-  </nav>
-  <a class="home" href="../">← 返回主页</a>
-</header>
-<main>
+<div class="sp-top"><a class="sp-home" href="../">← 返回主页</a><span class="sp-chip">设计文档 · 静态镜像 · 原文只读</span><nav class="sp-sib" aria-label="站点导航"></nav></div>
+<main data-dl-page="docs">
   <p class="eyebrow">DOCUMENTATION / 随站发布的原文</p>
   <h1>文档索引</h1>
   <p class="lede">下面是随 GitHub Pages 一同发布的原始设计文档。它们是 Markdown 原文，浏览器直接打开即可阅读；构建时由 <code>scripts/build-site.mjs</code> 从仓库根目录复制，不要在 <code>site/docs/</code> 里直接编辑。</p>
@@ -56,12 +53,14 @@ h1{font-size:34px;letter-spacing:-.03em;margin:0 0 12px}
     <a class="card" href="17-上层微服务架构.md"><em>17-上层微服务架构.md</em><b>上层微服务架构</b><span>基于 Skill 契约的服务分层、端口与模块边界。</span></a>
     <a class="card" href="18-GitHub Pages部署与多智能体Skill设计.md"><em>18-…-GitHub Pages部署…md</em><b>Pages 部署与多智能体 Skill</b><span>静态站点部署路径与多智能体 Skill 设计。</span></a>
     <a class="card" href="71-四图对照与解耦设计.md"><em>71-四图对照与解耦设计.md</em><b>判定总线与反馈环一等化</b><span>四图逐环节对照、交付卫生实录与「一个总线 + 四个端口」解耦设计（2026-11-10）。</span></a>
+    <a class="card" href="ese-figure.md"><em>ese-figure.md</em><b>ESE 语义原型与图示生成</b><span>主页双循环示意图的生成脚本说明，以及原型中明确标注的示意数值与证据边界。</span></a>
+    <a class="card" href="oss-skills.md"><em>oss-skills.md</em><b>外部 Skill 快照与策展边界</b><span>本地保留的外部 Skill 文档索引；未随 Pages 发布的细粒度条目统一链接到这里。</span></a>
   </div>
 </main>
 <div class="convention">
   <b>读图约定（与主页及所有子页共用）：</b>实线 = 研究过程前向；虚线 = 反馈环，一律回指更早阶段且必须改变下一步动作；红 = 人工门，青 = 自动门（默认拒绝）。<br/>
   canonical 门禁：<code>G1 想法选择 = S3</code> · <code>G2 设计批准 = S4</code> · <code>S5b 结果人签 = S5c</code> · <code>G5 闭包签署 = S16</code>；升级人签、降级自动，四个门不可由模型代签。
 </div>
-<footer class="foot">Research Agent · 各子页是同一系统的投影：实线 = 前向 · 虚线 = 反馈（回指更早阶段且改变下一步动作） · 红 = 人工门 · 青 = 自动门（默认拒绝）<br/>canonical 门禁：G1 想法=S3 / G2 设计=S4 / S5b 结果人签=S5c / G5 闭包=S16；真实执行 / 模型 / 签署只在本地 CLI / runtime</footer>
+<footer class="sp-foot">Research Agent · 各子页是同一系统的投影：实线 = 前向 · 虚线 = 反馈（回指更早阶段且改变下一步动作） · 红 = 人工门 · 青 = 自动门（默认拒绝）<br/>canonical 门禁：G1 想法=S3 / G2 设计=S4 / S5b 结果人签=S5c / G5 闭包=S16；真实执行 / 模型 / 签署只在本地 CLI / runtime</footer>
 </body>
 </html>

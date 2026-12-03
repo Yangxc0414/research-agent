@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="用一次 Python 测试演化案例，体验 AutoResearch 从前沿信号到候选组合和写作骨架的四空间流程。">
+  <title>AutoResearch 四空间选题演练</title>
+  <link rel="stylesheet" href="../../assets/subpage.css">
+  <link rel="stylesheet" href="../../assets/demo-shell.css">
+  <link rel="stylesheet" href="../../assets/demo-legibility.css">
+  <link rel="stylesheet" href="./walkthrough.css">
+  <script src="../../assets/demo-legibility.js" defer></script>
+</head>
+<body class="walkthrough">
+  <a class="skip" href="#main">跳到演练正文</a>
+  <div class="sp-top"><a class="sp-home" href="../../">← 返回主页</a><span class="sp-chip">AutoResearch · 固定样本 · 非真实运行</span><nav class="sp-sib" aria-label="站点导航"></nav></div>
+  <header class="walkthrough-top">
+    <a href="../">研究运行回放</a>
+    <a class="download" href="./ledger.json" download="autoresearch-frontier-sample.json">下载工作台示例台账</a>
+  </header>
+  <main id="main" class="walkthrough-layout" data-dl-page="autoresearch">
+    <header class="walkthrough-title">
+      <p class="case-meta">AutoResearch · 固定样本 · 2026</p>
+      <h1>从前沿方法到研究候选</h1>
+      <p>以 Python 测试演化为例。先看三个方案为什么保留、淘汰或待补，再核对研究问题与写作骨架。</p>
+    </header>
+    <nav class="space-nav" aria-label="四空间">
+      <a href="#signals">信号空间</a><a href="#problem">问题空间</a>
+      <a href="#solutions">解空间</a><a href="#artifacts">产物空间</a>
+    </nav>
+    <section class="space-content" aria-label="选题演练">
+      <article id="signals" class="space-section">
+        <h2>信号空间</h2>
+        <p>范围为 2026 年，关键词为测试演化和代码评审。从两项工作中抽取拟迁移的技术能力。</p>
+        <dl class="signal-list">
+          <div><dt>差异语义分析</dt><dd>从 Python 变更前后的 diff 推断行为变化。拟用于识别已有测试中断言的变化。 <a href="https://arxiv.org/abs/2608.09919v1">原始论文</a></dd></div>
+          <div><dt>历史样例检索</dt><dd>从历史代码评审补充相关上下文。拟尝试检索带行为标签的测试变更。 <a href="https://www.mdpi.com/2076-3417/16/4/1875">原始论文</a></dd></div>
+        </dl>
+      </article>
+      <article id="problem" class="space-section">
+        <h2>问题空间</h2>
+        <p class="study-question">如何识别已有 Python 测试的变化是否增强了针对当前修复的回归保护？</p>
+        <p>Click 修复 EOF 回归时加强了已有用例的异常与输出检查。测试文件有变化，测试函数没有新增。 <a href="https://github.com/pallets/click/pull/2940/files">查看 PR 差异</a></p>
+        <details open><summary>核对最近工作和差异</summary>
+          <ul>
+            <li>测试覆盖研究统计测试增改和代码行覆盖。本例需要判断具体的行为保护。 <a href="https://arxiv.org/abs/2607.18057v1">测试覆盖论文</a></li>
+            <li>LAURA 已用变更上下文和历史样例生成评审意见。候选需缩小任务，并比较按需检索。 <a href="https://arxiv.org/abs/2512.01356">LAURA</a></li>
+          </ul>
+        </details>
+      </article>
+      <article id="solutions" class="space-section">
+        <h2>解空间</h2>
+        <p class="section-lede">三个方案使用同一问题域与比较口径。先读决定和一句理由，再展开机制、对照与缺口。</p>
+        <div class="decision-grid">
+          <article class="decision-card is-keep">
+            <header><span class="decision-status">保留 · 待 G1</span><h3>按需补历史样例</h3></header>
+            <p class="decision-reason">任务比 LAURA 更窄：判断已有测试是否保护特定修复，并预先定义歧义子集。</p>
+            <dl class="decision-meta">
+              <div><dt>对应问题</dt><dd>P-01 · 回归保护识别</dd></div>
+              <div><dt>对照</dt><dd>路径/断言规则、纯语义分析、全量检索</dd></div>
+              <div><dt>最近工作</dt><dd>LAURA 与测试覆盖研究均为近邻，但任务和指标不同</dd></div>
+              <div><dt>下一步</dt><dd>人工确认任务边界与标注规则，再冻结 G2 协议</dd></div>
+            </dl>
+            <details open><summary>机制与预期观察</summary>
+              <p>先读 diff，找出断言与可能的行为变化。把暂时无法判断的 fixture 或跨函数变更交给历史样例检索。判断时仍回指当前 PR 的变更位置。</p>
+              <p>相对只看 diff，提高预定义歧义子集的识别表现，并报告全体样本表现、拒判和成本。</p>
+            </details>
+          </article>
+          <article class="decision-card is-reject">
+            <header><span class="decision-status">淘汰 · 近邻已覆盖</span><h3>通用 PR 评审组合</h3></header>
+            <p class="decision-reason">LAURA 已把变更上下文和历史评审样例用于常规评审意见生成，当前方案没有额外差异。</p>
+            <dl class="decision-meta">
+              <div><dt>对应问题</dt><dd>P-02 · 常规评审意见生成</dd></div>
+              <div><dt>覆盖证据</dt><dd><a href="https://arxiv.org/abs/2512.01356">LAURA</a></dd></div>
+              <div><dt>下一步</dt><dd>除非改任务、数据或可检验机制，否则不再进入实验</dd></div>
+            </dl>
+            <details><summary>查看淘汰依据</summary>
+              <p>组合变更上下文和历史评审样例来生成常规评审意见，已被 LAURA 的任务与方案覆盖。演示台账标为淘汰。</p>
+            </details>
+          </article>
+          <article class="decision-card is-needs">
+            <header><span class="decision-status">待补 · 近邻查新</span><h3>从历史测试直接投票</h3></header>
+            <p class="decision-reason">机制可描述，但缺少最近工作与差异证据；不能把“没查到”当成“没人做过”。</p>
+            <dl class="decision-meta">
+              <div><dt>对应问题</dt><dd>P-01 · 回归保护识别</dd></div>
+              <div><dt>缺口类型</dt><dd>近邻方案与差异化依据</dd></div>
+              <div><dt>应查来源</dt><dd>测试变更分类、近邻投票、行为标签相关工作</dd></div>
+              <div><dt>下一步</dt><dd>补两篇独立近邻与覆盖关系，再回到解空间复评</dd></div>
+            </dl>
+            <details><summary>查看待补机制</summary>
+              <p>先检索历史样例，再根据当前 diff 解释多个样例的投票结果。预期在同一批样本上改善独立测试集的行为标签判断。</p>
+            </details>
+          </article>
+        </div>
+      </article>
+      <article id="artifacts" class="space-section">
+        <h2>产物空间</h2>
+        <p class="section-lede">产物按研究问题组织。每一行都能从挑战回到方法、对照、证据状态和稿件位置。</p>
+        <div class="rq-map" role="table" aria-label="研究问题到产物映射">
+          <div class="rq-row rq-head" role="row"><span>研究问题</span><span>候选 / 方法</span><span>指标与对照</span><span>当前证据</span><span>稿件位置</span></div>
+          <div class="rq-row" role="row"><span><b>RQ1</b> 语义分析能否减少规则误判？</span><span>按需补历史样例<br>benchmark-evaluation</span><span>精确率 / 召回率 / F1<br>对照路径与断言规则</span><span><em class="evidence-missing">缺独立标注</em></span><span>实验 §4.1</span></div>
+          <div class="rq-row" role="row"><span><b>RQ2</b> 按需检索是否值得成本？</span><span>按需补历史样例<br>benchmark-evaluation</span><span>歧义组收益、拒判率、token / 延迟<br>对照纯语义与全量检索</span><span><em class="evidence-missing">缺冻结协议与运行结果</em></span><span>实验 §4.2</span></div>
+          <div class="rq-row" role="row"><span><b>RQ3</b> 静态标签与执行证据是否一致？</span><span>同一候选<br>repository-mining</span><span>可执行比例、前后结果一致率<br>单列选择偏差</span><span><em class="evidence-missing">缺回放执行</em></span><span>效度与讨论 §5</span></div>
+        </div>
+        <div class="next-step">
+          <b>现在能做的一步</b>
+          <p>打开工作台，载入这份台账复查候选；人工选择后再进入方法冻结与运行。当前没有实验结果，不生成结论数字。</p>
+          <a class="download" href="../../app/?frontier=sample">打开工作台并载入示例</a>
+          <code>python -m research_agent frontier plan --input demo/autoresearch/ledger.json</code>
+        </div>
+        <p><a href="./ledger.json" download="autoresearch-frontier-sample.json">下载这次演练的资料清单</a></p>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

@@ -45,13 +45,15 @@ const MODES: Array<{
 
 export function FeedbackModeSettings() {
   const [mode, setMode] = useState<FeedbackMeasurementMode>(readFeedbackMeasurementMode);
+  const [error, setError] = useState("");
 
   const select = (next: FeedbackMeasurementMode) => {
     setMode(next);
+    setError("");
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
     } catch {
-      /* storage unavailable: the choice stays session-local */
+      setError("选择仅在当前页面生效；浏览器拒绝持久化，刷新后会恢复原设置。");
     }
   };
 
@@ -81,9 +83,11 @@ export function FeedbackModeSettings() {
           </label>
         ))}
       </div>
+      {error && <p className="feedback-mode-caveat" role="alert">{error}</p>}
       <p className="feedback-mode-note">
-        当前选择：<b>{mode === "multi" ? "多会话（每臂独立会话）" : "单会话（传统 A/B）"}</b>。宿主执行
-        <code>memory ab compare --sessions {mode}</code> 时按此模式校验。
+        当前选择：<b>{mode === "multi" ? "多会话（每臂独立会话）" : "单会话（传统 A/B）"}</b>。
+        该选择只保存在本浏览器，CLI/MCP 不会自动读取；执行比较时请显式传入
+        <code>--sessions {mode}</code>。
       </p>
     </Card>
   );

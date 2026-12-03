@@ -2,11 +2,12 @@
 id: run
 name: S5 执行与证据
 stage: S5
-version: 0.7.2
+version: 0.11.0
 status: draft
 owner: research-agent
 inputs:
   - RunRequest
+  - PipelineRequest.method_id  # optional; composition now DRIVES stage execution when present
   - Protocol
   - protocol_sha256
 outputs:
@@ -34,6 +35,9 @@ invariants:
   - 生成实验包只能在本地 CLI 经 approve + --allow-execute 后执行；MCP/HTTP 不执行训练
   - 执行前必须校验 approval/data/spec/code 哈希；环境只允许白名单变量，不自动安装依赖
   - execution receipt/experiment-evidence 不是 RunCapsule/EA/Claim；Claim 只能由 CLI 人签并绑定 evidence hash
+  - 方法组合未覆盖的阶段可以真跳过，但必须留下显式 not_applicable 产物与门禁，不得伪装成 pass 或空绑定
+  - 跳过阶段的专属门（Q0/G1/G2）标 not_applicable 并写入编排理由，治理语义不随阶段顺序漂移
+  - 未声明 method_id 时仍全阶段执行（向后兼容）；组合解析失败同样回退全阶段（fail-open）
 ---
 
 # S5 执行与证据
@@ -44,13 +48,15 @@ invariants:
 
 ## Contract
 
-- 输入：`RunRequest`（protocol_id、protocol_sha256、dataset、model、seeds、test_size、metric）；`protocol_sha256` 为 frozen ProtocolCard 的 design_sha256 时，RunCapsule 记录该哈希；
+- 输入：`RunRequest`（protocol_id、protocol_sha256、dataset、model、seeds、test_size、metric、可选 method_context）；`protocol_sha256` 为 frozen ProtocolCard 的 design_sha256 时，RunCapsule 记录该哈希；
+- `method_context` 的 method/stage/context_sha256 写入 RunCapsule warnings；pipeline 在 S5/S5b 后落 `method-support.json`，按方法推论规则检查证据/断言，但永不签署 Claim 或改变 S5b；
 - 输出：`RunCapsule`（数据/代码哈希、环境、seeds、逐 seed 指标、均值/方差、artifact 路径）、`EvidenceArtifact`（metrics 文件的 sha256、run_id、source=run、immutable=true、scope 由 dataset/split 推导）、`ClaimRecord`；
 - 支持 `iris` / `breast_cancer` 分类（logistic/accuracy）与 `chemlab` 反应转化回归（Ridge/R²+MAE，含 mean baseline 与 delta_r2）；chemlab 数据为 MIT 许可的本地冻结 fixture；
 - `chemlab` 的 `test_size` 表示内部验证比例：每次 run 在 `(1-test_size)` 的随机训练子集上拟合，默认 0.3；不同 `test_size` 必须产生不同训练子集，禁止所有 split 复用同一子集；
 - `split=demo|holdout` 仅用于 chemlab：`demo` 使用 418/22 原始划分，`holdout` 使用由训练池确定性派生的 376/42 划分；holdout 与 demo test 不重叠，只允许在租约后 confirmation 使用，禁止进入准入或候选选择；
 - 失败：数据/模型不可用或指标缺失 → `status=failed`，不写指标为 0，不生成 EA；
 - `run claim` 必须提供非空 `human_reason`，只能绑定已有 EA；claim 的 scope 必须与 EA 的 scope 完全一致，不能自动生成 Claim；
+- `run claim` 的 EA 来源默认只接受 `source=run`；外部执行器（如 `ese-exec`）必须用 `--evidence-source <name>` 显式放行。放行后 claim 的 `verification.evidence_source` 记录实际来源，warnings 标明"非 RunAgent.execute 来源"；不放行即拒绝签署，默认行为不变；
 - `ClaimRecord` 可带 `ClaimAssertion[]`：每条包含 metric / comparator / value / tolerance / observed / status / condition；`run claim` 在写入前从 metrics artifact 重算数值，任一 assertion 失败即拒绝签署；无 assertion 的 legacy claim 保留但显式警告“未重算”；
 - `run execute --use-lease` 必须解析 active S5 seed lease；无 lease/冲突时 fail closed，输出记录 `active_harness`；
 - `run-contract-check` 必须从 capsule 的逐 seed 指标计算 paired baseline delta（`delta_<metric>` 或 `baseline_<metric>`）；有预注册 `min_delta` 时必须与其比较，未达标为 blocker；无 baseline 时标 `not_verifiable`，不得写成通过；
@@ -94,6 +100,14 @@ invariants:
 
 ## Changelog
 
+- 2026-11-24 · v0.11.0 · status=draft · 方法执行上下文：RunRequest.method_context 绑定 capsule warnings 的 method/stage/context_sha256；pipeline 落 advisory method-support，不改 Claim/closure 门禁。
+- 2026-11-22 · v0.10.0 · status=draft · **方法组合现在驱动阶段执行（判据 A 变绿）**：`stage_orchestration.StagePlan` 从 `composition_plan.covered_stages` 解析出实际要跑的阶段；未覆盖阶段真跳过 agent 调用，用显式 `not_applicable` 空产物替身（null object）让下游不崩溃、不伪装成证据；被跳过阶段的专属门（Q0/G1/G2）标 not_applicable 并写明编排理由，不升格为 pass。未声明 method_id 或组合解析失败仍全阶段执行（fail-open，向后兼容）。`run` 阶段跳过时不执行 S5、不写 capsule/EA/claim draft。**这不改变 run/EA/claim 的人签不变量**（跳过的 run 不产 EA，无法 claim）；closure/export 仍由人签门禁控制。实现对应 design/174；判据见 tests/test_method_orchestration.py。
+
+- 2026-11-21 · v0.9.0 · status=draft · `PipelineRequest` 增加可选 `method_id`：pipeline 启动时从方法注册表解析组合覆盖，写入 `modules["composition_plan"]` 并对未覆盖阶段发 `stage_skip` 事件。明确边界：这是 advisory 事件层，**阶段代码块仍全部执行**，组合未真正改变运行顺序；解析失败回退全阶段（fail-open）。不改变 run capsule / EA / claim 人工门 / closure。实现对应 design/164。
+
+- 2026-11-18 · v0.8.0 · status=draft · 可签证据来源显式化：`run claim` 增加 `--evidence-source`（可重复），默认仍只接受 `source=run`；显式放行 `ese-exec` 后才接受该 EA，claim 的 `verification.evidence_source` 记录实际来源、warnings 标注非 `RunAgent.execute` 来源。动机：ese-exec v0.4.1 已把 results 封成 run-capsule + EA + metrics 并声明"claim 数值断言可被 verify_claim_assertions 重算"，但 `run claim` 的来源校验把 `source=ese-exec` 一律拒绝，规格与实现不一致。实测该 EA 的两条断言（test_cochange_rate 0.3749、adjusted_difference 0.0681）可由 capsule/metrics 重算通过；默认拒绝用例见 tests/test_ese_closure_chain.py。默认路径行为一字未变。
+
+- 2026-11-18 · v0.7.3 · status=draft · 内部去重：哈希与时间戳改由 storage 共享实现，行为不变；无契约变化
 - 2026-11-15 · v0.7.2 · status=draft · chemlab 根因修复：CI pandas 2.2+ 将 512 位数字指纹列推断为 float 丢前导零（宽度 486-512），fingerprint 列显式 dtype=str 钉住字符串解析
 - 2026-11-15 · v0.7.1 · status=draft · 跨平台健壮性：chemlab bits() 解析与 pandas/numpy 版本解耦（strip+均宽校验+带行号诊断），行为不变
 - 2026-10-30 · v0.7.0 · status=draft · 0.7.0（2026-10-30）：把闭环最后一公里从"人凭空写断言"变成"人确认一个可审计的提议"。实测严格模式跑到 G5 时，run/claim-draft.json 只给出 statement（"mean accuracy is 0.956 over seeds [17,18,19]"）与证据引用，assertions 为空——人签之前必须自己编 metric/comparator/value/tolerance，没有任何依据可抄。现在 draft 增加 assertion_proposal：取每种子指标的最差值作为下限（无需任何分布假设），附 basis(mean/min/max/seeds)、可复制的 assertion_argument（实测 metric=accuracy,value=0.9111,comparator=>=,tolerance=0.0）与边界声明"提议是给人的草稿，不是 claim，不可签核"。metric 从 capsule.metric_name 取（chemlab 取 delta_r2），没有逐种子值时返回 status=unavailable 而不是猜一个数。人仍要自己敲最终 --assertion，所以没有任何东西被自动变成可签署内容。tests.test_pipeline 22 项 OK（新增 AssertionProposalTest 两项：最差种子成下限且边界声明存在、无值时报 unavailable 不猜）。契约变化：claim 草稿新增一个只读字段。

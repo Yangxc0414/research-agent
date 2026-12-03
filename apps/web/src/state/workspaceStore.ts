@@ -1,9 +1,12 @@
 import { create } from "zustand";
+import { usePreviewStore } from "./previewStore";
 import { folderStorage } from "../adapters/folderStorage";
-import { isSnapshot, normalizeSkill, staticAdapter } from "../adapters/staticAdapter";
+import { workspaceFiles } from "../adapters/workspaceFiles";
+import { isSnapshot, normalizeWorkspaceSnapshot, staticAdapter } from "../adapters/staticAdapter";
 import {
   createRun,
   getRun,
+  harvestFromArxiv,
   loadCustomAgents,
   loadExecStats,
   loadRunArtifactJson,
@@ -12,11 +15,19 @@ import {
   runtimeUrl,
   type RunEvent
 } from "../adapters/runtimeApi";
-import { applyRuntimeSnapshot, defaultRuntimeSource, type RuntimeDemo } from "../domain/runtimeSnapshot";
+import { applyRuntimeSnapshot, defaultRuntimeSource, draftResearchBrief, RUNTIME_TOPIC_LIMIT, type RuntimeDemo } from "../domain/runtimeSnapshot";
+import { canUseTeachingControls } from "../domain/capabilities";
+import { addFrontierReference, frontierReferenceKey } from "../domain/frontierReferences";
 import { compactRuntimeLoop } from "../domain/runtimeLoop";
+import {
+  DEMO_STORYLINES,
+  createDemoPlayerState,
+  demoStageSpans,
+  isDemoGateStage
+} from "../domain/demoPlayer";
 import { CLI_ONLY_NOTE, protocolFreezeCommand } from "../domain/gateCommands";
 import { claimSignatureLabel, type SignedClaimRecord } from "../domain/claimSignature";
-import { ACCESS_META, AUTO_STAGE_CATALOG, DEFAULT_PREFERENCES, builtinSkills, clampModel } from "../domain/catalog";
+import { ACCESS_META, AUTO_STAGE_CATALOG, DEFAULT_PREFERENCES, clampModel } from "../domain/catalog";
 import { DEFAULT_SHORTCUTS } from "../domain/shortcuts";
 import { hypothesisConvergence, literatureCoverage } from "../domain/researchBrief";
 import { skillDraftFromChat } from "../domain/skillAuthoring";
@@ -26,7 +37,14 @@ import {
   createConversationTask,
   createSeedWorkspace,
   createTask as buildTask,
+  emptyEvaluation,
+  seedArchivedTask,
+  seedEseStudy,
+  seedFullChainDemo,
+  SEED_LITERATURE_ANNOTATIONS,
+  SEED_MEMORY_ENTRIES,
   planCard,
+  withRecordedOrigin,
   writingCard
 } from "../domain/seed";
 import type {
@@ -35,10 +53,14 @@ import type {
   AutoStage,
   Card,
   ContextAttachment,
+  DemoStoryline,
   EvidenceItem,
+  FrontierReference,
+  HumanGateDialogId,
   Gate,
   GateStatus,
   Guidance,
+  HistoryOrigin,
   MemoryEntry,
   MemoryKind,
   Message,
@@ -64,10 +86,151 @@ import type {
 } from "../domain/types";
 import { clockTime, formatBytes, isoDateOffset, isoNow, uid } from "../domain/utils";
 
-const initialSnapshot = staticAdapter.load() ?? createSeedWorkspace();
+const ESE_REPLAY_TASK_ID = "ese-ms-20261118-03";
+const ARCHIVED_SEED_TASK_ID = "materials-archive-demo";
+
+/**
+ * Add the ESE replay to an already-persisted workspace once. The replay is a
+ * static record of a real study, not user work, so an explicit delete (which
+ * lands in archivedTaskIds) must win over this migration.
+ */
+function ensureSeedEseTask(snapshot: PersistedWorkspace): PersistedWorkspace {
+  if (snapshot.tasks.some((task) => task.id === ESE_REPLAY_TASK_ID)) return snapshot;
+  if ((snapshot.archivedTaskIds ?? []).includes(ESE_REPLAY_TASK_ID)) return snapshot;
+  const seeded = seedEseStudy();
+  const next: PersistedWorkspace = {
+    ...snapshot,
+    tasks: [{ ...seeded, messages: seeded.messages.map((entry) => ({ ...entry, origin: "recorded_run" as const })) }, ...snapshot.tasks]
+  };
+  try {
+    staticAdapter.save(next);
+  } catch {
+    /* quota / private mode: the in-memory snapshot still shows the replay */
+  }
+  return next;
+}
+
+const FULL_CHAIN_TASK_ID = "full-chain-demo";
+
+/**
+ * Add the full-chain teaching replay to an already-persisted workspace once.
+ * An explicit delete (archivedTaskIds) must win, same rule as the ESE replay.
+ */
+function ensureSeedFullChainDemo(snapshot: PersistedWorkspace): PersistedWorkspace {
+  if (snapshot.tasks.some((task) => task.id === FULL_CHAIN_TASK_ID)) return snapshot;
+  if ((snapshot.archivedTaskIds ?? []).includes(FULL_CHAIN_TASK_ID)) return snapshot;
+  const next: PersistedWorkspace = {
+    ...snapshot,
+    tasks: [seedFullChainDemo(), ...snapshot.tasks]
+  };
+  try {
+    staticAdapter.save(next);
+  } catch {
+    /* quota / private mode: keep the in-memory snapshot */
+  }
+  return next;
+}
+
+const loadedSnapshot = staticAdapter.load();
+/**
+ * Bring the archive/memory seeds into already-persisted workspaces once, so the
+ * 归档管理 and 记忆 settings pages demonstrate their flows instead of showing
+ * three zero counts next to six rich sidebar tasks. Memory entries merge by id
+ * (user deletions win); the archived task follows the explicit-delete-wins rule
+ * shared by the other seed migrations.
+ */
+function ensureSeedArchiveAndMemory(snapshot: PersistedWorkspace): PersistedWorkspace {
+  // run-once 哨兵：任一条种子记忆已存在即视为迁移完成，之后用户删除/恢复都赢过迁移
+  if ((snapshot.memory ?? []).some((item) => item.id === "mem-seed-retrieval")) return snapshot;
+  if (
+    !snapshot.tasks.some((task) => task.id === ARCHIVED_SEED_TASK_ID) &&
+    !(snapshot.archivedTaskIds ?? []).includes(ARCHIVED_SEED_TASK_ID)
+  ) {
+    snapshot = {
+      ...snapshot,
+      tasks: [...snapshot.tasks, seedArchivedTask()],
+      archivedTaskIds: [...(snapshot.archivedTaskIds ?? []), ARCHIVED_SEED_TASK_ID]
+    };
+  }
+  const existingMemory = snapshot.memory ?? [];
+  const merged = SEED_MEMORY_ENTRIES.filter(
+    (entry) => !existingMemory.some((item) => item.id === entry.id)
+  );
+  if (merged.length) {
+    snapshot = { ...snapshot, memory: [...existingMemory, ...merged] };
+  }
+  try {
+    staticAdapter.save(snapshot);
+  } catch {
+    /* quota / private mode: the in-memory snapshot still shows the seeds */
+  }
+  return snapshot;
+}
+
+/**
+ * Backfill the S1 literature facet annotations into already-persisted workspaces
+ * once (same run-once discipline as the ESE data backfill in design/137): the
+ * ledger panel reads task.literature, and older snapshots predate it. Only the
+ * two seeded sessions carry annotations; user-created tasks stay untouched.
+ */
+function ensureSeedLiteratureLedger(snapshot: PersistedWorkspace): PersistedWorkspace {
+  const missing = snapshot.tasks.some(
+    (task) => SEED_LITERATURE_ANNOTATIONS[task.id] && !task.literature
+  );
+  if (!missing) return snapshot;
+  const next: PersistedWorkspace = {
+    ...snapshot,
+    tasks: snapshot.tasks.map((task) =>
+      SEED_LITERATURE_ANNOTATIONS[task.id] && !task.literature
+        ? { ...task, literature: SEED_LITERATURE_ANNOTATIONS[task.id] }
+        : task
+    )
+  };
+  try {
+    staticAdapter.save(next);
+  } catch {
+    /* quota / private mode: keep the in-memory snapshot */
+  }
+  return next;
+}
+
+/**
+ * Refresh the ESE replay to the current closed-loop version once. Older
+ * persisted snapshots hold earlier cuts of the transcript (the untagged 9-message
+ * fragment, then the 17-message tagged cut); the enriched replay quotes the full
+ * artifact set (capsule hashes, run-contract checks, adjusted difference). The
+ * detector is structural — the persisted transcript is shorter than the current
+ * seed — so a longer, genuinely user-extended session is never clobbered.
+ */
+function ensureEseClosedLoop(snapshot: PersistedWorkspace): PersistedWorkspace {
+  const stale = snapshot.tasks.find(
+    (task) => task.id === ESE_REPLAY_TASK_ID && task.messages.length < seedEseStudy().messages.length
+  );
+  if (!stale) return snapshot;
+  const next: PersistedWorkspace = {
+    ...snapshot,
+    tasks: snapshot.tasks.map((task) => (task.id === ESE_REPLAY_TASK_ID ? withRecordedOrigin(seedEseStudy()) : task))
+  };
+  try {
+    staticAdapter.save(next);
+  } catch {
+    /* quota / private mode: keep the in-memory snapshot */
+  }
+  return next;
+}
+
+const seededSnapshot = loadedSnapshot ? ensureSeedEseTask(loadedSnapshot) : createSeedWorkspace();
+const initialSnapshot = ensureSeedLiteratureLedger(
+  ensureSeedArchiveAndMemory(
+    ensureSeedFullChainDemo(ensureEseClosedLoop(seededSnapshot))
+  )
+);
 
 const defaultUI: UIState = {
-  contextTab: "run",
+  demoPlayer: null,
+  gateDialog: null,
+  focusMessage: null,
+  contextTab: "flow",
   search: "",
   expandedWorkspaces: {},
   sidebarOpen: false,
@@ -94,7 +257,8 @@ const defaultUI: UIState = {
   filesOpen: false,
   filesWorkspaceId: "",
   focusComposerTick: 0,
-  claimGateOpen: false
+  claimGateOpen: false,
+  focusStage: null
 };
 
 export interface ToastState {
@@ -111,7 +275,7 @@ interface WorkspaceActions {
   selectTask: (id: string) => void;
   activateWorkspace: (id: string) => void;
   toggleWorkspace: (id: string) => void;
-  addWorkspace: (input: AddWorkspaceInput) => void;
+  addWorkspace: (input: AddWorkspaceInput) => string;
   updateWorkspaceFolder: (id: string, folder: WorkspaceFolder) => void;
   deleteWorkspace: (id: string) => void;
   setMode: (mode: Mode) => void;
@@ -123,6 +287,7 @@ interface WorkspaceActions {
     access: AccessMode;
     thinkingStop?: string | number | null;
     attachments?: ContextAttachment[];
+    frontierReferences?: FrontierReference[];
   }) => void;
   setUI: (patch: Partial<UIState>) => void;
   setContextTab: (tab: UIState["contextTab"]) => void;
@@ -130,7 +295,7 @@ interface WorkspaceActions {
   openFiles: (workspaceId?: string) => void;
   openNewTask: (mode?: Mode) => void;
   closeOverlays: () => void;
-  openSettings: (section?: SettingsSection) => void;
+  openSettings: (section?: SettingsSection, lineageJobId?: string) => void;
   setSettingsSection: (section: SettingsSection) => void;
   closeSettings: () => void;
   focusComposer: () => void;
@@ -141,17 +306,28 @@ interface WorkspaceActions {
   markMemorySynced: (ids: string[]) => void;
   archiveTask: (id: string) => void;
   restoreTask: (id: string) => void;
-  hydrateSnapshot: (snapshot: PersistedWorkspace, silent?: boolean, message?: string) => boolean;
+  hydrateSnapshot: (snapshot: unknown, silent?: boolean, message?: string) => boolean;
   setAutoPlan: (id: string, plan: AutomationPlan) => void;
   createNewTask: (input: NewTaskInput) => void;
   deleteTask: (id: string) => void;
   sendMessage: (text: string) => void;
+  setDraftResearchBrief: (brief: string) => void;
+  setDraftMethod: (taskId: string, methodId: string) => boolean;
+  referenceFrontierCandidate: (taskId: string, reference: FrontierReference) => void;
+  removeFrontierReference: (taskId: string, key: string) => void;
   runResearch: () => void;
+  harvestArxiv: (question: string, allowNetwork?: boolean) => Promise<void>;
   designExperiment: () => void;
   freezeProtocol: () => void;
   runExperiment: () => void;
   signClaim: () => void;
   closeClaimGate: () => void;
+  openClaimGate: () => void;
+  openGateDialog: (id: HumanGateDialogId) => void;
+  closeGateDialog: () => void;
+  focusMessage: (id: string) => void;
+  focusStage: (id: string) => void;
+  applyDemoGateDecision: (gate: HumanGateDialogId) => void;
   previewDemoClaim: () => void;
   resetDemoClaim: () => void;
   importSignedClaim: (record: SignedClaimRecord, scopeWarning?: string) => void;
@@ -170,12 +346,21 @@ interface WorkspaceActions {
     flowMode?: RuntimeFlowMode,
     options?: {
       runDataset?: "" | "iris" | "breast_cancer" | "chemlab";
+      securityDomain?: "" | "waf" | "ai-security" | "software-security";
+      securityInput?: string;
+      securityAuthorization?: string;
       runSeeds?: number;
       g1DecisionFile?: string;
       protocolFile?: string;
       claimFile?: string;
       bibliographyFile?: string;
       runDir?: string;
+      method?: string;
+      dynamicWorkflow?: boolean;
+      workflowStateFile?: string;
+      workflowMaxCycles?: number;
+      workflowMaxWorkers?: number;
+      frontier?: FrontierReference;
     }
   ) => Promise<void>;
   confirmPermission: () => void;
@@ -186,6 +371,14 @@ interface WorkspaceActions {
   autoStep: () => void;
   stepAuto: () => void;
   stopAuto: () => void;
+  startDemoPlayer: (storyline?: DemoStoryline) => void;
+  demoTick: () => void;
+  demoTogglePlay: () => void;
+  demoStep: (direction: -1 | 1) => void;
+  demoSeekStage: (stageId: string) => void;
+  demoSignGate: () => void;
+  demoSwitch: (storyline: DemoStoryline) => void;
+  demoExit: () => void;
   previewCandidate: () => void;
   approveCandidate: () => void;
   rejectCandidate: () => void;
@@ -197,7 +390,7 @@ interface WorkspaceActions {
   approveToolCall: (id: string) => void;
   denyToolCall: (id: string) => void;
   exportWorkspace: () => void;
-  resetWorkspace: () => void;
+  resetWorkspace: () => Promise<void>;
   notify: (text: string) => void;
   dismissToast: () => void;
 }
@@ -230,8 +423,12 @@ function runtimeStageIndex(stage?: string | null): number {
   return AUTO_STAGE_CATALOG.findIndex((entry) => normalize(entry.id) === target);
 }
 
-function message(role: Message["role"], text: string, card?: Card): Message {
-  return { id: uid("msg"), role, at: clockTime(), text, ...(card ? { card } : {}) };
+function message(role: Message["role"], text: string, card?: Card, origin?: HistoryOrigin): Message {
+  return { id: uid("msg"), role, at: clockTime(), text, ...(card ? { card } : {}), ...(origin ? { origin } : {}) };
+}
+
+function transcriptOrigin(task: ResearchTask): HistoryOrigin {
+  return task.replay?.basis === "real" || task.replay?.basis === "fixture" ? "recorded_run" : "teaching";
 }
 
 function gate(gates: Gate[], id: string, status: GateStatus, reason: string): Gate[] {
@@ -286,9 +483,10 @@ function runCard(): Card {
     id: "RUN-014",
     dataset: "perovskite / 本地 fixture",
     seeds: 3,
-    metric: "T80 (h)",
+    metric: "T80",
     mean: 412,
     baseline: 286,
+    unit: "h",
     status: "EA sealed · claim unsigned",
     ea: "EA-7c41"
   };
@@ -316,8 +514,7 @@ function skillStep(label: string, done: boolean, note: string, blocked = false):
 }
 
 function skillCardFor(task: ResearchTask, skill: Skill): Card {
-  const claim = task.evidence.find((item) => item.kind === "claim");
-  const signed = claim?.status === "signed";
+  const signed = hasHumanSignedClaim(task);
   const closure = task.gates.find((gate) => gate.id === "G5");
 
   if (skill.id === "literature-brief") {
@@ -889,6 +1086,17 @@ function withMessageUsage(previous: ResearchTask, next: ResearchTask): UsageDelt
   };
 }
 
+const demoPreviewBaselines: Record<string, ResearchTask> = {};
+const runSubmissions = new Set<string>();
+let pendingRuntimeRerun: { taskId: string; args: Parameters<WorkspaceActions["startLiveRun"]> } | null = null;
+
+function hasHumanSignedClaim(task: ResearchTask): boolean {
+  return task.evidence.some((item) =>
+    item.kind === "claim" && item.status === "signed" && item.origin !== "demo" && item.origin !== "delegated"
+    && (item.origin !== "cli-import" || item.signatureVerified === true)
+  );
+}
+
 function persistedSnapshot(state: WorkspaceStore): PersistedWorkspace {
   return {
     version: state.version,
@@ -896,7 +1104,9 @@ function persistedSnapshot(state: WorkspaceStore): PersistedWorkspace {
     activeWorkspaceId: state.activeWorkspaceId,
     preferences: state.preferences,
     workspaces: state.workspaces,
-    tasks: state.tasks,
+    tasks: Object.keys(demoPreviewBaselines).length
+      ? state.tasks.map((task) => demoPreviewBaselines[task.id] || task)
+      : state.tasks,
     plugins: state.plugins,
     skills: state.skills,
     memory: state.memory,
@@ -907,6 +1117,26 @@ function persistedSnapshot(state: WorkspaceStore): PersistedWorkspace {
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
   const currentTask = (): ResearchTask | undefined =>
     get().tasks.find((task) => task.id === get().selectedTaskId) ?? get().tasks[0];
+
+  const focusConversation = (target: "focusMessage" | "focusStage", id: string): void => {
+    const task = currentTask();
+    const index = task?.messages.findIndex((item) => (target === "focusMessage" ? item.id : item.stage) === id) ?? -1;
+    if (!task || index < 0) return;
+    set(({ ui }) => {
+      let player = ui.demoPlayer;
+      if (player?.taskId === task.id && !player.finished) {
+        if (index >= player.revealCount) {
+          const stage = demoStageSpans(task.messages).find((range) => index >= range.first && index <= range.last);
+          player = { ...player, revealCount: (stage?.last ?? index) + 1, stageId: stage?.stage ?? null,
+            stageTick: player.stageTick + 1, playing: false };
+        } else if (player.playing) {
+          player = { ...player, playing: false };
+        }
+      }
+      return { ui: { ...ui, contextOpen: false, gateDialog: null, demoPlayer: player,
+        focusStage: null, focusMessage: null, [target]: { id, tick: Date.now() } } };
+    });
+  };
 
   const mutateTask = (id: string, update: (task: ResearchTask) => ResearchTask): void => {
     set((state) => ({
@@ -985,9 +1215,23 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
     ]
   });
 
+  const denyScriptedDemo = (task: ResearchTask, action: string): boolean => {
+    if (__STATIC_ONLY__ && canUseTeachingControls(task)) return false;
+    notify(`${action}只在前端教学演示任务可用；真实任务请使用「运行真实 pipeline」`);
+    return true;
+  };
+
+  const currentTeachingTask = (): ResearchTask | undefined => {
+    const task = get().ui.welcomeOpen ? undefined : currentTask();
+    if (canUseTeachingControls(task)) return task;
+    notify("这项操作仅用于教学会话。");
+    return undefined;
+  };
+
   const startAutoInternal = (): void => {
     const task = currentTask();
     if (!task) return;
+    if (denyScriptedDemo(task, "脚本化全自动推进")) return;
     if (task.auto.running) {
       notify(task.auto.paused ? "全自动已暂停；请使用继续或停止" : "全自动正在运行");
       return;
@@ -1040,12 +1284,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         ...(initialSnapshot.preferences?.shortcuts ?? {})
       }
     },
-    ui: defaultUI,
+    ui: (!__STATIC_ONLY__ && !loadedSnapshot) || initialSnapshot.archivedTaskIds?.includes(initialSnapshot.selectedTaskId)
+      ? { ...defaultUI, welcomeOpen: true, contextTab: "brief" }
+      : defaultUI,
     toast: null,
     actions: {
       selectTask: (id) => {
         const task = get().tasks.find((item) => item.id === id);
-        if (!task) return;
+        if (!task || get().archivedTaskIds.includes(id)) return;
         const active = currentTask();
         if (active && active.id !== id && active.auto.running && !active.auto.paused) {
           mutateTask(active.id, (item) => ({
@@ -1060,6 +1306,23 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           activeWorkspaceId: task.workspaceId,
           ui: {
             ...state.ui,
+            // The demo player is bound to its storyline task; selecting a
+            // different task silently exits so no half-played demo lingers.
+            demoPlayer:
+              state.ui.demoPlayer && state.ui.demoPlayer.taskId !== id ? null : state.ui.demoPlayer,
+            // 演示流程 used to be a generic template, so it fell back to BRIEF on
+            // other tasks (design/137). Since design/143 the flow panel derives
+            // the SESSION PATH from the transcript's own stage tags — switching
+            // to a tagged session lands on that session's own path so the
+            // panel-thread correspondence is always visible; untagged tasks
+            // fall back to the brief.
+            contextTab: task.runtime || task.messages.some((m) => m.card?.type === "runtime-run")
+              ? "brief"
+              : task.messages.some((m) => m.stage)
+              ? "flow"
+              : state.ui.contextTab === "flow"
+                ? "brief"
+                : state.ui.contextTab,
             welcomeOpen: false,
             sidebarOpen: false,
             contextOpen: false,
@@ -1163,8 +1426,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           access: input.access,
           profileId: state.ui.draftProfileId,
           thinkingStop: input.thinkingStop,
-          attachments: input.attachments
+          attachments: input.attachments,
+          localDraft: !__STATIC_ONLY__
         });
+        if (input.frontierReferences?.length) baseTask.frontierReferences = input.frontierReferences;
         const decision = sessionText.startsWith("/")
           ? routeSkill({ text: sessionText, mode: baseTask.mode, skills: state.skills })
           : null;
@@ -1176,6 +1441,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           ui: {
             ...current.ui,
             welcomeOpen: false,
+            contextTab: "brief",
             newTaskOpen: false,
             settingsOpen: false,
             sidebarOpen: false,
@@ -1186,11 +1452,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           }
         }));
         if (liveMatch) {
-          notify("新会话已开始 · 正在连接本地 runtime");
           void get().actions.startLiveRun();
           return;
         }
-        notify("新会话已开始 · 本地静态状态");
       },
       activateWorkspace: (id) => {
         set({ activeWorkspaceId: id });
@@ -1239,16 +1503,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           messages: [
             message(
               "system",
-              `LOCAL FOLDER · ${folder.name} · ${folder.files} 个文件 · ${formatBytes(folder.bytes)}；只登记元数据，不读取内容、不上传。`
+              `LOCAL FOLDER · ${folder.name} · ${folder.files} 个文件 · ${formatBytes(folder.bytes)}；本次会话只读预览，不上传。`
             ),
             message(
               "agent",
-              `文件夹「${folder.name}」已登记为工作区。浏览器只暴露文件名与大小；正文、引用与 span 仍需逐项导入并在 S1 核验。`,
+              `文件夹「${folder.name}」已登记为工作区。可在文件面板逐项预览；正文、引用与 span 仍需逐项导入并在 S1 核验。`,
               planCard(
                 [`${folder.name} 研究问题`, "本地资料 关键词映射", "公开文献 对照"],
-                `${folder.files} 个本地文件 · 只读元数据`,
+                `${folder.files} 个本地文件 · 本次会话只读预览`,
                 "先盘点后检索 · span-only",
-                "文件夹内容未被读取：plan 只登记元数据，不生成 span。"
+                "预览不生成 span，也不代表 runtime 已获得本地语料目录。"
               )
             )
           ]
@@ -1269,7 +1533,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
             expandedWorkspaces: { ...state.ui.expandedWorkspaces, [workspaceId]: true }
           }
         }));
-        notify(`已添加工作区「${workspace.name}」· ${folder.files} 个文件（只读元数据）`);
+        notify(`已添加工作区「${workspace.name}」· ${folder.files} 个文件（本次会话只读预览）`);
+        return workspaceId;
       },
       updateWorkspaceFolder: (id, folder) => {
         set((state) => ({
@@ -1299,6 +1564,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           return;
         }
         const remainingWorkspaces = state.workspaces.filter((item) => item.id !== id);
+        for (const task of workspaceTasks) usePreviewStore.getState().removeTask(task.id);
         const remainingTasks = state.tasks.filter((task) => task.workspaceId !== id);
         const selectedRemoved = workspaceTasks.some((task) => task.id === state.selectedTaskId);
         const removedTaskIds = new Set(workspaceTasks.map((task) => task.id));
@@ -1321,6 +1587,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
             )
           }
         });
+        usePreviewStore.getState().removeWorkspace(id);
+        void workspaceFiles.forget(id).catch(() => notify("工作区已删除，但浏览器目录授权清理失败；请在站点设置中清除"));
         notify(`已删除工作区「${workspace.name}」及其 ${workspaceTasks.length} 个任务`);
       },
       setMode: (mode) => {
@@ -1399,16 +1667,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
             pluginsOpen: false,
             skillsOpen: false,
             paletteOpen: false,
-            claimGateOpen: false
+            claimGateOpen: false,
+            gateDialog: null
           }
         }));
       },
-      openSettings: (section = "general") => {
+      openSettings: (section = "general", lineageJobId) => {
         const task = get().tasks.find((item) => item.id === get().selectedTaskId);
         const origin: SettingsOrigin =
           get().ui.welcomeOpen || !task
             ? { kind: "welcome", taskId: "", label: "欢迎页" }
-            : { kind: "task", taskId: task.id, label: task.name };
+            : { kind: "task", taskId: task.id, label: task.name,
+                lineageJobId: section === "lineage" ? lineageJobId : undefined };
         set((state) => ({
           ui: {
             ...state.ui,
@@ -1484,7 +1754,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       },
       archiveTask: (id) => {
         const task = get().tasks.find((item) => item.id === id);
-        if (!task) return;
+        if (!task || get().archivedTaskIds.includes(id)) return;
         const archivedTaskIds = Array.from(new Set([...get().archivedTaskIds, id]));
         const remaining = get().tasks.find(
           (item) => item.id !== id && !archivedTaskIds.includes(item.id)
@@ -1498,7 +1768,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
               ? {
                   ...state.ui,
                   welcomeOpen: true,
-                  settingsOpen: false,
+                  settingsOrigin: { kind: "welcome", taskId: "", label: "欢迎页" },
+                  demoPlayer: null,
+                  permissionRequest: null,
                   sidebarOpen: false,
                   contextOpen: false
                 }
@@ -1507,6 +1779,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         notify(`已归档「${task.name}」；可在设置 → 归档管理中恢复`);
       },
       restoreTask: (id) => {
+        if (!get().archivedTaskIds.includes(id)) return;
         set((state) => ({
           archivedTaskIds: state.archivedTaskIds.filter((item) => item !== id)
         }));
@@ -1517,20 +1790,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           notify("工作区文件格式不兼容，未恢复");
           return false;
         }
-        const selectedTaskId = snapshot.tasks.some((task) => task.id === snapshot.selectedTaskId)
-          ? snapshot.selectedTaskId
-          : snapshot.tasks[0].id;
-        const skills = Array.isArray(snapshot.skills)
-          ? snapshot.skills.map((skill) => normalizeSkill(skill as Skill & { enabled?: boolean }))
-          : builtinSkills();
-        const next: PersistedWorkspace = {
-          ...snapshot,
-          selectedTaskId,
-          skills,
-          memory: Array.isArray(snapshot.memory) ? snapshot.memory : [],
-          archivedTaskIds: Array.isArray(snapshot.archivedTaskIds) ? snapshot.archivedTaskIds : []
-        };
-        staticAdapter.save(next);
+        const next = normalizeWorkspaceSnapshot(snapshot);
+        for (const id of Object.keys(demoPreviewBaselines)) delete demoPreviewBaselines[id];
+        if (!staticAdapter.save(next)) {
+          notify("恢复失败：浏览器拒绝写入本地存储；原工作区未改变。请检查存储权限或配额。");
+          return false;
+        }
+        usePreviewStore.getState().clear();
+        usePreviewStore.getState().close();
         set({
           ...next,
           preferences: {
@@ -1538,7 +1805,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
             ...(next.preferences ?? {}),
             shortcuts: { ...DEFAULT_SHORTCUTS, ...(next.preferences?.shortcuts ?? {}) }
           },
-          ui: { ...defaultUI, welcomeOpen: false },
+          ui: { ...defaultUI, welcomeOpen: next.archivedTaskIds.includes(next.selectedTaskId) },
           toast: silent ? get().toast : { id: uid("toast"), text: message }
         });
         return true;
@@ -1581,6 +1848,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         const state = get();
         const task = state.tasks.find((item) => item.id === id);
         if (!task) return;
+        usePreviewStore.getState().removeTask(id);
         if (task.auto.running) {
           notify("全自动运行中的任务不能删除；先停止");
           return;
@@ -1601,6 +1869,31 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           }
         });
         notify("任务已删除");
+      },
+      setDraftResearchBrief: (brief) => {
+        const task = currentTask();
+        if (task?.conversationDraft && !task.runtime && !runSubmissions.has(task.id)) {
+          mutateTask(task.id, (item) => ({ ...item, draftResearchBrief: brief }));
+        }
+      },
+      setDraftMethod: (taskId, methodId) => {
+        const task = get().tasks.find((item) => item.id === taskId);
+        if (__STATIC_ONLY__ || !task?.conversationDraft || task.runtime || runSubmissions.has(taskId)) return false;
+        mutateTask(taskId, (item) => ({ ...item, draftMethodId: methodId || undefined }));
+        return true;
+      },
+      referenceFrontierCandidate: (taskId, reference) => {
+        const task = currentTask();
+        if (task?.id !== taskId || !task.conversationDraft || task.runtime) return;
+        const existing = task.frontierReferences ?? [];
+        const next = addFrontierReference(existing, reference);
+        if (next !== existing) mutateTask(taskId, (item) => ({ ...item, frontierReferences: next }));
+      },
+      removeFrontierReference: (taskId, key) => {
+        const task = currentTask();
+        if (task?.id !== taskId || !task.frontierReferences) return;
+        const next = task.frontierReferences.filter((reference) => frontierReferenceKey(reference) !== key);
+        mutateTask(taskId, (item) => ({ ...item, frontierReferences: next.length ? next : undefined }));
       },
       sendMessage: (raw) => {
         const text = raw.trim();
@@ -1639,7 +1932,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
 
         mutateTask(task.id, (item) => ({
           ...item,
-          messages: [...item.messages, message("user", text)]
+          ...(item.conversationDraft && !item.runtime && !runSubmissions.has(item.id) && !text.startsWith("/")
+            ? { draftResearchBrief: [draftResearchBrief(item).trim(), text].filter(Boolean).join("\n\n") }
+            : {}),
+          messages: [...item.messages, message("user", text, undefined, item.runtime ? "live_run" : undefined)]
         }));
 
         if (text.startsWith("/")) {
@@ -1665,6 +1961,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
             case "research":
               get().actions.runResearch();
               return;
+            case "harvest":
+            case "arxiv": {
+              const question = arg || currentTask()?.goal?.trim();
+              if (!question) {
+                notify("用法：/harvest <研究问题>（或在研究简报里填写问题）");
+                return;
+              }
+              void get().actions.harvestArxiv(question, true);
+              return;
+            }
             case "review":
               void get().actions.runReviewPack();
               return;
@@ -1678,11 +1984,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
               get().actions.runExperiment();
               return;
             case "live": {
-              const latestTask = currentTask();
               const source: RuntimeSource | undefined =
-                arg === "fixture" || arg === "real" || arg === "openalex"
+                arg === "fixture" || arg === "real" || arg === "openalex" || arg === "local"
                   ? (arg === "real" ? "real_corpus" : arg)
-                  : latestTask ? defaultRuntimeSource(latestTask) : undefined;
+                  : undefined;
               void get().actions.startLiveRun(source);
               return;
             }
@@ -1752,7 +2057,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                 ...item,
                 messages: [
                   ...item.messages,
-                  message("agent", `未知指令 /${command}${arg ? ` ${arg}` : ""}。输入 /help 查看可用动作；静态预览不会调用模型。`)
+                  message("agent", `未知指令 /${command}${arg ? ` ${arg}` : ""}。输入 /help 查看可用动作；静态预览不会调用模型。`, undefined, item.runtime ? "live_run" : undefined)
                 ]
               }));
               return;
@@ -1761,6 +2066,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
 
         const latest = currentTask();
         if (!latest) return;
+        if (latest.runtime || runSubmissions.has(latest.id)) {
+          notify("已保存为会话备注。它不会改变已发起的运行。");
+          return;
+        }
+        if (latest.conversationDraft) {
+          return;
+        }
 
         if (latest.auto.running) {
           mutateTask(latest.id, (item) => ({
@@ -1809,7 +2121,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
             ...item,
             messages: [
               ...item.messages,
-              message("agent", "右侧已切到证据链。当前可宣称的边界以 span 与 gate 为准；静态预览不会自动写 claim。")
+              message("agent", "右侧已切到证据链。当前可宣称的边界以 span 与 gate 为准；静态预览不会自动写 claim。", undefined, item.runtime ? "live_run" : undefined)
             ]
           }));
         } else {
@@ -1828,6 +2140,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       runResearch: () => {
         const active = currentTask();
         if (!active) return;
+        if (denyScriptedDemo(active, "演示检索")) return;
         if (active.auto.running) {
           notify("全自动已占用当前 run；先暂停并停止，再手动推进");
           return;
@@ -1878,9 +2191,68 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         }, "literature-brief", "检索完成，按需复核来源、全文与 span。"));
         notify("检索完成（演示数据）：12 spans / 2 gaps");
       },
+      harvestArxiv: async (question, allowNetwork = true) => {
+        const active = currentTask();
+        if (!active) return;
+        if (active.access === "read_only") {
+          notify("只读模式不启动联网检索");
+          return;
+        }
+        if (active.auto.running) {
+          notify("全自动运行中：先暂停并停止再启动 arXiv 检索");
+          return;
+        }
+        try {
+          const receipt = await harvestFromArxiv({
+            question,
+            allow_network: allowNetwork,
+            expand: true,
+          });
+          const literal = receipt.literature;
+          const spanCount = literal
+            ? (literal as { spans?: unknown[] }).spans?.length ?? 0
+            : 0;
+          const sourceCount = literal
+            ? (literal as { hits?: unknown[] }).hits?.length ?? 0
+            : 0;
+          const hotspot = receipt.sort_by === "relevance" ? "相关度优先" : "热点优先（最新提交）";
+          const summary = receipt.status === "blocked"
+            ? "**arXiv 检索未联网** · 需要显式授权"
+            : `**arXiv 一键检索完成** · ${receipt.status} · ${hotspot} · ${receipt.downloaded_count} 篇下载 · ${spanCount} 个 span`;
+          const candidateLines = (receipt.candidates ?? []).slice(0, 8).map((c, i) => {
+            const year = c.year ? `${c.year} · ` : "";
+            const title = (c.title || c.arxiv_id).replace(/\]/g, "");
+            return c.url
+              ? `${i + 1}. [${title}](${c.url})　${year}${c.arxiv_id}`
+              : `${i + 1}. ${title}　${year}${c.arxiv_id}`;
+          });
+          const detail = [
+            `- 展开查询：${(receipt.expansion?.variants ?? []).length} 条（同义词替换，无网络/模型）`,
+            `- 排序：${hotspot}；候选 ${receipt.candidate_count} 篇（标题/摘要仅作线索）`,
+            candidateLines.length ? `\n**候选热点论文**（最新在前）：\n${candidateLines.join("\n")}\n` : "",
+            `- 下载全文：${receipt.downloaded_count}；跳过：${receipt.skipped.length}`,
+            `- 解析结果：${sourceCount} 来源 / ${spanCount} span · fixture_mode=${receipt.fixture_mode}`,
+            receipt.errors.length ? `- 错误：${receipt.errors.join("；")}` : "",
+            "",
+            "> 证据边界：只有下载并本地解析的全文才生成 span；标题/摘要不是证据；不创建 Claim。",
+          ].filter(Boolean).join("\n");
+          mutateTask(active.id, (item) => ({
+            ...item,
+            messages: [
+              ...item.messages,
+              message("agent", `${summary}\n\n${detail}`, sourcesCard())
+            ]
+          }));
+          notify(`arXiv 检索：${receipt.status} · ${receipt.downloaded_count} 下载 / ${spanCount} span`);
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error);
+          notify(`arXiv 检索失败：${text.slice(0, 120)}`);
+        }
+      },
       designExperiment: () => {
         const active = currentTask();
         if (!active) return;
+        if (denyScriptedDemo(active, "演示实验设计")) return;
         if (active.auto.running) {
           notify("全自动已占用当前 run；先暂停并停止，再手动推进");
           return;
@@ -1940,6 +2312,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       runExperiment: () => {
         const task = currentTask();
         if (!task) return;
+        if (denyScriptedDemo(task, "演示实验运行")) return;
         if (task.auto.running) {
           notify("全自动运行中；手动 run 前请先暂停并停止");
           return;
@@ -1953,7 +2326,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           return;
         }
         if (!task.protocolFrozen) {
-          notify("先冻结协议（G2），再运行；系统不会跳过门禁");
+          notify(
+            __STATIC_ONLY__
+              ? "协议未冻结（G2 是人工门，网页不冻结）。演示请用「全自动推进」走完 S4→S5，或切到左侧「完整闭环」会话——它已预置冻结协议与 EA。"
+              : "先冻结协议（G2），再运行；系统不会跳过门禁"
+          );
           return;
         }
         if (denyReadOnly(task, "运行实验")) return;
@@ -2011,6 +2388,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       signClaim: () => {
         const task = currentTask();
         if (!task) return;
+        if (task.runtime || task.replay) {
+          get().actions.openClaimGate();
+          return;
+        }
+        if (!canUseTeachingControls(task)) {
+          get().actions.openClaimGate();
+          return;
+        }
         const claim = task.evidence.find(
           (item) => item.kind === "claim" && (item.status !== "signed" || item.origin === "demo")
         );
@@ -2018,8 +2403,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         // appended a chat message plus a 2.8s toast, which read as "nothing happened".
         mutateTask(task.id, (item) => ({
           ...item,
-          auto: { ...item.auto, paused: true, gate: "claim", gateApproved: false },
-          gates: gate(item.gates, "G5", "blocked", "claim 待人工签署；closure 未运行"),
           messages: [
             ...item.messages,
             message(
@@ -2027,8 +2410,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
               claim
                 ? "已打开 Q0 / S5b 人工门面板。浏览器不产生签名：面板里可以复制 CLI 人签命令、导入已签署的 claim.json，静态 demo 还能预览签署后的界面状态。\n\n" +
                     claimSignatureLabel(claim).detail
-                : "已打开 Q0 / S5b 人工门面板。当前没有待签 claim；先运行 pipeline 生成 RunCapsule / EA 与 claim draft。",
-              claim ? claimGateCard("needs_human", claim) : undefined
+                : __STATIC_ONLY__
+                  ? "**人工门面板已打开。** 这条是静态演示会话，没有真实 claim——不用去跑 pipeline。\n\n" +
+                    "👉 在面板第 ③ 区点 **「预览签署后的状态（DEMO）」**，即可查看 S8–S16 写作 / closure 在签署后长什么样。\n\n" +
+                    "> 预览只推进浏览器状态，不产生签名、不写入证据层；想看完整九阶段，用左侧「演示流程」tab。"
+                  : "已打开 Q0 / S5b 人工门面板。当前没有待签 claim；先运行 pipeline 生成 RunCapsule / EA 与 claim draft。",
+              claim ? claimGateCard("needs_human", claim) : __STATIC_ONLY__ ? claimGateCard("needs_human") : undefined
             )
           ]
         }));
@@ -2037,6 +2424,77 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       closeClaimGate: () => {
         set((state) => ({ ui: { ...state.ui, claimGateOpen: false } }));
       },
+      openClaimGate: () => {
+        // Read-only entry: opening the panel to inspect where a signature came
+        // from must not pause an autopilot run or roll G5 back to blocked.
+        set((state) => ({ ui: { ...state.ui, claimGateOpen: true, paletteOpen: false } }));
+      },
+      openGateDialog: (id) => {
+        // Read-only: the dialog collects the human's decision and reason and
+        // surfaces the CLI command. It never mutates gates/evidence/claim.
+        set((state) => ({ ui: { ...state.ui, gateDialog: id, paletteOpen: false } }));
+      },
+      closeGateDialog: () => {
+        set((state) => ({ ui: { ...state.ui, gateDialog: null } }));
+      },
+      focusMessage: (id) => focusConversation("focusMessage", id),
+      focusStage: (id) => focusConversation("focusStage", id),
+      applyDemoGateDecision: (gateId) => {
+        // Demo-only in-page decision (design/146): the presenter signs the gate
+        // IN the workbench and the UI reacts — the thread gets a gate card, the
+        // panels re-derive from it. Never a real signature: origin stays in
+        // memory, refresh resets, and the honest wording says so everywhere.
+        if (!__STATIC_ONLY__) {
+          notify("网页签署只在静态演示构建可用；真实签署请在本地 CLI 执行");
+          return;
+        }
+        const task = currentTask();
+        if (!task) return;
+        if (!canUseTeachingControls(task)) {
+          notify("演示门禁只限教学会话；真实回放与运行记录不会被网页改写");
+          return;
+        }
+        if (!demoPreviewBaselines[task.id]) demoPreviewBaselines[task.id] = task;
+        const wording: Record<HumanGateDialogId, { title: string; detail: string; hint: string }> = {
+          G1: {
+            title: "G1 · 候选收敛已在网页应用（演示）",
+            detail: "候选收敛由人确认（human_reason 来自会话原话）；候选不写入 claim。",
+            hint: "真实生效仍须本地 CLI `flow g1`，产物为 g1-decision.json。"
+          },
+          G2: {
+            title: "G2 · 协议冻结已在网页应用（演示）",
+            detail: "主指标、seeds 与对照已按人确认的协议冻结；执行器无权改写。",
+            hint: "真实生效仍须本地 CLI `protocol freeze`，产物为 protocol-card.json。"
+          },
+          G5: {
+            title: "G5 · 闭合签署已在网页预演（演示）",
+            detail: "closure 检查由人复核、导出签名已预演；证据链与面板随演示推进点亮。",
+            hint: "页面内存演示：未写 closure-signature.json，刷新即回待签；真实签名仍须 `closure sign`。"
+          }
+        };
+        const w = wording[gateId];
+        mutateTask(task.id, (item) => ({
+          ...item,
+          status: gateId === "G5" ? "active" : item.status,
+          gates: gate(item.gates, gateId, "pass", `（演示预览）人在网页应用了 ${gateId} 决策——页面内存，非真实签名`),
+          messages: [
+            ...item.messages,
+            message(
+              "agent",
+              `**${w.title}**\n\n- ${w.detail}\n- ${w.hint}\n\n> 这是页面内存里的演示预览：浏览器没有产生签名或决策文件；刷新页面即回到待签。`,
+              {
+                type: "gate",
+                gate: gateId,
+                title: w.title.replace("（演示）", "").replace("（演示）", ""),
+                reason: w.detail,
+                status: "pass"
+              }
+            )
+          ]
+        }));
+        set((state) => ({ ui: { ...state.ui, gateDialog: null } }));
+        notify(`${gateId} 决策已应用（演示预览 · 页面内存）`);
+      },
       previewDemoClaim: () => {
         if (!__STATIC_ONLY__) {
           notify("演示态预览只在静态 demo 构建可用；产品工作台请导入 CLI 签署产物");
@@ -2044,30 +2502,59 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         }
         const task = currentTask();
         if (!task) return;
-        const claim = task.evidence.find((item) => item.kind === "claim" && item.status === "unsigned");
-        if (!claim) {
-          notify("没有待签署的 claim；先运行 pipeline 生成 EA 与 claim draft");
+        if (!canUseTeachingControls(task)) {
+          notify("演示签署只限教学会话；真实回放与运行记录不会被网页改写");
           return;
         }
+        if (!demoPreviewBaselines[task.id]) demoPreviewBaselines[task.id] = task;
+        // The seeded demo sessions (full-chain, ESE, examples) carry only gap /
+        // hypothesis evidence — no claim row yet. The preview's whole purpose is
+        // to show what the post-signature UI looks like, so materialise a clearly
+        // labelled demo claim when one does not exist. It is origin="demo", never
+        // a signature, and G5 stays blocked.
+        let claim = task.evidence.find(
+          (item) => item.kind === "claim" && item.status === "unsigned" && item.origin !== "demo"
+        );
+        if (!claim) {
+          claim = {
+            id: uid("clm-demo"),
+            kind: "claim",
+            status: "unsigned",
+            text: "演示断言（无真实数值来源）：用于预览签署后的界面布局。",
+            scope: "S5/demo",
+            refs: []
+          };
+        }
+        const targetClaim = claim;
         mutateTask(task.id, (item) => ({
           ...item,
-          evidence: item.evidence.map((entry) =>
-            entry.id === claim.id
-              ? {
-                  ...entry,
+          evidence: item.evidence.some((entry) => entry.id === targetClaim.id)
+            ? item.evidence.map((entry) =>
+                entry.id === targetClaim.id
+                  ? {
+                      ...entry,
+                      status: "signed" as const,
+                      origin: "demo" as const,
+                      note: "演示态预览：浏览器未产生签名；未写入证据层，closure 与导出签名仍需 CLI 人签。"
+                    }
+                  : entry
+              )
+            : [
+                ...item.evidence,
+                {
+                  ...targetClaim,
                   status: "signed" as const,
                   origin: "demo" as const,
                   note: "演示态预览：浏览器未产生签名；未写入证据层，closure 与导出签名仍需 CLI 人签。"
                 }
-              : entry
-          ),
+              ],
           gates: gate(item.gates, "G5", "blocked", "演示态预览：claim 无真实签名，closure 与导出签名仍需 CLI 人签"),
           messages: [
             ...item.messages,
             message(
               "agent",
               "**演示态预览 · 非真实签署**\n\n- claim 状态按演示流程推进，便于查看 S8–S16 的界面\n- 浏览器没有产生签名，也没有写入证据层\n- G5 / closure 仍为 blocked，导出签名仍需 `closure sign`\n\n> 数值与状态均为演示数据，不构成研究证据。",
-              claimGateCard("needs_human", { ...claim, status: "signed", origin: "demo" })
+              claimGateCard("needs_human", { ...targetClaim, status: "signed", origin: "demo" })
             )
           ]
         }));
@@ -2079,23 +2566,43 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       resetDemoClaim: () => {
         const task = currentTask();
         if (!task) return;
+        if (!canUseTeachingControls(task)) {
+          notify("真实回放没有可撤销的网页演示签署");
+          return;
+        }
         const demo = task.evidence.find((item) => item.kind === "claim" && item.origin === "demo");
         if (!demo) {
           notify("当前没有演示态预览可撤销");
           return;
         }
+        const baseline = demoPreviewBaselines[task.id];
+        delete demoPreviewBaselines[task.id];
+        if (baseline) {
+          mutateTask(task.id, () => baseline);
+          set((state) => ({
+            ui: { ...state.ui, claimGateOpen: false },
+            toast: { id: uid("toast"), text: "已撤销演示态预览；任务恢复到预览前状态" }
+          }));
+          return;
+        }
+        // A demo claim that the preview itself created has no seed counterpart;
+        // remove it on reset so we do not leave a fake unsigned claim behind.
+        const previewCreated = demo.id.startsWith("clm-demo-");
+        delete demoPreviewBaselines[task.id];
         mutateTask(task.id, (item) => ({
           ...item,
-          evidence: item.evidence.map((entry) =>
-            entry.id === demo.id
-              ? {
-                  ...entry,
-                  status: "unsigned" as const,
-                  origin: undefined,
-                  note: "claim 只能由作者/PI 签署；当前为待签状态。"
-                }
-              : entry
-          ),
+          evidence: previewCreated
+            ? item.evidence.filter((entry) => entry.id !== demo.id)
+            : item.evidence.map((entry) =>
+                entry.id === demo.id
+                  ? {
+                      ...entry,
+                      status: "unsigned" as const,
+                      origin: undefined,
+                      note: "claim 只能由作者/PI 签署；当前为待签状态。"
+                    }
+                  : entry
+              ),
           gates: gate(item.gates, "G5", "blocked", "claim 待人工签署；closure 未运行"),
           messages: [
             ...item.messages,
@@ -2114,6 +2621,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       importSignedClaim: (record, scopeWarning) => {
         const task = currentTask();
         if (!task) return;
+        if (task.replay && task.replay.basis !== "demo") {
+          notify("真实/固定样本回放为只读；请将 claim 导入本地运行任务");
+          return;
+        }
         const claim = task.evidence.find(
           (item) => item.kind === "claim" && (item.status !== "signed" || item.origin === "demo")
         );
@@ -2121,12 +2632,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           notify("没有待回填的 claim；当前产物已处于已签状态");
           return;
         }
+        const delegated = record.signatureKind === "delegated";
         const note = [
           `导入自 ${record.claimId} · status=${record.status}`,
-          `人签理由：${record.humanReason}`,
+          delegated ? `委托理由（非人签）：${record.humanReason}` : `人签理由：${record.humanReason}`,
           ...(scopeWarning ? [scopeWarning] : []),
           ...(record.warnings.length ? [`产物警告：${record.warnings[0]}`] : [])
         ].join("；");
+        delete demoPreviewBaselines[task.id];
         mutateTask(task.id, (item) => ({
           ...item,
           evidence: item.evidence.map((entry) =>
@@ -2134,7 +2647,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
               ? {
                   ...entry,
                   status: "signed" as const,
-                  origin: "cli-import" as const,
+                  origin: delegated ? "delegated" as const : "cli-import" as const,
                   text: record.statement,
                   scope: record.scope,
                   refs: record.evidenceRefs.length ? record.evidenceRefs : entry.refs,
@@ -2142,15 +2655,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                 }
               : entry
           ),
-          gates: gate(item.gates, "G5", "blocked", "已导入 CLI claim.json；closure 与导出签名仍需 CLI 人签"),
+          gates: gate(item.gates, "G5", "blocked", delegated
+            ? "已导入 autopilot 委托签（非人签）；人工门仍未通过，closure 与导出签名仍需 CLI 人签"
+            : "已导入 CLI claim.json；closure 与导出签名仍需 CLI 人签"),
           messages: [
             ...item.messages,
             message(
               "agent",
-              "**已导入 CLI 签署产物**\n\n- 读取 `claim/claim.json`，未代签、未回写证据层\n- claim_id / statement / scope / human_reason 均已校验\n" +
+              delegated
+                ? "**已导入 autopilot 委托签（非人签）**\n\n- 检测到 `[delegated:autopilot]`，不会显示为作者人签\n- claim_id / statement / scope / evidence_refs / human_reason 均已校验\n"
+                : "**已导入 CLI 签署文件（未验签）**\n\n- 读取 `claim/claim.json`，未代签、未回写证据层\n- claim_id / statement / scope / evidence_refs / human_reason 均已校验\n- 浏览器没有签名链，不会把导入文件本身当作已验证人签\n" +
                 (scopeWarning ? `- 注意：${scopeWarning}\n` : "") +
                 "\n> 后续 closure 与导出签名仍由本地 CLI 完成。",
-              claimGateCard("pass", { ...claim, status: "signed", origin: "cli-import" })
+              claimGateCard("needs_human", { ...claim, status: "signed", origin: delegated ? "delegated" : "cli-import" })
             )
           ]
         }));
@@ -2166,9 +2683,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           notify("全自动运行中；生成写作槽位前请先暂停并停止");
           return;
         }
-        const signed = task.evidence.some((item) => item.kind === "claim" && item.status === "signed");
+        if (task.runtime) {
+          notify("runtime 任务不使用本地演示槽位；请从本次运行的 paper / manuscript 产物查看真实绑定");
+          get().actions.setContextTab("evidence");
+          return;
+        }
+        const signed = hasHumanSignedClaim(task);
         mutateTask(task.id, (item) => {
-          const claimSigned = item.evidence.some((entry) => entry.kind === "claim" && entry.status === "signed");
+          const claimSigned = hasHumanSignedClaim(item);
           const card = writingCard({ claimSigned, protocolFrozen: item.protocolFrozen });
           const bound = card.type === "writing" ? card.slots.filter((slot) => slot.status === "bound").length : 0;
           return appendAutoSkill({
@@ -2433,6 +2955,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       startLiveRun: async (source, taskType, flowMode, options) => {
         const task = currentTask();
         if (!task) return;
+        if (runSubmissions.has(task.id)) {
+          notify("正在等待本地服务确认提交");
+          return;
+        }
+        const draftOnly = task.conversationDraft && !task.runtime;
+        if (draftOnly && !source) {
+          get().actions.setContextTab("run");
+          return;
+        }
         if (task.access === "read_only") {
           notify("只读模式不启动本地 API 运行");
           return;
@@ -2449,11 +2980,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           notify("已有本地 API 运行进行中");
           return;
         }
+        const hasResearchState = Boolean(task.runtime || task.completedStages.length || task.evidence.length || task.protocol || task.run);
+        if (!draftOnly && hasResearchState && !permissionBypass) {
+          pendingRuntimeRerun = { taskId: task.id, args: [source, taskType, flowMode, options] };
+          set((state) => ({ ui: { ...state.ui, permissionRequest: {
+            id: uid("perm"), kind: "rerun_runtime", taskId: task.id,
+            title: "重新运行会替换当前研究状态？",
+            detail: "旧证据、协议与运行状态会从当前面板清除，历史消息保留；已签 claim 不允许重跑。"
+          } } }));
+          return;
+        }
         const chosen = source ?? defaultRuntimeSource(task);
+        const frontier = options?.frontier;
+        if (frontier?.fixture && chosen !== "fixture") {
+          notify("固定样本候选须选择示例语料");
+          return;
+        }
+        const method = frontier?.method || (options?.method ?? (draftOnly ? task.draftMethodId : ""))?.trim() || "";
         const chosenType = taskType ?? "auto";
-        const topic = (task.goal || task.name).trim().slice(0, 500);
-        if (topic.length < 2) {
-          notify("任务主题太短，无法启动 pipeline");
+        const topic = draftOnly
+          ? draftResearchBrief(task).trim()
+          : (task.goal || task.name).trim().slice(0, RUNTIME_TOPIC_LIMIT);
+        if (topic.length < 2 || topic.length > RUNTIME_TOPIC_LIMIT) {
+          notify(`请在运行面板将研究说明调整到 2–${RUNTIME_TOPIC_LIMIT} 字符`);
           return;
         }
         const isZh = /[\u4e00-\u9fff]/.test(topic);
@@ -2461,6 +3010,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           ? "fixture 演示语料：只验证流程与证据边界，不是科学结论，也不能引用。"
           : chosen === "openalex"
             ? "OpenAlex 只返回摘要线索；未取得全文的来源不会生成 span，也不会产生 claim。"
+            : chosen === "local"
+              ? "本地已配置的全文语料；证据范围以实际取得的段落为准。"
             : "冻结 CC-BY 真实正文；若主题不在语料范围内，会明确返回证据不足。";
         const initial: Card = {
           type: "runtime-run",
@@ -2475,26 +3026,48 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           evidencePackages: [],
           note: chosenType === "auto" ? `${note} 任务类型由 runtime 自动路由。` : `${note} 任务类型：${chosenType}。`,
         };
-        const pendingMessage = message("agent", `本地 API 任务已提交：${topic}\n\n${initial.note}`, initial);
-        mutateTask(task.id, (item) => ({
-          ...item,
-          evidencePackages: [],
-          runtime: { source: chosen, appliedAt: new Date().toISOString() },
-          messages: [
-            ...item.messages.filter(
-              (entry) =>
-                !(
-                  entry.role === "system" &&
-                  entry.text.startsWith("STATIC WORKSPACE")
-                )
-            ),
-            message(
-              "system",
-              "RUNTIME WORKSPACE · 本地 API pipeline；claim/closure/export 仍需离线人工签署。"
-            ),
-            pendingMessage
-          ]
-        }));
+        const pendingMessage = message("agent", `本地运行已受理。\n\n${initial.note}`, initial);
+        const attachRun = (job: Awaited<ReturnType<typeof createRun>>) => {
+          delete demoPreviewBaselines[task.id];
+          mutateTask(task.id, (item) => ({
+            ...item,
+            ...(draftOnly ? { goal: topic } : {}),
+            status: "active",
+            stage: 0,
+            completedStages: [],
+            autoStages: resetAutoStages(),
+            coverage: { sources: 0, spans: 0, gaps: 0, abstractOnly: 0 },
+            gates: [],
+            evidence: [],
+            evidencePackages: [],
+            protocol: null,
+            protocolFrozen: false,
+            run: null,
+            evaluation: emptyEvaluation(),
+            evolution: { status: "idle", candidate: null, lease: "", history: [] },
+            toolCalls: [],
+            guidance: [],
+            budget: { ...item.budget, used: 0 },
+            auto: { running: false, paused: false, index: 0, cycle: item.auto.cycle, gate: "", gateApproved: false },
+            draftMethodId: undefined,
+            methodId: job.request?.method ?? method,
+            replay: undefined,
+            runtime: { source: chosen, appliedAt: new Date().toISOString() },
+            messages: [
+              ...item.messages
+                .filter((entry) => !(entry.role === "system" && entry.text.startsWith("STATIC WORKSPACE")))
+                .map((entry) => ({ ...entry, origin: entry.origin ?? transcriptOrigin(item) })),
+              message(
+                "system",
+                "RUNTIME WORKSPACE · 本地 API pipeline；claim/closure/export 仍需离线人工签署。",
+                undefined,
+                "live_run"
+              ),
+              { ...pendingMessage, card: { ...initial, jobId: job.job_id, methodId: job.request?.method ?? method,
+                frontierSelection: job.request?.frontier_selection }, origin: "live_run" as const }
+            ]
+          }));
+        };
         const messageId = pendingMessage.id;
         const updateCard = (patch: Partial<Extract<Card, { type: "runtime-run" }>>) => {
           mutateTask(task.id, (item) => {
@@ -2506,10 +3079,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                 .filter(
                   (event, index, list) =>
                     list.findIndex((item) => item.seq === event.seq) === index
-                )
-                .slice(-40);
+                );
               for (const event of merged) {
-                if (event.type !== "step_end" && event.type !== "stage_end") continue;
+                if (!["step_end", "stage_end", "stage_complete", "stage_reused"].includes(event.type)) continue;
                 const index = runtimeStageIndex(event.stage);
                 if (index >= 0) completedStages.add(index);
               }
@@ -2537,6 +3109,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         let lastSeq = 0;
         let pollErrors = 0;
         let lastExecStats: { counts?: Record<string, number>; faces?: number } | undefined;
+        let artifactErrors: string[] = [];
         const poll = async (jobId: string) => {
           try {
             const [job, eventBody, execBody] = await Promise.all([
@@ -2564,11 +3137,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                 : "running") as "queued" | "running" | "completed" | "failed";
             let artifacts: Awaited<ReturnType<typeof loadRunArtifacts>> = [];
             if (finished) {
-              // An interrupted artifact fetch must not turn a completed run into a failed one.
+              artifactErrors = [];
               try {
                 artifacts = await loadRunArtifacts(jobId);
-              } catch {
+              } catch (error) {
                 artifacts = [];
+                artifactErrors.push(`artifact list: ${error instanceof Error ? error.message : String(error)}`);
               }
             }
             pollErrors = 0;
@@ -2579,6 +3153,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
               runId: job.result?.run_id,
               jobDir: job.result?.job_dir,
               fixtureMode: job.result?.fixture_mode,
+              frontierReview: job.result?.frontier_review,
               verdictBus: job.verdict_bus,
               execStats: lastExecStats,
               route: job.result?.route,
@@ -2586,6 +3161,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
               flowMode: job.result?.flow_mode,
               stoppedAt: job.result?.stopped_at,
               gates: job.result?.gates,
+              article: job.result?.article,
               ...(lastStage ? { stage: lastStage } : {}),
               lastEvent: last?.message ?? undefined,
               eventLog: events.map((event) => ({
@@ -2593,10 +3169,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                 type: event.type,
                 stage: event.stage,
                 message: event.message,
+                data: event.data,
                 ts: event.ts
               })),
               warnings: job.result?.warnings ?? [],
               artifacts,
+              artifactErrors,
               evidencePackages: job.result?.evidence_packages ?? [],
               supportAudit: job.result?.support_audit,
               failure:
@@ -2643,8 +3221,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                       abstractOnly: item.coverage.abstractOnly
                     }
                   }));
-                } catch {
-                  // Coverage stays at its previous value if the artifact cannot be read.
+                } catch (error) {
+                  artifactErrors.push(`literature.json: ${error instanceof Error ? error.message : String(error)}`);
                 }
               }
               const loadLoopArtifact = async (suffix: string): Promise<unknown> => {
@@ -2652,7 +3230,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                 if (!artifact) return undefined;
                 try {
                   return await loadRunArtifactJson<unknown>(artifact.url);
-                } catch {
+                } catch (error) {
+                  artifactErrors.push(`${suffix}: ${error instanceof Error ? error.message : String(error)}`);
                   return undefined;
                 }
               };
@@ -2672,7 +3251,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                 loadLoopArtifact("claim-registry.json"),
                 loadLoopArtifact("closure-report.json"),
                 loadLoopArtifact("loop-capsule.json")
-              ]);              mutateTask(task.id, (item) => ({
+              ]);
+              updateCard({ artifactErrors: [...artifactErrors] });
+              mutateTask(task.id, (item) => ({
                 ...item,
                 runtimeLoop: compactRuntimeLoop({
                   idea: ideaArtifact,
@@ -2704,7 +3285,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                     ]
                   }));
                   notify("runtime 产物已回填到证据链；claim 仍需离线人签");
-                } catch {
+                } catch (error) {
+                  artifactErrors.push(`demo.json: ${error instanceof Error ? error.message : String(error)}`);
+                  updateCard({ artifactErrors: [...artifactErrors] });
                   notify("pipeline 完成，但 demo.json 回填失败；可直接打开产物核对");
                 }
               } else {
@@ -2730,10 +3313,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
               notify("本地 API 轮询中断；可手动刷新产物列表");
               return;
             }
-            updateCard({ status: "failed", error: error instanceof Error ? error.message : String(error) });
-            notify("本地 API 轮询失败");
+            updateCard({
+              status: "running",
+              error: "与本地服务的连接中断，后台任务可能仍在运行；当前状态未知。请恢复连接后刷新页面重新读取。"
+            });
+            notify("运行状态暂不可同步；没有把网络中断判成执行失败");
           }
         };
+        let accepted = false;
+        runSubmissions.add(task.id);
         try {
           const job = await createRun({
             topic,
@@ -2746,15 +3334,31 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
             openalex: chosen === "openalex",
             planner: "gateway",
             run_dataset: options?.runDataset || "",
+            security_domain: options?.securityDomain || "",
+            security_input: options?.securityInput?.trim() || "",
+            security_authorization: options?.securityAuthorization?.trim() || "",
             run_seeds: options?.runSeeds ?? 3,
-            flow_mode: flowMode ?? "review",
+            flow_mode: flowMode ?? "strict",
             g1_decision_file: options?.g1DecisionFile?.trim() || "",
             protocol_file: options?.protocolFile?.trim() || "",
             claim_file: options?.claimFile?.trim() || "",
             bibliography_file: options?.bibliographyFile?.trim() || "",
             run_dir: options?.runDir?.trim() || "",
+            method,
+            dynamic_workflow: Boolean(options?.dynamicWorkflow),
+            workflow_state_file: options?.workflowStateFile?.trim() || "",
+            workflow_max_cycles: options?.workflowMaxCycles ?? 3,
+            workflow_max_workers: options?.workflowMaxWorkers ?? 4,
+            frontier_candidate: frontier?.planInput ? {
+              candidate_id: frontier.candidateId,
+              plan_sha256: frontier.planSha256,
+              ledger: frontier.planInput,
+              blueprint: frontier.blueprint
+            } : undefined
           });
-          updateCard({ jobId: job.job_id, status: "queued" });
+          if (!job.job_id) throw new Error("本地服务没有返回运行编号");
+          attachRun(job);
+          accepted = true;
           let stream: EventSource | null = null;
           try {
             stream = new EventSource(
@@ -2775,6 +3379,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
                       type: event.type,
                       stage: event.stage,
                       message: event.message,
+                      data: event.data,
                       ts: event.ts
                     }
                   ]
@@ -2805,22 +3410,31 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           // A static build disables the runtime at compile time; reporting it as
           // "start the runtime" misattributes a build-time limitation to the user.
           const staticDisabled = __STATIC_ONLY__ && detail.includes("runtime disabled in static build");
-          updateCard({
-            status: "failed",
-            error: staticDisabled ? "静态演示构建不支持真实运行" : detail
-          });
-          notify(
-            staticDisabled
-              ? "当前是静态演示构建，runtime 在编译时已禁用；/live 需以非 static 模式重新构建前端"
-              : "本地 API 启动失败：需要先运行 runtime"
-          );
+          if (accepted) {
+            updateCard({ status: "failed", error: detail });
+            notify("读取本地运行状态失败，可到执行环境查看运行记录");
+          } else {
+            const result = staticDisabled
+              ? "静态演示构建不支持本地运行。"
+              : `提交未获确认。请先在执行环境核对运行记录，再尝试提交。\n\n${detail}`;
+            mutateTask(task.id, (item) => ({
+              ...item,
+              messages: [...item.messages, message("system", result, undefined, item.runtime ? "live_run" : undefined)]
+            }));
+            notify(staticDisabled ? result : "提交未获确认，已保留会话内容");
+          }
+        } finally {
+          runSubmissions.delete(task.id);
         }
       },
       confirmPermission: () => {
         const request = get().ui.permissionRequest;
         if (!request) return;
         const task = currentTask();
-        if (!task || task.id !== request.taskId) {
+        const teachingApproval = request.kind === "approve_candidate" || request.kind === "approve_tool";
+        if (!task || task.id !== request.taskId
+          || (teachingApproval && (get().ui.welcomeOpen || !canUseTeachingControls(task)))) {
+          if (request.kind === "rerun_runtime") pendingRuntimeRerun = null;
           set((state) => ({ ui: { ...state.ui, permissionRequest: null } }));
           notify("任务已切换；权限请求已取消");
           return;
@@ -2848,6 +3462,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
             case "approve_tool":
               get().actions.approveToolCall(request.targetId ?? "");
               break;
+            case "rerun_runtime": {
+              const pending = pendingRuntimeRerun;
+              pendingRuntimeRerun = null;
+              if (pending?.taskId === task.id) void get().actions.startLiveRun(...pending.args);
+              break;
+            }
           }
         } finally {
           permissionBypass = false;
@@ -2855,6 +3475,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       },
       cancelPermission: () => {
         const request = get().ui.permissionRequest;
+        if (request?.kind === "rerun_runtime") pendingRuntimeRerun = null;
         set((state) => ({ ui: { ...state.ui, permissionRequest: null } }));
         if (request) {
           const task = currentTask();
@@ -2870,6 +3491,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
       startAuto: () => {
         const task = currentTask();
         if (!task) return;
+        // The demo player is a replay; starting governed auto means leaving it.
+        if (get().ui.demoPlayer) {
+          set((state) => ({ ui: { ...state.ui, demoPlayer: null } }));
+        }
         if (task.auto.running) {
           notify(task.auto.paused ? "全自动已暂停；请使用继续或停止" : "全自动正在运行");
           return;
@@ -2988,9 +3613,181 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         }));
         notify("已停止全自动");
       },
-      previewCandidate: () => {
-        const task = currentTask();
+      // ------------------------------------------------------------------
+      // One-click demo player: replays a seeded transcript message by message.
+      // Every action below only touches ui.demoPlayer (in-memory, not
+      // persisted); task fields (gates/evidence/claim/messages) are never
+      // written, so a demo can never be mistaken for real task state.
+      // ------------------------------------------------------------------
+      startDemoPlayer: (storyline) => {
+        const meta = DEMO_STORYLINES[storyline ?? "teaching"];
+        const task = get().tasks.find((item) => item.id === meta.taskId);
+        if (!task) {
+          notify("演示会话不存在；可用命令面板「重置示例」恢复种子会话");
+          return;
+        }
+        set((state) => ({
+          selectedTaskId: meta.taskId,
+          activeWorkspaceId: task.workspaceId,
+          ui: {
+            ...state.ui,
+            demoPlayer: createDemoPlayerState(meta.id),
+            welcomeOpen: false,
+            sidebarOpen: false,
+            contextOpen: true,
+            contextCollapsed: false,
+            contextTab: "flow",
+            focusStage: null,
+            focusMessage: null,
+            expandedWorkspaces: {
+              ...state.ui.expandedWorkspaces,
+              [task.workspaceId]: true
+            }
+          }
+        }));
+      },
+      demoTick: () => {
+        const state = get();
+        const player = state.ui.demoPlayer;
+        if (!player || !player.playing || player.finished) return;
+        const task = state.tasks.find((item) => item.id === player.taskId);
         if (!task) return;
+        const next = task.messages[player.revealCount];
+        if (!next) {
+          set((s) => ({
+            ui: { ...s.ui, demoPlayer: { ...player, playing: false, finished: true } }
+          }));
+          return;
+        }
+        const stageChanged = Boolean(next.stage) && next.stage !== player.stageId;
+        // The gate pause fires when the gate stage's WHOLE span is revealed —
+        // some sessions tag several messages inside S5b (verdict + gate card),
+        // and pausing on the first would stop before the gate card itself.
+        const gateSpan = demoStageSpans(task.messages).find(
+          (span) => span.stage === next.stage
+        );
+        const atGate =
+          isDemoGateStage(player.storyline, next.stage ?? null) &&
+          gateSpan !== undefined &&
+          player.revealCount === gateSpan.last;
+        const wasLast = player.revealCount + 1 >= task.messages.length;
+        set((s) => ({
+          ui: {
+            ...s.ui,
+            demoPlayer: {
+              ...player,
+              revealCount: player.revealCount + 1,
+              stageId: next.stage ?? player.stageId,
+              stageTick: stageChanged ? player.stageTick + 1 : player.stageTick,
+              // The claim human gate is the demo's centerpiece: reveal the gate
+              // message, then stop so the presenter can narrate it.
+              playing: atGate || wasLast ? false : player.playing,
+              finished: wasLast
+            }
+          }
+        }));
+      },
+      demoTogglePlay: () => {
+        const player = get().ui.demoPlayer;
+        if (!player || player.finished) return;
+        set((s) => ({
+          ui: { ...s.ui, demoPlayer: { ...player, playing: !player.playing } }
+        }));
+      },
+      demoStep: (direction) => {
+        const state = get();
+        const player = state.ui.demoPlayer;
+        if (!player) return;
+        const task = state.tasks.find((item) => item.id === player.taskId);
+        if (!task) return;
+        const spans = demoStageSpans(task.messages);
+        if (!spans.length) return;
+        const stageIndex = spans.findIndex((span) => span.stage === player.stageId);
+        const targetIndex = stageIndex < 0 ? 0 : stageIndex + direction;
+        // Stepping past the edges clamps: before the first stage rewinds to the
+        // transcript head; past the last stage finishes the replay.
+        if (targetIndex < 0) {
+          set((s) => ({
+            ui: {
+              ...s.ui,
+              demoPlayer: { ...player, revealCount: 0, stageId: null, stageTick: player.stageTick + 1, playing: false, finished: false }
+            }
+          }));
+          return;
+        }
+        if (targetIndex >= spans.length) {
+          set((s) => ({
+            ui: {
+              ...s.ui,
+              demoPlayer: { ...player, revealCount: task.messages.length, playing: false, finished: true }
+            }
+          }));
+          return;
+        }
+        const target = spans[targetIndex];
+        set((s) => ({
+          ui: {
+            ...s.ui,
+            demoPlayer: {
+              ...player,
+              revealCount: target.last + 1,
+              stageId: target.stage,
+              stageTick: player.stageTick + 1,
+              playing: false,
+              finished: false
+            }
+          }
+        }));
+      },
+      demoSeekStage: (stageId) => {
+        const state = get();
+        const player = state.ui.demoPlayer;
+        if (!player) return;
+        const task = state.tasks.find((item) => item.id === player.taskId);
+        if (!task) return;
+        const span = demoStageSpans(task.messages).find((item) => item.stage === stageId);
+        if (!span) return;
+        set((s) => ({
+          ui: {
+            ...s.ui,
+            focusMessage: null,
+            focusStage: { id: stageId, tick: Date.now() },
+            demoPlayer: {
+              ...player,
+              revealCount: span.last + 1,
+              stageId: span.stage,
+              stageTick: player.stageTick + 1,
+              playing: false,
+              finished: false
+            }
+          }
+        }));
+      },
+      demoSignGate: () => {
+        const player = get().ui.demoPlayer;
+        if (!player) return;
+        // Teaching storyline only: the real replay's on-disk signature is a
+        // delegated one and must not be presented as a human signature.
+        if (!DEMO_STORYLINES[player.storyline].allowDemoSign) {
+          notify("真实闭环回放不提供模拟人签；盘上签名是委托签，不是人签");
+          return;
+        }
+        // In-memory demo state only; the claim/gates on the task stay untouched.
+        set((s) => ({
+          ui: { ...s.ui, demoPlayer: { ...player, signed: true, playing: true } }
+        }));
+      },
+      demoSwitch: (storyline) => {
+        const player = get().ui.demoPlayer;
+        if (player && player.storyline === storyline) return;
+        get().actions.startDemoPlayer(storyline);
+      },
+      demoExit: () => {
+        set((state) => ({ ui: { ...state.ui, demoPlayer: null } }));
+      },
+      previewCandidate: () => {
+        const task = currentTeachingTask();
+        if (!task || denyReadOnly(task, "生成教学候选")) return;
         if (task.evolution.candidate) {
           notify("已有自进化候选");
           return;
@@ -3015,7 +3812,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         notify("已生成自进化候选（演示数据）");
       },
       approveCandidate: () => {
-        const task = currentTask();
+        const task = currentTeachingTask();
         if (!task?.evolution.candidate || task.evolution.candidate.status !== "pending") return;
         if (denyReadOnly(task, "批准自进化候选")) return;
         if (
@@ -3051,8 +3848,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         notify("演示状态已更新；正式准入仍须 CLI 人签");
       },
       rejectCandidate: () => {
-        const task = currentTask();
+        const task = currentTeachingTask();
         if (!task?.evolution.candidate || task.evolution.candidate.status !== "pending") return;
+        if (denyReadOnly(task, "演练拒绝候选")) return;
         mutateTask(task.id, (item) => {
           const candidate = item.evolution.candidate;
           if (!candidate) return item;
@@ -3071,8 +3869,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         notify("候选已拒绝；负结果保留");
       },
       rollbackHarness: () => {
-        const task = currentTask();
+        const task = currentTeachingTask();
         if (!task?.evolution.candidate || task.evolution.candidate.status !== "active") return;
+        if (denyReadOnly(task, "演练回滚")) return;
         mutateTask(task.id, (item) => {
           const candidate = item.evolution.candidate;
           if (!candidate) return item;
@@ -3097,7 +3896,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         if (!options?.silent) notify("模型设置已应用（仅本地）");
       },
       registerPlugin: (plugin) => {
-        const task = get().ui.welcomeOpen ? undefined : currentTask();
+        const current = get().ui.welcomeOpen ? undefined : currentTask();
+        const task = canUseTeachingControls(current) && current.access !== "read_only" ? current : undefined;
         const registered: Plugin = { ...plugin, id: uid("mcp"), status: "ready" };
         set((state) => ({
           plugins: [...state.plugins, registered],
@@ -3107,21 +3907,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
               )
             : state.tasks
         }));
-        notify(task ? "MCP server 已登记并绑定当前会话；未发起真实连接" : "MCP server 已登记；创建会话后可启用");
+        notify(task ? "连接描述已保存，并加入当前教学会话" : "连接描述已保存到浏览器");
       },
       togglePlugin: (id) => {
-        const task = currentTask();
-        if (!task) return;
+        const task = currentTeachingTask();
+        if (!task || denyReadOnly(task, "更改教学连接器")) return;
         const enabled = task.plugins.includes(id);
         mutateTask(task.id, (item) => ({
           ...item,
           plugins: enabled ? item.plugins.filter((pluginId) => pluginId !== id) : [...item.plugins, id]
         }));
-        notify(enabled ? "已在本任务停用连接器" : "已在本任务启用连接器（仍无真实连接）");
+        notify(enabled ? "已从教学会话移除连接器" : "已将连接器加入教学会话");
       },
       proposeToolCall: () => {
-        const task = currentTask();
-        if (!task) return;
+        const task = currentTeachingTask();
+        if (!task || denyReadOnly(task, "生成教学提议")) return;
         if (!task.plugins.includes("github")) {
           notify("GitHub MCP 未启用；请先在插件面板启用");
           return;
@@ -3144,7 +3944,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
           toolCalls: [call, ...item.toolCalls],
           messages: [
             ...item.messages,
-            message("agent", "准备调用 GitHub MCP 的只读 search_repositories；工具结果进入会话前需要你逐次批准。", {
+            message("agent", "这是 GitHub 搜索的教学提议。批准后会展示一份固定结果，供你练习核对来源。", {
               type: "tool",
               server: call.server,
               tool: call.tool,
@@ -3157,7 +3957,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         openOverlay("pluginsOpen");
       },
       approveToolCall: (id) => {
-        const task = currentTask();
+        const task = currentTeachingTask();
         if (!task) return;
         const call = task.toolCalls.find((item) => item.id === id && item.status === "proposed");
         if (!call) return;
@@ -3165,7 +3965,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         if (
           !requestPermission(task, {
             kind: "approve_tool",
-            title: "批准外部工具调用",
+            title: "演练批准工具结果",
             detail: `${call.server} · ${call.tool}：${call.args}。结果进入会话后仍视为 UNTRUSTED。`,
             targetId: id
           })
@@ -3189,8 +3989,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         notify("已批准本次只读调用（演示数据）");
       },
       denyToolCall: (id) => {
-        const task = currentTask();
-        if (!task) return;
+        const task = currentTeachingTask();
+        if (!task?.toolCalls.some((call) => call.id === id && call.status === "proposed")
+          || denyReadOnly(task, "演练拒绝工具结果")) return;
         mutateTask(task.id, (item) => ({
           ...item,
           toolCalls: item.toolCalls.map((entry) => (entry.id === id ? { ...entry, status: "denied" } : entry)),
@@ -3213,7 +4014,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => {
         URL.revokeObjectURL(url);
         notify("工作台状态已导出为 JSON");
       },
-      resetWorkspace: () => {
+      resetWorkspace: async () => {
+        await folderStorage.disconnect();
+        usePreviewStore.getState().clear();
+        usePreviewStore.getState().close();
+        for (const id of Object.keys(demoPreviewBaselines)) delete demoPreviewBaselines[id];
         staticAdapter.clear();
         set({
           ...createSeedWorkspace(),

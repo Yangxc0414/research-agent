@@ -2,7 +2,7 @@
 id: feedback
 name: 反馈端口
 stage: S5–S16
-version: 0.6.0
+version: 0.7.1
 status: pilot
 owner: research-agent
 inputs:
@@ -43,7 +43,7 @@ invariants:
 
 - `research_agent/feedback.py`：注册表 `_LOOPS` + `run_feedback(project, loops=None, limit)`；`loops=None`（默认）→ 返回 `status=disabled` 且**不落盘任何文件**。
 - 已注册环（v0.1.0）：`lineage_reverify`——溯源/失效传播环的回指侧：observe = 对每个含 `lineage/lineage.json` 的 run 重跑 `LineageAgent().verify`（只读），state = impact 的 `status/changed/stale/requires_reclosure/requires_resign/export_allowed`；propose = 记录回执 + stale 时给出人工下一步文案；gate = 只读自动放行、改动类一律拒绝；apply = 账本记录。
-- v0.2.0：确定性决策表 `verdict_action_table(rows)` + `t6b_falsification` 环；v0.3.0：`belief_revision` / `homogeneity` 环（记录化）。
+- v0.2.0：确定性决策表 `verdict_action_table(rows)` + `t6b_falsification` 环；v0.3.0：`belief_revision` / `homogeneity` 环（记录化）。v0.7.1：动作表把 `runs/<id>/claim` 与 `runs/<id>/loop-capsule.json` 归一到 `runs/<id>`，使真实判定总线的 closure/claim 行能参与同一不变量检查。
 - v0.4.0 消费侧：`generation_constraints(project)`——generation_constraint 行的只读消费端，来源 sha256 新鲜度校验（stale 默认拒绝）。idea 模块 0.25.0 消费它（lens 多样性强制、shortlist 降权、否证条件携带）并把 `feedback_constraints_applied` provenance 写入 idea.json；pipeline（integration 0.50.0）接线。图① 后三环由此从「记录化」变为「判定 → 下一步动作」。
 - CLI：`python -m research_agent feedback list` / `feedback run --project P [--loops lineage_reverify] [--limit N]`；MCP/HTTP 暂不暴露（roadmap）。
 - 是否联网：否。fixture：测试用临时目录伪造最小 run（run-capsule + claim），lineage manifest 由 `LineageAgent().build` 真实生成。
@@ -65,6 +65,8 @@ invariants:
 
 ## Changelog
 
+- 2026-11-25 · v0.7.1 · status=pilot · 判定动作归一化：runs/<id>/claim 与 runs/<id>/loop-capsule.json 在动作表中归并到 runs/<id>，真实判定总线输出现在能检出 closure 已签而 claim 未签；同一 run 按 claim → closure 的最早未完成阶段给出动作，避免 ready closure 遮蔽未签 claim；补 collect 输出与 next_actions 回归测试。
+- 2026-11-24 · v0.7.0 · status=pilot · 编排级自改进第 5 环 orchestration_review：观察 method/events 真实 run，orchestration_conformance 对账声明覆盖/顺序 vs 实际事件顺序；非一致产出带 events sha256 的 observation → orchestration_review 提案 → 只读 gate auto_allowed → 记录回执；不自动重排、不产生 Claim/gate。真实 ese-explore run 自检 not_supported（run 缺失、idea/figure/paper 越界、顺序相反）。tests/test_feedback OrchestrationReviewTest。
 - 2026-11-11 · v0.6.0 · status=pilot · 类型化约束协议：三环 proposal 增 constraint_kind（carry_falsification/require_falsification_binding/demote_candidate/carry_forward/require_lens_diversity）+ payload；generation_constraints 输出 generation-constraints-0.2 透传 kind/payload，旧文本账本在消费边缘一次性推断并标 legacy_inferred=True——生成端不再依赖英文散文匹配；未知 kind 不猜测、不消费。tests/test_feedback 2 项。
 - 2026-11-11 · v0.5.0 · status=pilot · 证据链加固：belief_revision 观察改绑主来源 idea-review.json（判定侧）+ 辅助绑定 idea.json（标题侧）；generation_constraints 同时校验主/辅 sha256，任一变化即 stale 默认拒绝——评审改了而约束不失效的洞被堵上。tests/test_feedback 增 review 变更失效断言。
 - 2026-11-11 · v0.4.0 · status=pilot · 消费侧落地：generation_constraints(project) 读 feedback-ledger 的 generation_constraint 行，逐条重算来源 sha256——不匹配即默认拒绝入 stale 清单（上游变更→失效→回指复验在生成消费侧的落点）；只读、不写盘；idea 模块消费并写 provenance（见 idea 0.25.0）。图① 后三环从「记录化」升级为「判定→下一步动作」。tests/test_feedback 增消费侧断言。

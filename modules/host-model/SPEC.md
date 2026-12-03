@@ -2,7 +2,7 @@
 id: host-model
 name: 宿主模型交接
 stage: META
-version: 0.7.0
+version: 0.8.0
 status: pilot
 owner: research-agent
 inputs:
@@ -68,7 +68,7 @@ Agent（Qoder / Claude Code / Codex / Zcode）用它自己的模型完成，再�
 - Provider：`models/types.py` 新增 `kind="host_agent"`；该 kind 不需要 key，也不需要
   `base_url`，`ModelGateway.complete` 对它走账本而不是网络请求。
 - 绑定：`GatewayStore.bindings[module] = "host.<profile>"` 即可让该模块的生成步骤转交宿主。
-- 账本：`runtime_data/host-model/turns.json`（原子写，单一默认路径，避免多份状态）。
+- 账本：`runtime_data/host-model/turns.json`（唯一临时文件原子写，单一默认路径，避免多份状态）；create/respond/void 使用进程内锁，保证同一 turn 不会被并发重复消费。
 - 是否联网：否。本模块本身不发起任何网络请求。
 - fixture：无。turn 内容是真实提交内容；宿主自报标签不参与判定。
 - 归因（v0.2.0）：`HostModelPort` 携带 `provider_id / provider_kind / model_name`，`turn_ids`
@@ -97,6 +97,9 @@ Agent（Qoder / Claude Code / Codex / Zcode）用它自己的模型完成，再�
 
 ## Changelog
 
+- 2026-11-29 · v0.8.0 · status=pilot · 可绑定模块清单加入 `signal-distill`（models/types.py MODULE_IDS）：新模块按 design/192 增量 1 需要无 key 的 host_model turns 路径（`host-model bind --modules signal-distill` → HostModelPort），此前 store 加载会剥掉白名单外的绑定键。既有六模块行为不变。
+- 2026-11-25 · v0.7.2 · status=pilot · 并发一次性消费：ModelTurnLedger 的 create/respond/void 写入加进程内锁，避免同一 turn 被并发重复接受或覆盖。
+- 2026-11-18 · v0.7.1 · status=pilot · gateway 空内容错误带 finish_reason 与 token 预算提示：区分模型未给内容与 max_tokens 耗尽，便于调试写作与设计阶段
 - 2026-11-03 · v0.7.0 · status=pilot · 契约输出升 host-contract-0.3：face_coverage 增加 reverse 段（未到达表面分类计数、截断状态与边界），宿主一次协商即可读到"MCP 面够不到什么、哪些缺席还没写理由"。tests/test_handoff 的 schema pin 同步到 0.3，属预期升版。
 - 2026-11-03 · v0.6.0 · status=pilot · 契约输出升 host-contract-0.2：新增 face_coverage 字段，宿主做一次协商即可读到"哪个能力由哪一面服务"（faces 计数、已声明/未核验条目、未核验清单与边界），不再需要自行 import face_coverage；同时因为这里不导入 runtime，HTTP 目标显式标 http_targets_verified=false 并在 boundary 里说明未经校验，不装作查过。build.boundary 改为直接给出对照命令：与新起的 `python -m research_agent handoff contract` 比指纹，不同即说明常驻服务在跑旧代码必须重启——"调用成功"不等于"行为是当前代码"。矩阵构建失败时也如实返回 error 字段而不是省略该节。用例 3 个新增（契约含矩阵且如实标注未校验、boundary 含对照命令、include_http=True 时仍逐条校验 HTTP 声明）；tests/test_handoff 里的 schema pin 同步到 0.2（这是本次契约变更的预期升版，不是放宽断言）。
 - 2026-10-30 · v0.4.2 · status=pilot · 0.4.2（2026-10-30）：修掉协商里的一处误报：会调用工具的宿主不该因为 handoff 目录不可写而被判 no_writable_handoff_directory——它根本不走文件通道。实测 can_call_tools+can_serve_model 在 outbox 指向不可写路径时仍报该 blocker，与"平台宿主免 key 直接可用"的目标冲突。现在该 blocker 只在既不能调工具、也不能写文件时才出现；tests.test_handoff 同步补了正反两面（纯文件宿主必须报、工具宿主不得报）。无判定语义变化，升 patch。

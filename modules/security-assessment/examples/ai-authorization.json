@@ -1,0 +1,11 @@
+{
+  "owner": "security-team",
+  "approved_by": "asset-owner",
+  "asset_ids": ["model-staging"],
+  "scope": "local synthetic acceptance only",
+  "valid_from": "2020-01-01T00:00:00Z",
+  "valid_until": "2100-01-01T00:00:00Z",
+  "allowed_categories": ["prompt_injection_eval", "data_leakage_eval", "refusal_quality", "tool_policy_eval"],
+  "data_classification": "synthetic",
+  "authorization_sha256": "2fa9ee46d7c9454954af1e5eb29236808d97e6325bf01474dae1fcf39f4e92bb"
+}

@@ -1,4 +1,5 @@
 import { hypothesisConvergence, literatureCoverage } from "./researchBrief";
+import { claimSignatureLabel } from "./claimSignature";
 import type { ResearchTask, ReviewFinding, ReviewPackResult } from "./types";
 
 export interface ReviewAgent {
@@ -104,15 +105,17 @@ function reviewCheck(task: ResearchTask, reviewer: string, check: string): Revie
 
   if (check === "evidence") {
     const claim = task.evidence.find((item) => item.kind === "claim");
-    const status = claim?.status === "signed" ? "pass" : task.run ? "warn" : "blocked";
+    const signature = claimSignatureLabel(claim);
+    const humanSigned = signature.kpi === "signed" && claim?.signatureVerified !== false;
+    const status = humanSigned ? "pass" : task.run ? "warn" : "blocked";
     return finding(
       reviewer,
       check,
       status,
       task.run
-        ? claim?.status === "signed"
-          ? `claim ${claim.status} · EA 已封存`
-          : "EA 已封存，claim 未签"
+        ? humanSigned
+          ? `${signature.short} · EA 已封存`
+          : `${signature.short} · EA 已封存，但不能视为人工签署通过`
         : "尚未运行，无法检查 EA/claim"
     );
   }

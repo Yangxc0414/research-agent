@@ -18,6 +18,10 @@
 
 ## 当前事实基线
 
+- **任务书符合度审计 + 全量测试读数 + 发布漂移修复（2026-11-16）**：对照毕业设计任务书逐条审计落档 `design/77-任务书符合度审计.md`——研究内容①–⑥与技术指标 1–5 已实现且有实测锚；指标 6/任务(3) 差真实语料人签（topconf-research-2026 的 claims/closure 今日核实仍为空）；外文翻译/开题报告/45 页论文三份交付物未成形（45-bilingual 是原创对照调研非翻译）。全量测试两次：**1487 项、1 失败**，定位为 `test_release_integrity` 发布镜像漂移（漂移清单=75/76/77+launcher+本文件，**非 74 记录的 Windows 偶发项**）；按既有纪律 `python scripts/build_release.py --prune` 修复（补入 4、pruned=0），`tests.test_release_integrity` 复验 **6/6 OK**；修复后全量复跑 **1487/1487 OK（EXIT:0，1786.7s，日志 runtime_data/_suite_taskbook_final.log）**——任务书指标 6"单元测试全部通过"的今日验收读数成立。流程坑登记：tail 管道掩盖 unittest 退出码（首跑 exit 0 实为 FAILED）；文档改动后必须同步发布树再声称全绿。
+
+- **FlashRSI 首次完整演化实验 + Harness² 桥复验（2026-11-16，外部引擎从"装好"到"跑完"）**：FlashRSI quickstart 以宿主供给真实跑完——`scripts/flashrsi_localqa_run.py` 运行时注册 `localqa`（SearchQA 子类、`Task.env=None` 原生执行；上游 31 benchmark 全要 Docker，本机无；零上游改动，分数不可比榜单），target/worker 双角色 base_url 指 openai-compat shim（模型名 host-agent 避开 Responses API 路由），12/12 turn 经 `research_model_respond` 哈希绑定作答（host_label=Qoder，07:08:03→07:11:52 UTC）。读数：baseline dev EM=1.0（3 题）→ train 2×1.0 → worker 1 条可泛化 append 编辑 → candidate dev EM=1.0 → **选择判定 accepted=false（1.0 vs 1.0 平局保留现任，严格改进门真实触发）** → sealed test EM=F1=1.0（3 题），最终快照=基线 ab452d00…。run 目录 `runtime_data/flashrsi-localqa/runs/skillopt-miniagent-localqa-20261116-150802-007448`（result.json / 00005-decision.json / end-summary.json）。诚实边界：demo 题池强供给下饱和，读数验证管线与门禁语义、非效应量；shim usage token 全 0（成本仪器缺口）；ExecPort flashrsi 面未注册（直跑 CLI，无 dispatch 记账）。调试：httpx 0.28.1 解析 NO_PROXY 的 `[::1]` 抛 `Invalid port ':1]'`，`NO_PROXY="localhost,127.0.0.1"` 环境级修复（失败 run …150555-386209 保留）。Harness² 桥同日复验：`rsi harness2 run --adapter demo --k 1 --mode both` → R=16/16、P=12/12、2/2 任务 ok、4 采纳、lessons 4/4 带证据、**10/10 conformance PASS**、wall 2.183s、simulation=True/claim_eligible=False（runtime_data/harness2/story.json）。新增机制锚点：ledger.py:26-33 恒等式构成（k base+2k 候选+k finals；k INV+k DOM+k 组合）、ledger.py:89-113 重复 label 先于计数检查、judge.py:15-18 选择与评分分离（method 不 import judge；None≠0 剔分母）、context.py:493-519 grader-verdict tripwire、library.py 整树携带不摘要。复跑：shim `python -m research_agent.runtime.openai_compat --port 8788 --wait-seconds 3600 --module flashrsi` + FlashRSI-main 内 `NO_PROXY="localhost,127.0.0.1" PYTHONUTF8=1 .venv/Scripts/python.exe ../scripts/flashrsi_localqa_run.py run --config ../runtime_data/flashrsi-localqa/quickstart.local.yaml`；桥 `python -m research_agent rsi harness2 run --adapter demo --k 1 --mode both`。详见 design/76。
+
 - **Zcode 宿主全链路 memory-ab A/B 实测（2026-11-12/13，M2 准入 + M1 行为的首次真实宿主测量）**：以本会话为宿主（Zcode 额度），对 topconf-research-2026 的 24 来源真实语料 run 跑完整 A/B——**with 臂**（guideline block 注入）：多轮评审协议真实走通（gap+proposal → novelty → evidence → feasibility，逐 turn 精确作答，3 个候选全过 idea 校验），score_arm 全指标 ceiling（grounded 1.0 / falsifiable 1.0 / executable 1.0 / distinct_sources 2.0 / power_aware 1.0 / risk_noted 1.0）；**without 臂**（--no-guidance）：grounded 0.0 / distinct_sources 0.0（REF 标签未映射到实际 span owner），其余四项 1.0。**compare（single session）**：pairs=3、underpowered=True（诚实不产出方向）；delta grounded +1.0 / distinct_sources +2.0——**记忆块的真实效果恰好落在它设计的两个指标上**（跨源 grounding + 来源多样性），其余指标天花板效应无差异。诚实边界：single session（同源偏差未排除，增益主张需 multi-session 模式）；n=3 低于 MIN_PAIRS=4（underpowered 如实报告）；REF 标签到 span_id 的映射由 prompt 构建器隐式完成（显式映射是 glue gap 修复的一部分）。同轮发现模块 glue gap：innovation review 的 proposal 不落 idea.json（那是 idea 模块的产物）——修复方向已登记。结果落盘 `runtime_data/topconf-research-2026/memory/ab.json`。
 
 - **外部自进化基础设施考察（2026-11-12，FlashRSI + Harness² 深入）**：FlashRSI（人大 RUC-NLPIR，Apache-2.0，Python 3.11+）= 统一自改进框架（13 RSI 算法 × 31 benchmark × 7 harness，全部容器化）。安装跑通（3.12 venv + pip install -e .，CLI run/evaluate 可用）；自测套件在 Windows/无 Docker 有缺口（web_retrieval/workbench 若干失败——容器化是其根基）。**LLM 接缝探明**：MiniAgent runtime 的 llm.py 是薄 AsyncOpenAI 封装（chat() 单函数、base_url 可配）——Zcode 额度接入路径 = 本地 OpenAI 兼容 shim → HostModelPort（FlashRSI 代码零改动）。Harness² 深入：ledger.py 预算恒等式 R=4k/P=3k 是硬不变式（raise unless exact）、context.py 完整轨迹不截断是显式设计决定（与 span-only 同构）、采纳对象文件级（skills/prompts/memory/tool_descriptions）。**对照结论**：Harness² 深度递归（单方法完整机制）× FlashRSI 广度对比（13 算法统一接口）正交；ExecPort face 注册设计可同时承接两者——「多引擎演化产出进同一判定总线」是 1124 组会的差异化主张。
@@ -113,15 +117,15 @@
 - AstraDraw 已 vendored；7 个模板可渲染方法/框架示意图 SVG/PNG/audit/manifest（`schematic=true`，`renderer=astradraw`）；实证结果图则由 matplotlib 从 verified evidence 生成（`kind=data_result_plot`，`astradraw=false`），两者不混用；
 - **尚未实现**：任意本地实验环境、通用 SkillRuntime、CapabilityRegistry、期刊官方模板、同行评审。
 
-## README 四张投影图 × 跑通行为对照（2026-11-10）
+## README 五张当前投影 × 跑通行为对照（2026-11-25）
 
-README 的四张策略投影图（`figures/01–04`）是设计投影，不是实现地图。逐环节对照当前实现，答辩口径以本节为准：
+README 的五张机制投影（`figures/01–05`）由 `scripts/build_demo_diagrams.py` 生成，不是运行产物。逐环节对照当前实现，答辩口径以本节为准：
 
-- **真实发生**：pipeline 七阶段链（literature→idea→experiment→run→figure→paper，逐段 `stage_start`）；Q0/G1/G2 为 `flow.py` 执行守卫（门前停下等人签）；S5b/G5 = `closure.py` S13–S16 导出门；claim 断言核验 + RunCapsule 过程记录；autopilot 授权范围前置（scope）/越界即停/不覆盖已有 claim/bundle/ingest 哈希核验；MCP 零签名入口 + `venue_audit` blocked 默认拒绝；`memory_ab` 记忆注入 A/B；世代台账失效点名复验（`platform_fingerprint` → `rsi gen verify`，同树复跑自动 supersede）。
-- **窄版存在**：图① T6b 证伪/反事实 → 仅 idea_review/innovation_review/rsi 审计项，无自动回指闭环；图④ 两级过滤 → `prescreen` Stage1 硬过滤 + Stage2 排序，仅论文候选且不跨门；图④ 隔离执行单元 → 外部 host 进程 + Harness² 3.12 桥进程，非平台内单元池；图② 绑定执行契约 → 世代台账摘要记录，非运行时绑定。
-- **未实现（roadmap）**：图① 信念修订/同质化监测（运行时机制，`idea_review` 现只有 source_diversity 三态）；图② 类型化记忆图谱 + 运行时自动准入门（先 M2 四存储策略实验后固化）；图③ 常驻触发→相关性检查→回指委托循环（autopilot 为单次委托）；图④ 独立外部监督控制回路。
-- **术语对齐**：投影用语「三层验证」（结果/过程/证据链）在代码中无同名机制，对应实现是 S5 评估 + RunCapsule + closure checks 的组合——覆盖结果层与过程记录，「证据链复现」完整三层结构未实现。
-- **边界主张不受影响**：`/api/autopilot-status` 只读、永不触发委托（autopilot research 仅 CLI）；人工门、签名本地化、默认拒绝、存算分离四条主张无一处为实现破坏。
+- **真实发生**：10 种方法均可编译过程模型；动态工作流支持 prerequisite 补救、产物复用、并行波次、有界循环与人工门停点；统计/实证路径具备 RunCapsule/EA、推论检查、人签 Claim 与 Closure/Lineage；5 条反馈环已注册，其中 3 条直接改变假设生成，2 条产生只读回执或人工提案，默认关闭；经典与动态 pipeline 都消费新鲜生成约束并拒绝 stale 约束；判定动作表把 run 下的 claim/capsule 子主题归一后检查“closure 已签而 claim 未签”；lineage impact 可生成带输入哈希、依赖顺序与人工复核标记的 `MaintenanceTask` DAG，重闭合前核对 plan 的 claim 哈希；记忆准入/哈希/图谱/pack/显式注入已实现；waitpoint 相关性检查、事件账本与下一次 run 消费已实现；ExecPort 登记 inprocess/bridge/host_agent 三面。
+- **明确停止**：SLR、案例、调查、设计科学、行动研究缺少专用定性 handler 与非统计 Claim/Closure profile，动态路径停在 `needs_evidence`，不伪造数值结论；记忆默认 `store_all` 保持现状，显式严格策略未过准入则拒绝写入，哈希过期拒绝注入；委托越界或撤销立即停止；G1/G2/S5b/G5 不由模型代签。
+- **未实现（roadmap）**：常驻触发器/守护进程、慢层语义过滤、统一端口分派、独立外部监督，以及 held-out 跨任务能力增益。图中对应边使用灰色虚线，不冒充已接通反馈。
+- **术语对齐**：Q0 是自动证据门；G1/G2/S5b/G5 是人工门；G3 是确定性稿件契约检查，不是人签门。蓝实线只表示只读查询，红实线表示默认拒绝/停止，红杠才表示人工门。
+- **边界主张不受影响**：`/api/autopilot-status` 只读、永不触发委托（autopilot research 仅 CLI）；MCP/runtime 不提供 sign/approve/freeze/publish/export；fixture、recorded_run 与 live_run 在历史记录中分别标注。
 
 ## 整体架构六层反思（2026-11-10，实测口径）
 

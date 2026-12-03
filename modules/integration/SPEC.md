@@ -2,13 +2,15 @@
 id: integration
 name: 通用 MCP 与项目目录
 stage: META
-version: 0.51.1
+version: 0.80.0
 status: pilot
 owner: research-agent
 inputs:
   - MCPToolCall
   - ResearchProject
   - TaskRequest
+  - FrameProblemPayload
+  - FrameSolutionPayload
 outputs:
   - ProjectManifest
   - RunDirectory
@@ -28,8 +30,10 @@ outputs:
   - ManuscriptReview
   - ExperimentPackage
   - ModelProfileCatalog
+  - ModelValidationReceipt
   - AgentCapabilityManifest
   - LoopCapsule
+  - KernelAudit
 tools:
   - research_project_init
   - research_bootstrap
@@ -77,6 +81,15 @@ tools:
   - research_mandate_status
   - research_number_provenance
   - research_study_baseline
+  - research_frontier_search
+  - research_frontier_plan
+  - research_frontier_fetch
+  - research_frontier_distill
+  - research_kernel_audit
+  - research_evidence_graph
+  - research_blueprint
+  - research_security_plan
+  - research_security_validate_evidence
 gates:
   - Q0
   - G1
@@ -110,7 +123,7 @@ invariants:
   - 全量判定记录（`scripts/record_test_verdict.py`）必须把运行器 `FAILED (errors=N, failures=M)` 里的两个数解析进结构化 `errors`/`failures` 字段；`summary_line` 保留运行器原文，二者不得互相矛盾
   - 允许一条**不跨人工门**的自动回路：S1 覆盖判定（`saturation` / `coverage_score` / `gaps` / `evidence_breadth`）可驱动下一轮 `max_sources`，由 `research_cycle.decide_next_cycle()` 纯函数决策、`run_literature_cycle()` 执行；每轮的观测与决策写进 append-only 事件链，预算有界（`max_cycles` / `budget_cap`），饱和或预算耗尽必须停下，耗尽时显式写「需人补语料」而不是假装已收敛
   - 该回路**只改变检索预算**：不改 Q0/G1/G2/G3/G5 判定、不写 Claim/EA/gate/signature、不置真 `submission_ready`、不自动续跑整个 pipeline、不新增语料（不编造文献）。`PipelineRequest.adaptive_retrieval` 默认 False，关闭时行为与上一版逐字一致
-  - writing audit 的 submission_ready 始终 false；fixture 来源、未知引用、未签核结果数值必须阻断
+  - 既有 publication 写作审计的 submission_ready 始终 false，fixture、未知引用、未签核结果数值仍阻断；经用户明确授权的新 observational_working_draft 只接受 verified receipt 的固定槽位数据，不授予正式发布或Claim签名
   - MCP 只把 writing-pack.json/md 与 writing-audit.json 写入对应 run；draft 必须位于项目内
   - 模型 key 只来自用户/系统环境变量；Windows 启动器仅按名称从 HKCU\Environment 回读，不写项目、不写 MCP 配置、不记录值
   - conference fetch 仅下载 arXiv 公开 PDF；venue 来自 arXiv comment，未独立核验；不是完整 proceedings 抓取
@@ -119,11 +132,19 @@ invariants:
   - writing pack 的 experiment_id 只读取 verified experiment-evidence 与人签 claim；evidence 不是 EA
   - MCP 不提供 experiment run/approve/claim；生成实验包的执行与签核只能在本地 CLI
   - MCP、HTTP JSON、Python SDK 共用同一套工具名/JSON Schema/边界；适配器不得各自复制业务逻辑
+  - HTTP `/api/research/tools/*` 返回体必须剥离项目根绝对路径，项目内路径还原为调用方相对 `project_dir`；MCP stdio 与 Python SDK 的本地契约不变
+  - model validate / POST /api/models/validate 只返回脱敏连通性回执：profile/provider/model、请求/响应 SHA-256、request id、latency、usage、HTTP 状态与白名单错误码；不得返回或持久化模型正文，evidence_eligible 恒 false
+  - 安全测评运行必须绑定授权 JSON 与项目内输入；WAF/AI 只读脱敏评测文件，软件安全只读授权目录；runtime/MCP 不提供攻击执行或签核，Claim 仍需人工签署
+  - HTTP 除 `/api/health` 外所有 API 路由统一鉴权：配置 token 时要求 Bearer，否则仅允许 loopback；敏感 GET 不得绕过写保护
   - research_status 只读盘点 canonical_run/local_experiment closure 产物；不重跑、不签核、不改变 closure 状态
   - runtime `/api/autopilot-status` 只读且剥离绝对路径；不提供任何触发 autopilot 的端点
   - research_closure_status 一次只读一个 profile；canonical_run 与 local_experiment 的 closure 词汇不互换；只返回下一条人工命令
   - research_evolution_status 只读一个 RSI 台账的生命周期读数（episodes/decided/rejection_rate/gate_verdict/gate_stops/timeline）；零拒绝判为 gate_uninformative 而非成功；不 propose、不 admit、不 reject、不 revoke、不 activate
   - research_lineage_status 只重算项目内节点的 SHA-256 并判 fresh/stale；不重建 workspace、不读取项目外文件、不把 fresh 当作实验或 closure 有效
+  - research_kernel_audit 只读检查一个项目运行的 Claim/EA/Capsule 归属、哈希、结构化断言、scope、closure 与签名验证状态；签名未提供验证器时必须标 unknown，文件存在不得视为 valid；不修改产物、不签署、不发布
+  - research_evidence_graph 只读构建或审计一个项目运行的证据关系图；显式边与推导边分离，不自动生成 supports，不把引用存在当语义蕴含；不修改 Claim/EA/签名/导出权限
+  - research_blueprint 只读把显式前沿候选、方法效力、活动编排、证据要求和写作契约编成可哈希研究蓝图；证据不足或方法不许可时结构化拒答，搜索算法不得绕过人工门
+  - 运行选题可携带蓝图；服务端必须重算蓝图哈希并核对 candidate_id、method_id 与 frontier plan_sha256，refused 蓝图不得受理
   - research_support_panel 只接受与 pack_id/pack_sha256 绑定的稿件；judge profile 由调用方提供，不能证明 provider/model 独立；分歧必须 pending_human 或 strict 阻断
   - research_support_panel 的 kappa 只覆盖被审计子集，不是 human gold；人工裁决必须带 status 与 human_reason；不创建 Claim/EA/gate/signature
   - research_support_items/verdicts 是 Qoder 自评审通道：items 只读、verdicts 只记录 Qoder 提供的判断；不调用外部模型、不冒充独立评审
@@ -143,11 +164,52 @@ invariants:
 
 ## Contract
 
+- 默认六阶段主线由 research-flow 承载：GET/POST /api/research/flows，GET /api/research/flows/{session_id}，POST /api/research/flows/{session_id}/actions 及登记产物下载。创建与动作都调用同一ResearchFlow服务；action仅允许本阶段的生成、选择、确认、回执摄取、重试和回退，必须带expected_revision。
+- 新主线的领域/阶段/RQ/稿件确认记录研究输入选择，不伪造G1/G2/S5b/G5/Claim/Closure。用户已明确允许verified数据填写 observational_working_draft；该工作稿始终未发表，不放宽既有正式写作审计与发布权限。
+- runtime可准备执行任务和只读校验回执，不启动headless或实验进程。M3/M6真实执行由research-flow execute本地CLI和独立broker的逐计划授权承载；默认产品按钮合并重复研究确认，但不得省略外部代码执行授权。
+- six-stage session和各attempt产物均在research project的runs目录，状态更新有版本检查和事件记录；上游变更令下游失效，旧attempt保留。默认界面呈现六任务；旧会话/九阶段回放/人工签核等归入高级工具，不从主界面伪造推进。
+
+- 研究工作台提供鉴权后的 GET /api/research/frame/source-jobs（只列已完成且有文献产物的任务）、POST /api/research/frame/problems（job_id，从该任务已持有文献生成问题框架）、POST /api/research/frame/solutions（job_id、technology_job_id、problem_id、problem_stage、expected_frame_sha256）。均复用通用 frame 核心和模型网关，不直接联网检索，不接收任意文件路径或客户端自报证据。
+- solutions 要求两个不同且已完成的任务，技术任务必须有可定位全文；问题框架哈希不匹配返回409，摘要-only/未选问题或环节等无效输入返回400，任务不存在返回404。问题和技术任务的论文允许重叠且须披露；fixture 与真实资料不得混为真实方案。
+- 问题生成保存 research-frame.json，方案独立原子保存 solution-space.json 并带来源任务/内容哈希；模型请求前后核对输入快照，漂移时不写出新结果。人工选择只表达研究草案意图，不写 G1批准/Claim/EA/签名，不改变既有下游稿件或宣称自动推进完整六任务。
+- 工作台分别显示领域问题证据、跨域技术材料、所选问题/解决环节、适配方案和缺源/缺模型/失败/过期状态；任务完成或主动刷新后重读产物。技术文献可通过现有独立 literature_review 任务获取，检索仅复用用户选择的已配置来源；来源导入/联网权限仍走原有显式授权，不把不同任务等同不同学科。
+
+- 本地工作台的证据沿袭使用设置来源会话的最近运行，运行消息可指定同会话内的一次历史运行。读取该 job 的产物索引、沿袭清单和已存在的影响报告链接；缺产物、未运行和读取失败分别展示，可回到该运行消息或面板。静态工作台使用明确标注的教学快照，本地工作台可按需打开同一示例。浏览器不重算校验、不判断可否导出。
+
+- 本地草稿打开「方法模型」时可复用当前研究说明做推荐，明确选择后将方法存入同一草稿并返回运行面板。刷新恢复草稿方法，其他会话和既有运行按各自记录展示。运行面板在提交前展示实际将使用的方法；选中结构化候选时采用其声明的方法。提交获受理才写运行的 `methodId`，运行消息读取本次请求及已有方法回执。
+
+- 设置中的命令页优先展示 CLI 目录搜索，按读取回执标注服务或站点快照。键盘映射按需查看。记忆页依据设置来源呈现该任务可固定的文本，首页只提供工作区记忆。预置示例和从教学、固定样本会话固定的内容标记为演示记忆，保存在浏览器。每条可同步记忆收到写入回执后单独记录同步成功，失败仍保留待同步条目。子智能体可注册检查角色，离线草稿与运行服务注册各有来源标记。设置页的配置操作不会启动研究任务。
+
+- 静态及本地演示的阶段和发言定位会聚焦会话中的对应消息。目标未揭示时，播放器先暂停并揭示到所属阶段；窄屏返回会话。阶段详情和定位各有按钮。教学会话简报在证据判定处链接教学回放，保留演示标记。
+
+- 受理后的选题上下文进入经典或动态管线。运行结果提供查新摘要及可下载的 `frontier-review.json`，区分新增线索、无新增线索、检索失败和未执行查新。经典流程在 Q0 停点也可保留查新线索。运行卡以研究停点为状态，固定样本标记随回执传递。
+
+- `RunCreate.frontier_candidate` 可提交用户在运行面板选定的一条候选，含输入台账、`plan_sha256` 和 `candidate_id`。提交候选前读取运行服务的能力声明。运行服务在入队前重编译台账，检查版本、候选和方法是否一致，固定样本候选须使用示例语料。受理时保存 `frontier-selection.json` 并返回摘要。运行读取候选声明的方法，候选出处与作用机制用于人工复核，文献证据仍按该运行自己的来源和可定位 span 获取。无候选的提交及缺少原台账的旧引用仍可按研究说明提交。
+
+- 本地 Vite 工作台的站点链接使用同源 `/_site/`，读取生成的站点目录。模型接入、运行控制台与回放链接落到实际页面，本地模型接入与运行控制台默认使用工作台已有的同源 API 代理。从本地站点点击工作台返回同源对话入口。静态发布使用相对站点地址，部署可通过 `VITE_SITE_BASE` 显式指定站点前缀。
+- `scripts/start_local.py` / `start-local.bat` 是本地验收启动器：首次用仓库内真实 CC-BY 冻结语料准备 `runtime_data/local-workbench-project`，再启动 loopback runtime 与 Vite；不安装依赖、不访问外网、不伪造 Claim/Closure。验收项目必须保持 `fixture_mode=false` 与人工门停点。
+
+- `research_frontier_search` 经共享工具分派传递年份、关键词和显式联网许可。工作台可在首页或原会话检索、查看并下载信号台账，把单条原文链接引用到输入框，或选定领域做离线评估。展示每源覆盖和失败，零命中可调整后重试。
+
 输入：
 
 - MCP stdio（newline-delimited JSON；兼容 LSP Content-Length）JSON-RPC 请求；
 - `project_dir`：相对 `--root` 或位于其内的绝对路径；默认 `research-project`；
-- `research_run`：`goal`、`source`（必填）、`task_type`、`max_sources`、`language`、`venue_type`、`flow_mode`、`run_dataset`、`run_seeds`、`deliverable`；
+- `research_run`：`goal`、`source`（必填）、`task_type`、`max_sources`、`language`、`venue_type`、`flow_mode`、`method`、`run_dataset`、`run_seeds`、`deliverable`；安全测评可选 `security_domain`、`security_input`、`security_authorization`；
+- `research_frontier_plan`：通过共用工具分派接收 `payload`，直接交给 `frontier-radar` 编译。工作台填写年份、关键词、领域，可加载用户选定的 JSON 台账。请求只读取显式提交的数据。返回 advisory 计划或结构化缺口，明确引用候选时，输入框获得可编辑的查证请求，会话保留候选卡。卡片按候选编号及计划哈希去重，保存范围、固定样本标记、组合依据、对照以及可回查的台账出处。首页引用随首条消息落入新会话。刷新及本地运行后仍可在原会话查看或移除卡片，浏览器按旧快照兼容读取。卡片用于选题复查，本地运行继续以用户核对的研究说明为输入；
+- 声明 `method` 时，pipeline 构建阶段×方法的 `MethodExecutionContext`，注入 literature/idea/experiment/run/figure/paper 请求与模型边界，并写 `method-context.json`、`method-check.json`、`method-support.json`、`method-stage-receipts.json`。runtime `RunCreate.method` 贯通 JobManager → TaskRequest/PipelineRequest；这些回执均为 advisory，不改变人工门或 Claim/Closure；
+- 工作台导入 Claim 必须满足 `status=supported`、非空 `evidence_refs`、scope/EA 与当前任务一致；`[delegated:autopilot]` 只显示委托签（非人签）。演示预览不进入持久化研究状态；新 runtime 任务清空旧 run 派生字段；脚本化教学推进不得写入真实任务；
+- `dynamic_workflow=true` 时，pipeline 走 `workflow` 过程模型：按证据状态补 prerequisite 活动、复用已有端口产物、并行独立波次、执行有界循环，并在 G1/G2/S5b 前停止。MCP/runtime 接受 `workflow_state_file` / `workflow_max_cycles` / `workflow_max_workers`，落 `workflow-plan.json` / `workflow-receipt.json` / `workflow-state.json` / `workflow-events.ndjson`；Classic pipeline 仍保留，动态回执不改变 Claim/Closure/人工门；
+- runtime 历史契约：artifact 列表带 SHA-256；工作台保留完整事件流，按阶段/门禁/产物/警告查看并导出 JSON。消息 origin 固定为 `teaching|recorded_run|live_run`；live run 将旧转录移入只读历史，不把教学/回放内容混入当前运行。API 模型默认不保存提示/回答正文，界面必须明确说明，不得补写模型输出；Host-model 完整回合仍由其交接账本提供；
+- 任务侧栏优先显示当前真实运行的状态和已记录停点。其次提供任务简报、运行设置和证据。回放与会话草稿有明确来源标签，停点展示以当前任务的运行卡为准；
+- 本地工作台首次打开进入研究对话，前沿资料评估按需展开，已保存工作区按原有逻辑恢复。启动真实运行默认使用 `strict`。运行面板保留显式切换至 `review` 的入口，续跑文件按需展开。该运行默认值仅适用于浏览器任务；
+- 快速引导以打开设置时的会话为准。草稿可继续前沿资料评估并核对运行提交内容，已有研究运行可回到同一会话的运行记录和证据引用。引导按钮只导航，实际提交仍由用户在运行面板确认。静态构建提供教学回放和四空间案例入口；
+- 本地新会话在运行服务确认前记录为 `conversationDraft`。普通消息与附件元数据显示在会话；提交说明 `draftResearchBrief` 从首条问题和随后普通补充累积，支持在运行面板编辑，旧草稿可从历史消息恢复。候选引用是可编辑文本。提交时先确认说明为 2–500 字符、显式选择资料来源，再使用完整说明作为 `topic`，不得静默截断。取得 job ID 后才进入运行视图，未确认则保留草稿；已提交后的普通消息保存为会话备注，不隐式调用研究步骤。静态新会话明确标注示例回复；
+- 执行环境设置读取服务健康、签署身份及运行记录，返回时恢复发起设置的会话。任务运行从会话发起。首页切换模型配置作用于新会话，任务内切换作用于当前任务；实际 API 调用继续读取运行服务的绑定。设置导航保留键盘焦点与返回来源；
+- 模型配置页按运行服务回执展示生效绑定、密钥来源与预检状态。每次保存单个阶段，保留其他阶段草稿；读取失败时保留上次回执并提示刷新。供应商或档案同步后重新读取服务端状态。运行面板从健康端点展示提交前可核对的绑定，实际调用仍由各阶段与运行服务决定；
+- 浏览器插件目录只记录连接描述。固定 GitHub 结果和模拟自进化候选只在教学会话写入，审批、拒绝和回滚只更新教学状态。真实任务、历史运行回放和首页无模拟写入口。自进化设置与运行上下文复用服务现行策略及反馈观测的只读投影，分别反馈加载、空账本和读取失败。真实策略准入仍使用现有 CLI；
+- 浏览器工作区快照在导入 JSON 或读取文件夹备份时先校验，再经用户确认替换当前会话、归档与偏好。选中已有 `workspace.json` 的目录时只读取，不自动写入。启动时目录与浏览器快照一致才继续自动备份。确认由目录恢复后可重新启用备份，导入独立 JSON 或重置浏览器工作区会断开文件夹，保留磁盘原件。已安排的文件夹写入顺序执行；
+- 会话归档在浏览器中可撤回，只隐藏本地会话并保留原消息与产物引用。当前会话归档后继续显示设置页，返回欢迎页。服务端归档单独显示读取状态，删除某条归档快照须确认；
 - 可选人工产物：`g1_decision_file`、`protocol_file`、`claim_file`、`bibliography_file`、`run_dir`，均相对项目根且必须已存在。
 
 输出：
@@ -179,6 +241,11 @@ invariants:
 - `research_closure_status`：只读判断 canonical_run 或 local_experiment 的 closure 状态、check 结果、blockers、下一条人工命令，以及 presence/SHA-256 证据链（存在性与身份，不是正确性证明）；两种 profile 若存在 `support-panel.json`，链中记录其 status/fingerprint，blocked/needs_human 时 next_action 指向人工裁决；`closure check`/`experiment closure` 的 `support_panel_ready` 硬门只允许 ready/not_applicable；单次只查一个 profile，不重跑、不签核、不改产物；
 - `research_evolution_status`：只读把一个 RSI 台账投影成工具面能看到的自改进读数——回合数、已被人工判定数、批准/拒绝数、拒绝率、未通过的关卡分布（gate_stops）与关卡判定（gate_verdict：no_episodes / awaiting_decisions / gate_uninformative / informative）。拒绝率与 gate_verdict 是对**门禁与任务集**的读数，不是提案质量的分数：一次都没拒过判为 gate_uninformative，永不写成成功。`ledger` 参数必填，多余参数（例如 approve）直接拒；不 propose、不 admit、不 reject、不 revoke、不 activate，门权限仍只在 CLI 且需要人工理由；
 - `research_lineage_status`：只读重算 local experiment lineage 中各节点的 SHA-256，返回 fresh/stale、stale 原因与下一条 CLI 命令；项目外路径判 stale；不重建 lineage、不签核、不执行；
+- `research_kernel_audit`：只读审计 `project_dir` 下的一个 `run_id`。定位 Claim、EA、RunCapsule、closure report 与 signature，重算可核对的哈希和身份关系，返回 `clean` / `needs_review` / `blocked`、逐项 `pass` / `warn` / `fail` / `unknown` 检查与相对路径。数值 Claim 缺断言、跨运行/EA/scope 绑定失败、EA 哈希不符或 completed capsule 缺失均为阻断；legacy conclusion 缺断言、未提供 signer store 的 HMAC 签名和无法解析的可选产物记为待复核。工具不写文件、不创建 Claim/EA/gate/signature、不改变既有 closure 或 export 语义；CLI 可显式提供 `--signers-path` 验证本地 HMAC，MCP 不接收签名密钥路径；
+- `research_evidence_graph`：只读接收 `project_dir`、`run_id` 与 `action=build|audit`，返回证据关系图或审计摘要。标准项目使用 `<project_dir>/runs/<run_id>`；runtime job 可传 job 目录的父目录与 job 目录名，只接受父目录下同名直接运行目录。图包含来源、Span、idea、design、protocol、run、EA、Claim、稿件槽位等节点和显式/推导边；`build` 不写文件，`audit` 返回 `clean/needs_review/blocked`、无支持路径 Claim、未知引用、反驳证据、Span provenance 缺口与 graph SHA-256。工具不创建 supports 边、不修改产物、不签署、不发布；
+- `research_blueprint`：只读接收 `payload` 与 `action=compile|validate`。`compile` 把显式前沿候选、方法效力、活动编排、证据生成计划、证据要求和写作契约编成 `ResearchBlueprint`，返回 `ready_for_g1/needs_evidence/refused`、gaps、review_scope 与蓝图/子计划 SHA-256；证据生成计划区分原始采集、API 辅助归纳和确定性验收，API 输出不直接成为 EA/Claim。`validate` 重算蓝图完整性。工具不选择候选、不通过 G1/G2、不创建 Claim/EA/gate/signature、不执行实验或调用 API；
+- 前沿工作台在候选通过台账预审后可调用 `research_blueprint`，展示方法、证据形态、独立单位、证据缺口、API 辅助取证、工作流活动、写作契约和评审边界；编译失败显示明确错误并清除旧蓝图，不把 needs_evidence 当 ready，不自动授权 allowed_steps。用户可导入已有 EvidenceLedger 并显式勾选授权步骤后重新编译；授权仅进入计划，不代表步骤已执行或证据已生成。蓝图可带入运行面板，随 `frontier_candidate.blueprint` 提交；服务端重算蓝图及子计划哈希，核对候选、方法和前沿计划，`refused` 蓝图拒绝受理。
+- 工作台“证据”页对 runtime 任务读取本次 job 的 evidence graph 与 audit，按研究阶段展示节点、关系、无支持路径、未知引用、反驳/限定证据和 provenance 缺口；可刷新和下载图 JSON。没有 job 目录或读取失败时明确显示，不使用固定示例冒充本次运行；
 - `research_support_panel`：对绑定当前写作包的稿件运行多 judge 句级支持面板，写 `<run>/support-panel.json` 与人工裁决模板；返回逐句分歧、pending_human、pairwise kappa、fingerprint 与截断信息；`max_items` 默认 80、最大 200，截断时 non-strict 至少 partial、strict blocked；不签核、不改稿、不授权投稿；
 - `research_model_profiles`：只读列出 model gateway 的 profile_id/label/provider/model/has_key、模块绑定与可用的跨 provider judge 对；不返回密钥、masked key、base URL 或路径，不联网；
 - `research_support_items`：只读返回绑定稿的句级支持项（id/sentence/refs/evidence），不调用模型、不给 verdict；供 Qoder 用自己的额度做评审；
@@ -198,9 +265,14 @@ MCP 协议：
 - `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`、`resources/list`、`prompts/list`、`prompts/get`；
 - 工具错误返回 `isError=true` 的 tool result；协议错误返回 JSON-RPC error。
 
+
 ## Current Implementation
 
 - `research_agent/project.py`：项目 manifest、固定目录、run 目录、run index、越界校验、产物列表/读取；
+- `research_agent/storage.py`：JSON 原子写使用唯一临时文件并在失败时清理；runtime 产物读取失败写入 `artifactErrors`，前端历史显式展示，不再静默当作空；
+- `research_agent/kernel_audit.py`：只读证据内核审计；CLI `kernel audit` 与 MCP `research_kernel_audit` 共用同一实现，签名验证状态与阻断项不依赖文件存在性；
+- `research_agent/evidence_graph.py`：只读证据关系图；CLI `evidence graph build|audit` 与 MCP `research_evidence_graph` 共用同一实现；
+- `research_agent/research_blueprint.py`：只读研究蓝图编译；CLI `blueprint compile|validate` 与 MCP `research_blueprint` 共用同一实现；
 - `research_agent/mcp_server.py`：stdio transport、工具表、参数校验、TaskAgent 调用、模型工具解析、next actions；
 - v0.50.0 闭环接线：`pipeline.py` idea 阶段经 `loop_capsule.project_root_for_run` 定位项目，读 `feedback.generation_constraints`（新鲜约束进 `IdeaRequest.generation_constraints`；stale 默认拒绝入 warnings；emit `feedback_constraints` 事件），并消费 `waitpoints.pending_delegation_events`（emit `delegation_events` + warnings + `mark_delegation_acted`，图③ 06 回指）；`research_next_actions` 增 `kind=delegation_event`（含 task-less 分支）。不跨人工门、不写 Claim/EA/gate/signature。
 - v0.51.0 快照消费者读时重算：`mcp_server._loop_capsule_summary`（research_status / next_actions 的 capsule 摘要）不再信任 `loop-capsule.json` 的 blockers/next_actions/nodes 判定字段，改为 `build_loop_capsule(target)` 读时重算（artifact 为准）；快照只保留历史与 runtime META（observation_id/active_policy_id 回填节点）；输出增 `recompute` 只读回执（snapshot_blockers vs recomputed_blockers）；`CLOSURE_UNSIGNED` 被移除时给 `verdict_override`（source=read-time-recompute、总线 sha256 绑定；无总线行时 recomputed=unknown，不冒充 signed）。
@@ -218,6 +290,7 @@ MCP 协议：
 - `integrations/FRAMEWORKS.md`：LangGraph/CrewAI/AutoGen/OpenAI function calling 接入说明；
 - `scripts/sync_integration_skills.py`：保持三端技能一致；
 - 模型工具按 `RESEARCH_AGENT_MODE` 与 `RESEARCH_AGENT_MODEL_STORE` 解析；production 缺 key 直接失败；
+- ModelProfile 支持 `vision_supported`；OpenAI-compatible 网关保留文本/图像多模态 content 块，未声明图像能力的 profile 收到多模态内容时拒绝；Anthropic 图像块当前仍不支持；
 - `source=local` 默认读取 `<project>/inputs/`，无 PDF/TXT/MD 时在创建 run 前拒绝。
 
 
@@ -247,6 +320,67 @@ MCP 协议：
 5. 若工具名或参数变化，同步更新三端 `SKILL.md` 与 `integrations/README.md`。
 
 ## Changelog
+- 2026-12-02 · v0.80.0 · status=pilot · 六阶段研究session作为默认产品主线：持久化阶段输入输出、版本失效与合并研究确认；runtime只规划和摄取执行回执，实际命令仍走本地CLI或独立broker。
+- 2026-12-02 · v0.79.0 · status=pilot · 研究工作台增加基于既有文献任务的双来源方案生成接口；绑定问题框架哈希和技术任务来源，结果独立落盘，保留CLI签核与路径边界；平台/插件等价测试使用隔离的无绑定模型配置，避免机器全局模型使查询随机漂移。
+- 2026-12-01 · v0.78.6 · status=pilot · 放宽削弱模型输出的技术性限制（应"减少限制、释放模型能力"反馈；治理边界不动）：① `_complete_json` 自修复重试——JSON 解析失败或瞬态调用错误（如 503）时，把坏回复与修复指令回喂模型再试一次（默认 2 次尝试），此前一次失败就静默降级到确定性模板，模型工作被无声丢弃；② 写作证据扩容：每条 span 截断 220→500 字符（40 条 ×500 字符 ≈ 2 万 token，远小于 1M 窗口）；③ 实验设计证据 12→20 条（先例 span 优先）。温度分档经查不可行：当前 profile 为 effort=max 思考模式，DeepSeek 在该模式不接受 temperature（网关已移除该字段），故未调。所有放宽不改变 span-only/clue-only/G1/G2/claim 人工门与 fail-closed 校验。
+- 2026-12-01 · v0.78.5 · status=pilot · 成稿成为 run 的固定产物：`RunCreate` 新增 `article_pages`（默认 6，0 关闭），非 fixture run 结束即自动导出 `article.docx`/`article.pdf`/`article-export.json` 并在 `job.result.article` 回执（`status`/`pages`/`target_pages`/`word_count`/`appendix_passes`/`layout_passes`/`typography`）；产物走既有 `/api/runs/{job}/artifacts` 下载。前端运行面板新增「成稿 · ARTICLE」：显示实际页数/目标页数与 PDF/DOCX 链接，`under`/`over` 时把 warning 原样显示。页数收敛只用真实内容（附录来自本次产物）+ 有限排版阶梯，不编句子、不截正文；导出失败只记 `status=error`，不改 run 状态、gate、Claim 或 EA。fixture run 明确不导出并说明原因。
+- 2026-11-30 · v0.78.4 · status=pilot · 交付面新增 `article export`（`python -m research_agent article export --draft <manuscript.md> --out <dir> --pages 6 [--format docx|pdf]`）：DOCX 排版 + 可选 PDF + 实际页数回执；paper 侧同步 6 页篇幅目标与 `word_count/page_estimate`。只排版、不写科学内容，不产 Claim/EA/gate/signature。
+- 2026-11-30 · v0.78.3 · status=pilot · 解空间改为「模型自由生成 + 用户自选组合」。用户要求解空间更自由、可由大模型生成多种方法组合，并能把检索到的东西自行设定组合。新增 `SOLUTION_SYSTEM` 与 `gateway_solution_proposer`（复用 S2 idea 绑定，无需新配置）：把问题陈述与本次检索的 span 摘录（≤24 条，ref 即 span_id）交给模型，free-form 返回 ≤5 个组合（部件 ≥2、机制、预期观察、单部件基线、evidence_refs）。校验 fail-closed：只接受 payload 出现过的 ref，缺引用或部件不足即丢弃；模型失败/无 key 时退回确定性 A+B 配对，`solution_space.source` 标明 `model`/`deterministic`。框架新增 `component_pool`（本次检索到的方法族，含 `component_id`/来源篇数/是否可组合）。新增 `POST /api/research/frame/combine`（job_id + 两个 component_id + 可选理由）：校验两个部件确实来自该 run 的 pool、互不相同且可组合，生成 `UC-01`/`UI-01` 并写入 `user-combination.json`（含 frame_sha256）。边界：模型组合与用户组合都只是 advisory 候选，引用必须落在本次 span 上；不产 Claim/EA/gate/signature，G1/G2/S5b 仍为人工门。前端「研究框架」面板显示解空间来源、跨方向/模型标记，并提供两个下拉 + 理由的手动组合入口与 G1 命令。
+- 2026-11-30 · v0.78.2 · status=pilot · 普通文献研究补齐四空间（信号→问题→解空间→Idea）。此前 `research_frame` 只对安全测评与 frontier 选题生成，普通 run 从 span 直接跳到假设，前端也看不到问题/解空间。新增 `research_agent/research_frame_generic.py`：从本次检索的全文 span 确定性提取（1）信号空间=按年份倒序的来源与标题高频词（频次不代表新颖性）；（2）问题空间=覆盖缺口 + 含局限词的原文句（带 span 引用，无显式局限句则留空而不臆造）；（3）解空间=在 ≥1 来源中出现的方法族两两组合（A+B，评估实践不参与组合，短别名按词边界匹配）；（4）候选 Idea=问题×组合，含否证条件与单方法基线。pipeline 在非安全、非 frontier 且有 spans 时生成该框架（`generic-research-frame-0.1`），论文的引言/方法**追加**框架文本而不再替换，保留引用标记与参考文献；通用框架不进入 security/frontier 的 frame review，避免噪声。边界：全部 advisory，频次≠新颖性、局限句≠空白证明、A+B 只是候选；不产 Claim/EA/gate/signature，G1/G2/S5b 仍为人工门。前端新增「研究框架」面板只读展示四空间与 G1 命令，不代签。
+- 2026-11-30 · v0.78.1 · status=pilot · 安全测评运行的 fixture 标注修正。用户实测三方向（WAF/AI/软件安全）发现报告被标 `fixture_mode=True` + "not real evidence"，误以为安全指标是假的；实际上安全指标来自授权 `security_input` 的确定性计算（WAF detection_rate=0.75 等），与文献链是否 fixture 无关。pipeline 在 `security_domain` 非空且 fixture 检索时追加一条明确警告：fixture 只指文献检索臂，安全指标由授权输入算出、仍需人工签署；不改门禁、不改 Claim/EA 语义、不把安全结果升格为已验证结论。
+- 2026-11-30 · v0.78.0 · status=pilot · ModelProfile 新增 vision_supported 能力标记；OpenAI-compatible 网关保留多模态 content 块，允许配置支持图像理解的模型。未声明图像能力的 profile 收到多模态内容时拒绝。
+- 2026-11-30 · v0.77.0 · status=pilot · 工具面新增 `research_frontier_fetch`（topic_profile 四键领域词表 + allow_network 显式）与 `research_frontier_distill`（语料→能力卡→确定性验收→signal-ledger；无 key 时 `pending_host_turn` 信封带 turn_id，答卷后按 request hash 回放）；signal-distill 模块经共用 dispatch 上 MCP/runtime 面（design/192/193）。
+- 2026-11-29 · v0.76.0 · status=pilot · `research_run` / runtime / CLI Pipeline 新增安全测评领域、输入与授权字段；WAF/AI/软件安全任务复用原有 literature→idea→experiment→run→paper 链路，输出候选 EA/Claim draft/安全报告，不开放攻击执行。
+- 2026-11-29 · v0.75.0 · status=pilot · 新增 `model validate --profile` 与 `POST /api/models/validate` 真实连通性验证：固定最小请求，只返回脱敏 receipt 与请求/响应哈希，不返回正文、不落盘、不生成证据；新增 `research_security_plan` / `research_security_validate_evidence` 只读工具，MCP 不暴露测试执行。
+- 2026-11-29 · v0.74.1 · status=pilot · kernel audit 在 HMAC 验证外增加 closure ready、report/profile/checks 与签署文件哈希校验；blocked closure 或 manifest 篡改不再被判 clean。
+- 2026-11-29 · v0.74.0 · status=pilot · CLI 新增 closure finalize/export 本地人工确认与导出路；命令目录标注 human_gate/local_write，MCP/runtime 仍不暴露签核或导出；新增一键本地启动器与真实 CC-BY 冻结语料验收项目。
+- 2026-11-29 · v0.73.9 · status=pilot · 修正 MCP revision/review/writing_pack schema 与 handler 漂移，writing_pack 标记为写盘；前端命令目录补齐 closure sign/rsi trace 参数并纠正 closure/lineage 写盘安全等级。
+- 2026-11-29 · v0.73.8 · status=pilot · HTTP 鉴权从仅写路由扩展到除 health 外全部 API 路由，host-model prompt 与模型配置等敏感 GET 不再绕过 token/loopback 保护。
+- 2026-11-29 · v0.73.7 · status=pilot · HTTP research tool 返回体增加项目根路径脱敏，真实 HTTP project_init/plan/run/status 链验证通过；避免状态与产物路径泄漏机器绝对路径。
+- 2026-11-29 · v0.73.6 · status=pilot · 修正前端门禁可信性：未验签导入只显示待核验、不点亮 claim/G5/写作就绪；演示签署与演示门禁决策仅限教学会话，真实/固定样本回放保持原 claim 与 gate 状态且拒绝导入写回；静态新建任务可使用教学推演，示例深链显示明确的静态边界与示例入口；删除任务同步清除其产物预览引用，避免已删除会话的本地文件继续驻留；删除工作区时同时释放其中所有任务的产物预览；恢复或重置工作区仅在快照校验/写入成功后清空旧预览引用；新增生产构建浏览器冒烟，验证打包后的 runtime 连接、会话入口与设置导航；默认 dev 测试也强制启动独立服务，不复用可能陈旧的本地 Vite 进程；命令面板忽略 IME 组词 Enter，重跑已有研究状态前必须明确确认影响；打开人签面板不再暂停运行或回写 G5；ESE runtime 失败明确标注离线快照与错误，历史条目改为可键盘操作按钮并反馈无详情条目；文件夹索引失败明确提示工作区已创建但需重新选择；390px 下保留命令面板入口并验证全部上下文页签无横向溢出；宿主模型空回答拒绝/有效提交、演化账本刷新、证据图节点选择/刷新/下载均补动作级回归；运行产物支持保存到本地（浏览器下载，用户可在保存对话框选择目录），取消不提示失败，不经过服务端、不改变证据链。
+- 2026-11-29 · v0.73.5 · status=pilot · 修复侧栏目录导入后浏览为空：导入文件索引随新工作区进入本次会话只读预览；区分临时文件导入与持久目录句柄，刷新临时索引仍提示需重选；目录句柄权限撤销时拒绝回退旧索引。运行面板明确本地全文来自服务端语料，不把浏览器导入目录当成 runtime local corpus 或证据；设置页与工作台上下文控件增加可访问名称回归；删除工作区同步清除其目录句柄、临时文件索引及预览文件引用，不保留已删除工作区的读取缓存；运行历史的全量事件入口仅出现在全部/事件筛选，产物预览与历史导出补成功/失败回归。
+- 2026-11-29 · v0.73.4 · status=pilot · 研究蓝图可随候选结构化带入运行；服务端校验蓝图及子计划哈希、候选、方法、前沿计划和拒答状态，并将蓝图状态与哈希写入 frontier-selection 回执，不把蓝图当作 G1/G2 或实验授权。
+- 2026-11-28 · v0.73.3 · status=pilot · 研究蓝图支持导入已有 EvidenceLedger 与显式步骤授权后重新编译；界面明确授权不等于执行或证据生成，needs_evidence 不会自动变 ready。
+- 2026-11-28 · v0.73.2 · status=pilot · 前沿工作台接入研究蓝图：候选可编译并查看方法、证据缺口、API 辅助取证、工作流、写作契约和评审边界；失败清除旧结果，390px 回归通过。
+- 2026-11-28 · v0.73.1 · status=pilot · `research_blueprint` 输出新增 EvidenceGenerationPlan：明确原始采集、API 辅助归纳、输出 schema、provenance、确定性验收和证据晋升条件；工具本身仍不联网、不调用 API、不创建 EA/Claim。
+- 2026-11-28 · v0.73.0 · status=pilot · 新增只读研究蓝图工具：CLI `blueprint compile|validate` 与 MCP `research_blueprint` 共用实现，把显式前沿候选、方法效力、活动编排、证据要求和写作契约编成可哈希蓝图；不自动选题、不通过 G1/G2、不创建 Claim/EA/签名。
+- 2026-11-28 · v0.72.2 · status=pilot · 工作台证据页接入本次 runtime job 的只读证据图：展示节点、显式/推导关系、断链、反驳/限定证据和 provenance 缺口，支持刷新与下载；无 job 目录或读取失败时不冒充本次运行。
+- 2026-11-28 · v0.72.1 · status=pilot · `research_evidence_graph` 增加 runtime job 直接目录兼容；工具契约其余部分与只读边界不变。
+- 2026-11-28 · v0.72.0 · status=pilot · 新增只读证据关系图工具：CLI `evidence graph build|audit` 与 MCP `research_evidence_graph` 共用实现，连接来源/Span/idea/design/protocol/run/EA/Claim/稿件槽位，输出断链、无支持路径 Claim、未知引用、反驳证据与 provenance 缺口；不自动生成 supports，不改变 Claim/签名/导出权限。
+- 2026-11-28 · v0.71.0 · status=pilot · 新增只读证据内核审计：CLI `kernel audit` 与 MCP `research_kernel_audit` 共用实现，检查 Claim/EA/Capsule 归属、EA 哈希、结构化断言、scope、closure 与签名验证状态。缺断言、跨运行、哈希不符等返回 blocked；未提供 signer store 的签名返回 unknown，不再把文件存在当有效签名。不修改产物、不改变 Claim/Closure/Export 语义。
+- 2026-11-28 · v0.70.0 · status=pilot · 设置与签署可信性加固：运行中锁定 runtime 阶段绑定；恢复工作区保存失败时保留原状态与确认框；本地草稿持久化失败不再显示成功；反馈测量模式明确不自动接入 CLI；导入 claim 标为未验签；演示签署增加常驻横幅；删除模型与子智能体按真实范围确认
+- 2026-11-28 · v0.69.0 · status=pilot · 工作台闭环可用性：前沿检索仅作为信号线索，缺问题卡/近邻/连接时禁止评估；候选按方案合并展示并按 RQ 投影产物；轮询中断不冒充执行失败；runtime 写作槽位与演示沿袭隔离；审阅包区分人签、演示签与委托签；G1 候选逐条展示
+- 2026-11-28 · v0.68.0 · status=pilot · 证据沿袭按发起设置的会话及运行消息读取该 job 已登记的沿袭清单，展示节点、依赖和现有报告链接；缺失或读取失败时保留运行入口。教学快照单独标注，浏览器只读。
+- 2026-11-28 · v0.67.0 · status=pilot · 研究草稿可从设置显式带回注册方法，保留草稿并返回同一会话的运行面板。运行面板提交前显示方法，候选绑定优先，受理卡显示本次方法与可取得的回执。
+- 2026-11-28 · v0.66.0 · status=pilot · 设置命令检索置于首屏并按目录回执标注来源。固定记忆限定发起设置的任务；运行服务按单条写入回执更新本地同步标记，部分失败只重试未确认条目。子智能体设置说明注册草稿与会话协作的关系。
+- 2026-11-28 · v0.65.5 · status=pilot · 命令目录的文本搜索匹配显示的安全级别与分类标识；常规设置把自动展开说明限定在教学推演的阶段列表。
+- 2026-11-28 · v0.65.4 · status=pilot · 对话框的普通文字操作按任务状态显示为补充研究说明或添加运行备注，显式提交运行及斜杠命令仍使用既有入口。
+- 2026-11-28 · v0.65.3 · status=pilot · 候选引用在对话框保留候选、研究问题和组合理由，用可直接编辑的查证请求呈现；新会话草稿由标题显示，去掉遮挡输入框的重复通知。
+- 2026-11-28 · v0.65.2 · status=pilot · 活动回放收起新的研究对话输入框，留出消息阅读空间；退出回放恢复原会话操作。
+- 2026-11-28 · v0.65.1 · status=pilot · 修正窄屏演示播放器与静态提示的布局，保留对话可读空间；阶段定位仅滚动会话并优先于自动跟随。
+- 2026-11-28 · v0.65.0 · status=pilot · 演示流程定位未揭示消息时暂停并揭示对应阶段，移动端返回会话。教学签核提示与运行产物回放分别对应实际入口。
+- 2026-11-28 · v0.64.0 · status=pilot · 本地运行卡显示同一候选的 S2 查新是否到达、检索覆盖和缺口，保留可回查报告。
+- 2026-11-28 · v0.63.0 · status=pilot · 工作台可在提交前选定一个已引用候选。本地服务重编译台账并校验计划版本，将采用的候选与方法写入本次运行回执。
+- 2026-11-28 · v0.62.0 · status=pilot · 本地工作台可打开同站模型接入、运行控制台和演示页面，从站点链接返回原工作区。关于页按构建与连接状态显示说明。
+- 2026-11-27 · v0.61.0 · status=pilot · 工作台通过共用只读工具检索官方技术动态，展示来源覆盖、局部失败并衔接选题评估。
+- 2026-11-27 · v0.60.0 · status=pilot · 研究对话保留明确引用的候选卡，关联计划哈希、组合依据和台账出处。草稿、刷新和后续运行共用该会话记录。
+- 2026-11-27 · v0.59.0 · status=pilot · 快速引导按来源会话展示可做动作，串联前沿资料、运行核对和证据回看。教学回放与本地研究入口分别标示。
+- 2026-11-27 · v0.58.0 · status=pilot · 工作台区分会话模型偏好与运行服务阶段绑定；保存和刷新保留其他阶段草稿，服务失败不冒充已保存；运行前显示服务端绑定与阻断状态。
+- 2026-11-27 · v0.57.0 · status=pilot · 工作区恢复先校验再确认；含既有备份的目录暂停自动写入，浏览器导入与重置保留磁盘备份；归档保留当前操作页，删除服务端归档需要逐条确认。
+- 2026-11-27 · v0.56.0 · status=pilot · 插件登记、教学审批和真实任务分开；自进化设置与会话读取同一服务账本，加载、空账本与读取失败分别反馈；教学演练不会改写真实会话。
+- 2026-11-27 · v0.55.0 · status=pilot · 研究对话保留可核对的提交说明，纳入用户补充，先选语料再显式提交；取得 job ID 后才切入运行，静态示例与本地会话使用可区分的提示。
+- 2026-11-26 · v0.54.1 · status=pilot · 工作台执行环境显示可验证的连接、只读签署身份和持久化运行诊断；研究运行回到原会话发起。静态演练与真实台账导入使用一致的入口标识。
+- 2026-11-26 · v0.54.0 · status=pilot · 增加共用的只读前沿选题工具与工作台入口：年份、关键词、领域和可选台账交给前沿编译器，返回候选或缺口；界面优先显示本次运行与人工停点。
+- 2026-11-26 · v0.53.7 · status=pilot · 前沿语料回放改为先呈现研究输入、候选产出和已记录的人工停点；候选展开显示证伪条件及同次运行全文片段定位，原始阶段和门禁回执按需展开。只读展示。
+- 2026-11-25 · v0.53.6 · status=pilot · 运行时工程加固：JSON 原子写使用唯一临时文件并清理失败残留；runtime 产物读取失败显式记录，不再静默当作空；artifact 请求复用带超时与认证的统一请求通道。
+- 2026-11-25 · v0.53.5 · status=pilot · 动态工作流反馈对齐：dynamic pipeline 的 idea 活动与经典 pipeline 一样消费新鲜 generation constraints、拒绝 stale 约束并记录来源哈希，同时消费并标记 delegation events；不改变 Claim/Closure/人工门。
+- 2026-11-25 · v0.53.4 · status=pilot · 任务入口一致性：CLI task plan/run 增加 --method/--dynamic-workflow/--workflow-state-file/--workflow-max-cycles/--workflow-max-workers，并贯通 TaskRequest；CLI/MCP/runtime 使用同一方法与动态工作流参数。TaskAgent 在声明 method 或 dynamic_workflow 时改用 pipeline 工作流路径，不再让 literature_review/hypothesis_design 专用分支静默忽略方法。
+- 2026-11-25 · v0.53.3 · status=pilot · 运行历史可信化：runtime artifact 列表增加 SHA-256；工作台保留完整事件流并按阶段/门禁/产物/警告组织运行历史，区分真实事件、阶段产物、人工产物与教学回放；不重写模型输出，不改变 Claim/Closure/人工门。
+- 2026-11-25 · v0.53.2 · status=pilot · 动态科研工作流：新增 workflow 过程模型模块；pipeline --dynamic-workflow 按证据状态补活动、并行、循环、复用并在人工门停止；MCP/runtime/TaskRequest 贯通 dynamic_workflow/workflow_state_file/max_cycles/max_workers；落 workflow-plan/receipt/state/events 与动态 conformance。Claim/Closure/人工门不变。
+- 2026-11-24 · v0.53.1 · status=pilot · 工作台真实性边界：claim 导入要求 supported + 非空 EA 并核对 scope/EA；autopilot 委托签保留 delegated 而非人签；演示预览从持久化快照中剥离；新 runtime 任务清空旧 run/protocol/EA；阶段进度要求 G2 冻结与数据结果图；脚本化推进只限教学演示任务。
+- 2026-11-24 · v0.53.0 · status=pilot · design/182 方法约束运行时：pipeline 构建 MethodExecutionContext 注入 literature/idea/experiment/run/figure/paper；落 method-context/method-check/method-support/method-stage-receipts；runtime RunCreate/Jobs 增 method 并贯通 TaskRequest/PipelineRequest。advisory，不改人工门。
+- 2026-11-22 · v0.52.0 · status=pilot · design/180：让外部 agent 真按研究方法执行——MCP research_run 增 method 参数（RUN_PROPERTIES）→ TaskRequest.method_id → PipelineRequest.method_id，run-context 记录 method；pipeline 增「推导序 vs 物理序」一致性守卫：不一致时 emit order_mismatch + warning 并 order_source=physical，一致时 order_source=metamodel-port-dependencies，run_start 同时报 declared_order/physical_order。tests/test_pipeline MethodDrivenExecutionTest 3 项（SLR/受控实验覆盖+序一致、MCP schema 暴露 method）。
+- 2026-11-18 · v0.4.1 · status=pilot · runtime 首屏改为只读 ESE 运行视图，新增 GET /api/ese/runs（扫描 runtime_data/*/result.json 与 run-capsule.json；无 approve/sign/export）
 - 2026-11-15 · v0.51.1 · status=pilot · runtime 只读面跨平台加固：drive-letter 输入在 POSIX 上同样按机器绝对路径拒绝；inventory 端点将解析后的机器路径重写为 caller 相对形式
 - 2026-11-11 · v0.51.0 · status=pilot · 快照消费者读时重算：research_status/_loop_capsule_summary 不再信任 loop-capsule.json 的 blockers/next_actions/nodes 判定字段，改为 build_loop_capsule(target) 读时重算（artifact 为准）；快照只保留历史与 runtime META（observation_id/active_policy_id 覆盖回节点）；增只读 recompute 回执（snapshot_blockers vs recomputed_blockers）；CLOSURE_UNSIGNED 被移除时仍给 verdict_override（source=read-time-recompute、总线 sha256 绑定，无总线行时不冒充 signed）。tests/test_verdict_ledger ConsumerMigrationTest 与 tests/test_next_actions_fallback 改为钉读时重算语义（快照命令不再被当权威回显；无 artifact 的 run 由新鲜重算给出动作）。
 - 2026-11-11 · v0.50.2 · status=pilot · loop-capsule 增只读 feedback 投影（constraints_applied/loops/effects），从 idea.json 的 feedback_constraints_applied 派生——闭环是否消费了上一轮判定对宿主/工作台可见；additive，不改门禁/blockers/next_actions 语义。tests/test_loop_capsule 增断言。

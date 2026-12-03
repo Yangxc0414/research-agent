@@ -2,6 +2,7 @@ import type { ModelProfile } from "../domain/types";
 import type { ApiFormat } from "../domain/modelCatalog";
 import type { ModelProviderEntry } from "../state/modelStore";
 
+import { requireRuntime } from "../domain/capabilities";
 import { authHeaders, describeAuthRefusal } from "./runtimeAuth";
 
 const runtimeBase = (import.meta.env.VITE_RUNTIME_URL ?? "").replace(/\/$/, "");
@@ -25,6 +26,24 @@ export interface RuntimeModelProfile {
   label: string;
   context_window: number;
   max_output_tokens: number;
+  vision_supported?: boolean;
+}
+
+export interface RuntimeModelValidationReceipt {
+  schema_version: string;
+  profile_id: string;
+  provider_id: string;
+  model: string;
+  ok: boolean;
+  request_sha256: string;
+  response_sha256: string;
+  request_id: string;
+  latency_ms: number;
+  usage: Record<string, number>;
+  http_status: number;
+  error_code: string;
+  evidence_eligible: false;
+  boundary: string;
 }
 
 export interface RuntimeModelReadiness {
@@ -59,17 +78,19 @@ function kindFor(provider: ModelProviderEntry): string {
   return "openai_compatible";
 }
 
-async function request(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return requestJson("POST", path, body);
+async function request(path: string, body: Record<string, unknown>, timeoutMs = 3200): Promise<Record<string, unknown>> {
+  return requestJson("POST", path, body, timeoutMs);
 }
 
 async function requestJson(
   method: "POST" | "DELETE",
   path: string,
-  body?: Record<string, unknown>
+  body?: Record<string, unknown>,
+  timeoutMs = 3200
 ): Promise<Record<string, unknown>> {
+  requireRuntime(path);
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 3200);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(runtimeBase + path, {
       method,
@@ -78,7 +99,7 @@ async function requestJson(
       body: body === undefined ? undefined : JSON.stringify(body)
     });
     if (!response.ok) {
-      const detail = await response.text().catch(() => "");
+      const detail = body && "api_key" in body ? "" : await response.text().catch(() => "");
       const refusal = describeAuthRefusal(response.status, detail);
       throw new Error(refusal || `${response.status} ${detail.slice(0, 160)}`.trim());
     }
@@ -89,6 +110,9 @@ async function requestJson(
 }
 
 async function getJson(path: string): Promise<Record<string, unknown>> {
+  // Bail before the fetch in a static build so the demo never emits 404s for
+  // /api/models; the caller's catch path renders an honest "static build" note.
+  requireRuntime(path);
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 5000);
   try {
@@ -109,6 +133,10 @@ async function getJson(path: string): Promise<Record<string, unknown>> {
 
 export async function loadRuntimeModelSnapshot(): Promise<RuntimeModelSnapshot> {
   return (await getJson("/api/models")) as unknown as RuntimeModelSnapshot;
+}
+
+export async function validateRuntimeProfile(profileId: string): Promise<RuntimeModelValidationReceipt> {
+  return (await request("/api/models/validate", { profile_id: profileId }, 30000)) as unknown as RuntimeModelValidationReceipt;
 }
 
 export async function bindRuntimeModule(module: string, profileId: string): Promise<RuntimeModelSnapshot> {
@@ -134,8 +162,7 @@ export async function clearRuntimeProviderKey(providerId: string): Promise<Runti
 
 export async function syncProviderToRuntime(
   provider: ModelProviderEntry,
-  models: string[],
-  apiKey: string
+  models: string[]
 ): Promise<void> {
   const payload: Record<string, unknown> = {
     provider_id: provider.id,
@@ -145,7 +172,6 @@ export async function syncProviderToRuntime(
     api_key_env: provider.apiKeyEnv,
     models
   };
-  if (apiKey.trim()) payload.api_key = apiKey.trim();
   await request("/api/models/providers", payload);
 }
 
@@ -173,6 +199,7 @@ export async function syncProfileToRuntime(profile: ModelProfile): Promise<void>
     max_output_tokens: profile.maxOutput,
     thinking_supported: profile.kind !== "unsupported",
     json_mode: Boolean(profile.capabilities?.includes("structured_output")),
+    vision_supported: Boolean(profile.capabilities?.includes("vision") || profile.inputTypes?.includes("image")),
     extra_body: extraBody
   });
 }

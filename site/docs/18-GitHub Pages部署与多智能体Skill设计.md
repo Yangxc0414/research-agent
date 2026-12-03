@@ -1,7 +1,7 @@
 # GitHub Pages 部署与多智能体 Skill 设计：把科研智能体做成可公开访问的证据工作台
 
 > 版本：v0.1 · 日期：2026-10-23 · 性质：部署设计 + 多智能体 skill 反思，不新增实验结果
-> 上游依据：[16-科研Skill生态调研](16-科研Skill生态调研与动态流程编排.md)、[17-上层微服务架构](17-基于Skill契约的上层微服务架构.md)、[14-产品差异化](14-产品差异化与Demo反思-从证据链写作到证据运营工作台.md)、[09-系统架构](09-系统架构与流程编排设计.md)、[oss/README](oss/README.md)
+> 上游依据：[16-科研Skill生态调研](16-科研Skill生态调研.md)、[17-上层微服务架构](17-上层微服务架构.md)、[14-产品差异化](https://github.com/Yangxc0414/research-agent/blob/main/design/14-%E4%BA%A7%E5%93%81%E5%B7%AE%E5%BC%82%E5%8C%96%E4%B8%8EDemo%E5%8F%8D%E6%80%9D-%E4%BB%8E%E8%AF%81%E6%8D%AE%E9%93%BE%E5%86%99%E4%BD%9C%E5%88%B0%E8%AF%81%E6%8D%AE%E8%BF%90%E8%90%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0.md)、[09-系统架构](https://github.com/Yangxc0414/research-agent/blob/main/design/09-%E7%B3%BB%E7%BB%9F%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%B5%81%E7%A8%8B%E7%BC%96%E6%8E%92%E8%AE%BE%E8%AE%A1.md)、[oss/README](oss-skills.md)
 > 证据纪律：GitHub Pages 能力边界按官方文档与实测 CORS 检查；外部多智能体研究只引公开摘要，不复用效果数字；站点中的数据必须标注 `SIM` / `CACHED` / `LIVE`，不得把模拟当实测。
 
 ---
@@ -346,7 +346,7 @@ Skill = SKILL.md（何时用/步骤/边界/校验）
 - Skill 升级、撤销、领域漂移时，依赖它的 artifact 进入复核；
 - 技能目录保持扁平，完整 `SKILL.md` 与脚本按需加载；不要为了“分层”增加路由层。
 
-这与 [16-](16-科研Skill生态调研与动态流程编排.md) 的“能力图 + 任务编译 + 技能运行时 + 证据权限”一致；[17-](17-基于Skill契约的上层微服务架构.md) 则给出了 `SkillRuntimePort` 与服务边界。
+这与 [16-](16-科研Skill生态调研.md) 的“能力图 + 任务编译 + 技能运行时 + 证据权限”一致；[17-](17-上层微服务架构.md) 则给出了 `SkillRuntimePort` 与服务边界。
 
 ---
 
@@ -586,8 +586,8 @@ concurrency:
 | [Anthropic: multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system) | 编排者-工作者、广度优先、约 15× token | 工程博客 |
 | [Claude Agent Skills](https://claude.com/blog/skills) | 技能目录与渐进披露 | 官方博客 |
 | [Agent Memory 推送](https://yangxc0414.github.io/agent-memory-push/) | 前端版式参考：宋体标题、等宽标签、淡蓝网格、状态面板 | 公开页面 + 本地 CSS 解读 |
-| [16-科研Skill生态调研](16-科研Skill生态调研与动态流程编排.md) | 本地快照与机制对照 | 本项目调研 |
-| [17-上层微服务架构](17-基于Skill契约的上层微服务架构.md) | 服务边界、端口、硬不变量 | 本项目设计 |
+| [16-科研Skill生态调研](16-科研Skill生态调研.md) | 本地快照与机制对照 | 本项目调研 |
+| [17-上层微服务架构](17-上层微服务架构.md) | 服务边界、端口、硬不变量 | 本项目设计 |
 | `oss/Academic-Research-Skills-curated/` | 5/12/43 Agent、检查点、完整性门 | commit `3224a27`，CC BY-NC 4.0，仅对照 |
 | `oss/AI-Research-SKILLs-curated/` | 双循环、protocol freeze、六维 rigor | commit `773a529`，MIT |
 | `oss/Scientific-Agent-Skills-curated/` | 177 技能、渐进加载、测试 | commit `593377b`，MIT |

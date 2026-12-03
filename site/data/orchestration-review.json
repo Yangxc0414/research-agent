@@ -1,0 +1,46 @@
+{
+  "schema": "ese-orchestration-review-page-0.1",
+  "source": "runtime_data/ese-explore-20261118/pipeline",
+  "report": {
+    "schema": "ese-orchestration-conformance-0.1",
+    "run_id": "pipeline",
+    "method": "repository-mining",
+    "declared_order": [
+      "experiment",
+      "literature",
+      "run"
+    ],
+    "executed_order": [
+      "literature",
+      "idea",
+      "experiment",
+      "figure",
+      "paper"
+    ],
+    "missing": [
+      "run"
+    ],
+    "unexpected": [
+      "figure",
+      "idea",
+      "paper"
+    ],
+    "out_of_order": true,
+    "supported": false,
+    "blockers": [
+      "covered stage(s) not executed: run",
+      "stage(s) outside method composition executed: figure, idea, paper",
+      "execution order differs from the port-derived order: expected ['experiment', 'literature'], got ['literature', 'idea', 'experiment', 'figure', 'paper']"
+    ],
+    "next_action": "review the mismatch and either rerun the missing/reordered stage or change the method composition with a sourced rationale; no automatic rewrite (default reject)",
+    "boundary": "read-only advisory conformance report; it is not a gate and does not reorder the pipeline",
+    "status": "not_supported",
+    "orchestration_mode": "static_method_plan",
+    "covered_stages": [
+      "experiment",
+      "literature",
+      "run"
+    ]
+  },
+  "boundary": "real local run, read-only conformance report; it is not a gate and does not auto-reorder; a nonconformant report is retained honestly, not replaced by a fixture"
+}

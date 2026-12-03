@@ -8,6 +8,8 @@ export interface PreviewFile {
   type: string;
   lastModified: number;
   file: File;
+  workspaceId?: string;
+  taskId?: string;
 }
 
 interface PreviewState {
@@ -16,8 +18,10 @@ interface PreviewState {
   open: boolean;
   dock: boolean;
   refreshKey: number;
-  addFiles: (files: File[] | FileList) => void;
-  addFile: (file: File, path?: string) => void;
+  addFiles: (files: File[] | FileList, workspaceId?: string) => void;
+  addFile: (file: File, path?: string, owner?: { workspaceId?: string; taskId?: string }) => void;
+  removeWorkspace: (workspaceId: string) => void;
+  removeTask: (taskId: string) => void;
   setActive: (id: string) => void;
   step: (delta: number) => void;
   close: () => void;
@@ -50,7 +54,7 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
   open: false,
   dock: false,
   refreshKey: 0,
-  addFiles: (incoming) => {
+  addFiles: (incoming, workspaceId) => {
     const list = Array.from(incoming)
       .filter((file) => file.size > 0 || isPreviewable(file))
       .map((file) => ({
@@ -61,7 +65,7 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     const existing = get().files;
     const next = [...existing];
     for (const item of list) {
-      const id = `${item.path}|${item.file.size}|${item.file.lastModified}`;
+      const id = `${workspaceId ? `${workspaceId}|` : ""}${item.path}|${item.file.size}|${item.file.lastModified}`;
       if (!next.some((entry) => entry.id === id)) {
         next.push({
           id,
@@ -70,7 +74,8 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
           size: item.file.size,
           type: item.file.type,
           lastModified: item.file.lastModified,
-          file: item.file
+          file: item.file,
+          workspaceId
         });
       }
     }
@@ -78,10 +83,12 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     const preferred = next.find((item) => isPreviewable(item.file)) ?? next[0];
     set({ files: next, activeId: current?.id ?? preferred?.id ?? null, open: true });
   },
-  addFile: (file, path) => {
+  addFile: (file, path, owner) => {
     if (!isPreviewable(file) && file.size === 0) return;
     const resolvedPath = path || file.name;
-    const id = `${resolvedPath}|${file.size}|${file.lastModified}`;
+    const workspaceId = owner?.workspaceId;
+    const taskId = owner?.taskId;
+    const id = `${workspaceId ? `${workspaceId}|` : ""}${taskId ? `${taskId}|` : ""}${resolvedPath}|${file.size}|${file.lastModified}`;
     const existing = get().files;
     const next = existing.some((item) => item.id === id)
       ? existing
@@ -92,7 +99,9 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
           size: file.size,
           type: file.type,
           lastModified: file.lastModified,
-          file
+          file,
+          workspaceId,
+          taskId
         }];
     set({ files: next, activeId: id, open: true });
   },
@@ -109,6 +118,16 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
   close: () => set({ open: false }),
   show: () => set({ open: true }),
   refresh: () => set((state) => ({ refreshKey: state.refreshKey + 1 })),
+  removeWorkspace: (workspaceId) => set((state) => {
+    const files = state.files.filter((item) => item.workspaceId !== workspaceId);
+    const activeId = files.some((item) => item.id === state.activeId) ? state.activeId : files[0]?.id ?? null;
+    return { files, activeId, open: files.length ? state.open : false };
+  }),
+  removeTask: (taskId) => set((state) => {
+    const files = state.files.filter((item) => item.taskId !== taskId);
+    const activeId = files.some((item) => item.id === state.activeId) ? state.activeId : files[0]?.id ?? null;
+    return { files, activeId, open: files.length ? state.open : false };
+  }),
   clear: () => set({ files: [], activeId: null, open: true }),
   toggleDock: () => set((state) => ({ dock: !state.dock }))
 }));

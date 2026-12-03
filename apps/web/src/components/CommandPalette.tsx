@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { IconName } from "./Icon";
 import { Icon } from "./Icon";
 import { selectCurrentTask, useWorkspaceStore } from "../state/workspaceStore";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface PaletteItem {
   label: string;
@@ -15,6 +16,7 @@ export function CommandPalette() {
   const actions = useWorkspaceStore((state) => state.actions);
   const task = useWorkspaceStore(selectCurrentTask);
   const welcomeOpen = useWorkspaceStore((state) => state.ui.welcomeOpen);
+  const paletteOpen = useWorkspaceStore((state) => state.ui.paletteOpen);
   const autoRunning = Boolean(task?.auto.running);
   const autoPaused = Boolean(task?.auto.paused);
   const gateUnsigned = Boolean(task?.auto.running && task.auto.gate === "claim" && !task.auto.gateApproved);
@@ -22,13 +24,30 @@ export function CommandPalette() {
   const hasProtocol = Boolean(task?.protocol);
   const protocolFrozen = Boolean(task?.protocolFrozen);
   const unsignedClaim = Boolean(task?.evidence.some((item) => item.kind === "claim" && item.status === "unsigned"));
+  // The static demo's third path previews the post-signature UI; it is useful
+  // precisely on sessions that have no claim row yet. Expose the gate opener there.
+  const canOpenClaimGate = unsignedClaim || __STATIC_ONLY__;
   const evaluated = Boolean((task?.evaluation.hiddenAccessCount ?? 0) > 0);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [confirmReset, setConfirmReset] = useState(false);
+  // The layer unmounts when the palette closes but this component stays mounted
+  // (App renders it unconditionally so the reset ConfirmDialog survives the
+  // close-then-confirm sequence); keep query/index from carrying into the next
+  // open, matching the pre-change fresh-mount semantics.
+  useEffect(() => {
+    if (!paletteOpen) {
+      setQuery("");
+      setIndex(0);
+    }
+  }, [paletteOpen]);
 
   const items = useMemo<PaletteItem[]>(() => {
     if (welcomeOpen) {
       return [
+        { label: "播放完整闭环演示", hint: "DEMO", keywords: "demo 演示 一键 完整流程 replay", icon: "play", run: () => actions.startDemoPlayer("teaching") },
+        { label: "播放真实闭环回放（Iris）", hint: "DEMO", keywords: "demo 演示 真实 闭环 iris replay", icon: "shield", run: () => actions.startDemoPlayer("real") },
+        { label: "播放 ESE 闭环回放（仓库挖掘）", hint: "DEMO", keywords: "demo 演示 ese 闭环 仓库 mining replay", icon: "branch", run: () => actions.startDemoPlayer("ese") },
         { label: "Skills / 技能", hint: "SKILLS", keywords: "skill 技能 调用 创建", icon: "spark", run: () => actions.openOverlay("skillsOpen") },
         { label: "工作区文件", hint: "FILES", keywords: "files folder workspace 文件 文件夹 项目说明", icon: "folder", run: () => actions.openFiles() },
         { label: "表单新建任务", hint: "FORM", keywords: "new task form 任务 表单", icon: "plus", run: () => actions.openOverlay("newTaskOpen") },
@@ -42,7 +61,7 @@ export function CommandPalette() {
           keywords: "reset 重置 clear",
           icon: "trash",
           run: () => {
-            if (window.confirm("重置会清空本地示例状态，确定继续？")) actions.resetWorkspace();
+            setConfirmReset(true);
           }
         }
       ];
@@ -53,7 +72,7 @@ export function CommandPalette() {
       ...(hasEvidence && !hasProtocol ? [{ label: "送入实验设计", hint: "S2–S4", keywords: "假设 experiment design", icon: "branch" as IconName, run: actions.designExperiment }] : []),
       ...(hasProtocol && !protocolFrozen ? [{ label: "G2 人签冻结命令", hint: "CLI ONLY", keywords: "protocol freeze 冻结 g2 人工门 cli", icon: "lock" as IconName, run: actions.freezeProtocol }] : []),
       ...(protocolFrozen && !evaluated ? [{ label: "运行实验", hint: "S5", keywords: "run experiment seeds", icon: "play" as IconName, run: actions.runExperiment }] : []),
-      ...(unsignedClaim ? [{ label: "签署 claim · 打开人工门", hint: "打开面板", keywords: "claim sign 签核 人工门 cli", icon: "lock" as IconName, run: actions.signClaim }] : [])
+      ...(canOpenClaimGate ? [{ label: "签署 claim · 打开人工门", hint: "打开面板", keywords: "claim sign 签核 人工门 cli", icon: "lock" as IconName, run: actions.signClaim }] : [])
     ];
     const autoItems: PaletteItem[] = autoRunning
       ? [
@@ -70,6 +89,9 @@ export function CommandPalette() {
           { label: "单步执行", hint: "STEP", keywords: "step 单步", icon: "step", run: actions.stepAuto }
         ];
     return [
+      { label: "播放完整闭环演示", hint: "DEMO", keywords: "demo 演示 一键 完整流程 replay", icon: "play", run: () => actions.startDemoPlayer("teaching") },
+      { label: "播放真实闭环回放（Iris）", hint: "DEMO", keywords: "demo 演示 真实 闭环 iris replay", icon: "shield", run: () => actions.startDemoPlayer("real") },
+      { label: "播放 ESE 闭环回放（仓库挖掘）", hint: "DEMO", keywords: "demo 演示 ese 闭环 仓库 mining replay", icon: "branch", run: () => actions.startDemoPlayer("ese") },
       { label: "新会话", hint: "HOME", keywords: "new session home 新会话", icon: "plus", run: () => actions.openWelcome() },
       { label: "表单新建任务", hint: "FORM", keywords: "new task form 任务 表单", icon: "tasks", run: () => actions.openOverlay("newTaskOpen") },
       ...(autoRunning ? [] : manualItems),
@@ -93,7 +115,7 @@ export function CommandPalette() {
         keywords: "reset 重置 clear",
         icon: "trash",
         run: () => {
-          if (window.confirm("重置会清空本地示例状态，确定继续？")) actions.resetWorkspace();
+          setConfirmReset(true);
         }
       }
     ];
@@ -112,6 +134,8 @@ export function CommandPalette() {
   };
 
   return (
+    <>
+    {paletteOpen && (
     <div className="palette-layer" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) actions.setUI({ paletteOpen: false });
     }}>
@@ -124,6 +148,7 @@ export function CommandPalette() {
             placeholder="搜索动作：检索、实验、自动、证据、回滚…"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setIndex((current) => Math.min(current + 1, filtered.length - 1));
@@ -163,5 +188,16 @@ export function CommandPalette() {
         </footer>
       </section>
     </div>
+    )}
+      <ConfirmDialog
+        open={confirmReset}
+        eyebrow="RESET / LOCAL"
+        title="重置示例？"
+        body="浏览器里的会话、归档、记忆和设置将被替换为示例。文件夹自动备份会断开，已有磁盘备份会保留。"
+        confirmLabel="重置"
+        onConfirm={() => { setConfirmReset(false); void actions.resetWorkspace(); }}
+        onCancel={() => setConfirmReset(false)}
+      />
+    </>
   );
 }

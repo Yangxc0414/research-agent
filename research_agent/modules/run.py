@@ -1,6 +1,5 @@
 """S5 local execution: frozen protocol -> RunCapsule -> EA -> human-gated Claim."""
 
-import hashlib
 import json
 import uuid
 from dataclasses import asdict
@@ -10,22 +9,26 @@ from typing import Any, Dict, List, Optional
 
 from ..contracts import ClaimAssertion, ClaimRecord, EvidenceArtifact, RunCapsule, RunRequest
 from ..specs import ModuleSpec
+from ..storage import now_iso, sha256_bytes, sha256_file
 
 
 class RunError(RuntimeError):
     pass
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+def _method_context_warnings(request: RunRequest) -> List[str]:
+    if not isinstance(request.method_context, dict):
+        return []
+    return [
+        "method_context=%s:%s sha256=%s; numerical execution does not by itself satisfy the method's inference rule" % (
+            request.method_context.get("method", "?"),
+            request.method_context.get("stage", "?"),
+            request.method_context.get("context_sha256", ""),
+        )
+    ]
 
 
-def _sha256_bytes(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
 
-
-def _sha256_file(path: Path) -> str:
-    return _sha256_bytes(Path(path).read_bytes())
 
 
 def _bound_protocol_sha(request: RunRequest, recipe_sha: str) -> str:
@@ -191,8 +194,8 @@ class RunAgent:
             + np.asarray(data.target, dtype=np.int64).tobytes()
             + "|".join(str(name) for name in data.feature_names).encode("utf-8")
         )
-        dataset_sha = _sha256_bytes(dataset_bytes)
-        code_sha = _sha256_file(Path(__file__))
+        dataset_sha = sha256_bytes(dataset_bytes)
+        code_sha = sha256_file(Path(__file__))
         protocol_payload = json.dumps({
             "dataset": request.dataset,
             "model": request.model,
@@ -200,7 +203,7 @@ class RunAgent:
             "test_size": request.test_size,
             "metric": request.metric,
         }, sort_keys=True).encode("utf-8")
-        protocol_sha = _bound_protocol_sha(request, _sha256_bytes(protocol_payload))
+        protocol_sha = _bound_protocol_sha(request, sha256_bytes(protocol_payload))
         run_id = request.run_id or "RUN-%s-%s" % (
             datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"), uuid.uuid4().hex[:6]
         )
@@ -249,21 +252,22 @@ class RunAgent:
             },
             status="completed",
             artifacts={"metrics": str(metrics_path), "capsule": str(capsule_path)},
-            created_at=_now(),
+            created_at=now_iso(),
             warnings=[
                 "%s is a protocol-validation dataset; not thesis scientific evidence" % request.dataset,
                 "single dataset/model; no generalization or SOTA claim",
             ],
         )
+        capsule.warnings.extend(_method_context_warnings(request))
         _write_json(capsule_path, asdict(capsule))
         ea = EvidenceArtifact(
-            artifact_id="EA-" + _sha256_bytes((run_id + _sha256_file(metrics_path)).encode("utf-8"))[:12],
+            artifact_id="EA-" + sha256_bytes((run_id + sha256_file(metrics_path)).encode("utf-8"))[:12],
             kind="metric",
             run_id=run_id,
             path=str(metrics_path),
-            sha256=_sha256_file(metrics_path),
+            sha256=sha256_file(metrics_path),
             source="run",
-            captured_at=_now(),
+            captured_at=now_iso(),
             immutable=True,
             scope=_dataset_scope(asdict(capsule)),
         )
@@ -316,14 +320,14 @@ class RunAgent:
         y_train = train.iloc[:, 3].to_numpy(dtype=np.float64)
         y_test = test.iloc[:, 3].to_numpy(dtype=np.float64)
 
-        dataset_sha = _sha256_bytes(
+        dataset_sha = sha256_bytes(
             train_path.read_bytes() + test_path.read_bytes()
             + "|".join(train.columns).encode("utf-8")
         )
-        code_sha = _sha256_file(Path(__file__))
+        code_sha = sha256_file(Path(__file__))
         validation_fraction = min(max(float(request.test_size), 0.05), 0.6)
         fit_fraction = 1.0 - validation_fraction
-        protocol_sha = _bound_protocol_sha(request, _sha256_bytes(json.dumps({
+        protocol_sha = _bound_protocol_sha(request, sha256_bytes(json.dumps({
             "dataset": "chemlab", "model": "ridge", "seeds": request.seeds,
             "split": request.split, "fit_fraction": round(fit_fraction, 6), "metric": "r2",
         }, sort_keys=True).encode("utf-8")))
@@ -388,22 +392,23 @@ class RunAgent:
             },
             status="completed",
             artifacts={"metrics": str(metrics_path), "capsule": str(capsule_path)},
-            created_at=_now(),
+            created_at=now_iso(),
             warnings=[
                 "ChemLab reaction-conversion data is real but only used for protocol validation",
                 "controlled comparison: Ridge vs mean baseline on Morgan fingerprints; baseline protocol only, not a novel scientific result",
                 "split=%s; holdout reactions were never used as test data during admission" % request.split,
             ],
         )
+        capsule.warnings.extend(_method_context_warnings(request))
         _write_json(capsule_path, asdict(capsule))
         ea = EvidenceArtifact(
-            artifact_id="EA-" + _sha256_bytes((run_id + _sha256_file(metrics_path)).encode("utf-8"))[:12],
+            artifact_id="EA-" + sha256_bytes((run_id + sha256_file(metrics_path)).encode("utf-8"))[:12],
             kind="metric",
             run_id=run_id,
             path=str(metrics_path),
-            sha256=_sha256_file(metrics_path),
+            sha256=sha256_file(metrics_path),
             source="run",
-            captured_at=_now(),
+            captured_at=now_iso(),
             immutable=True,
             scope=_dataset_scope(asdict(capsule)),
         )
@@ -424,6 +429,7 @@ class RunAgent:
         scope: str,
         output_dir: Path,
         assertions: Optional[List[Dict[str, Any]]] = None,
+        evidence_sources: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         if not statement.strip():
             raise RunError("claim statement is required")
@@ -431,16 +437,23 @@ class RunAgent:
             raise RunError("human_reason is required; claims are never auto-created")
         if not scope.strip():
             raise RunError("claim scope is required")
+        allowed_sources = tuple(
+            item.strip() for item in (evidence_sources or ("run",)) if item and item.strip()
+        ) or ("run",)
         capsule = json.loads(Path(capsule_path).read_text(encoding="utf-8"))
         evidence = json.loads(Path(ea_path).read_text(encoding="utf-8"))
         if capsule.get("status") != "completed":
             raise RunError("only a completed run can support a claim")
         if evidence.get("run_id") != capsule.get("run_id"):
             raise RunError("EA run_id does not match capsule")
-        if not evidence.get("immutable") or evidence.get("source") != "run":
-            raise RunError("EA must be immutable and run-sourced")
+        evidence_source = str(evidence.get("source") or "")
+        if not evidence.get("immutable") or evidence_source not in allowed_sources:
+            raise RunError(
+                "EA must be immutable and from an allowed source (%s); got %r"
+                % (", ".join(allowed_sources), evidence_source)
+            )
         metrics_path = Path(evidence.get("path", ""))
-        if not metrics_path.is_file() or _sha256_file(metrics_path) != evidence.get("sha256"):
+        if not metrics_path.is_file() or sha256_file(metrics_path) != evidence.get("sha256"):
             raise RunError("EA sha256 does not match the metrics artifact")
         expected_scope = str(evidence.get("scope", ""))
         if scope.strip() != expected_scope:
@@ -472,6 +485,11 @@ class RunAgent:
             "claim scope %s covers one protocol-validation run" % expected_scope,
             "not a thesis result and not a peer-reviewed finding",
         ]
+        if evidence_source != "run":
+            warnings.append(
+                "evidence source %r was explicitly allowed at signing time; "
+                "this claim is not a RunAgent.execute run" % evidence_source
+            )
         if not verified:
             warnings.append(
                 "legacy claim has no structured assertions; numeric support was not re-verified"
@@ -487,7 +505,7 @@ class RunAgent:
             scope=scope.strip(),
             status="supported",
             human_reason=human_reason.strip(),
-            created_at=_now(),
+            created_at=now_iso(),
             warnings=warnings,
             claim_type=claim_type,
             assertions=[
@@ -510,6 +528,7 @@ class RunAgent:
                 "failed": len(failures),
                 "run_id": capsule.get("run_id"),
                 "ea_id": evidence.get("artifact_id"),
+                "evidence_source": evidence_source,
             },
         )
         output_dir = Path(output_dir)

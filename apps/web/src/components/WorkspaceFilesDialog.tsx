@@ -31,6 +31,8 @@ export function WorkspaceFilesDialog() {
   useEffect(() => {
     if (!open || !workspaceId) return;
     let cancelled = false;
+    setScan(null);
+    setQuery("");
     setLoading(true);
     setError("");
     workspaceFiles.restore(workspaceId)
@@ -80,7 +82,8 @@ export function WorkspaceFilesDialog() {
       name: result.name,
       files: result.entries.length,
       bytes: result.bytes,
-      importedAt: isoNow()
+      importedAt: isoNow(),
+      source: result.source
     });
   };
 
@@ -124,6 +127,7 @@ export function WorkspaceFilesDialog() {
       if (result) adopt(result);
       else setError("文件夹句柄已失效；请重新选择");
     } catch (caught) {
+      setScan(null);
       setError(caught instanceof Error ? caught.message : "重新读取失败");
     } finally {
       setLoading(false);
@@ -133,7 +137,7 @@ export function WorkspaceFilesDialog() {
   const preview = async (entry: WorkspaceFileEntry) => {
     try {
       const file = await workspaceFiles.read(entry);
-      addPreviewFile(file, entry.path);
+      addPreviewFile(file, entry.path, { workspaceId: workspace.id });
       actions.setUI({ filesOpen: false });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "读取文件失败");
@@ -198,7 +202,7 @@ export function WorkspaceFilesDialog() {
                 />
               </label>
               <span>{filtered.length}/{scan.entries.length} files</span>
-              {scan.source === "files" && <em>本次会话临时读取；刷新后需重选文件夹</em>}
+              {scan.source === "files" && <em>本次会话临时读取；页面刷新后需重选文件夹</em>}
             </div>
 
             {projectEntries.length > 0 && (

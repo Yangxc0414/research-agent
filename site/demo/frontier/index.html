@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>24 篇语料的候选回放 · Research Agent</title>
+<meta name="description" content="查看 ESE 研究输入、候选的证伪条件、引用定位和人工停点。" />
+<link rel="stylesheet" href="../../assets/subpage.css" />
+<link rel="stylesheet" href="../../assets/demo-legibility.css" />
+<link rel="stylesheet" href="./replay.css" />
+</head>
+<body class="frontier-replay">
+<a class="replay-skip" href="#content">跳到研究回放</a>
+<div class="sp-top">
+  <a class="sp-home" href="../../">← 返回主页</a>
+  <span class="sp-chip">真实运行静态快照 · 只读</span>
+  <nav class="sp-sib" aria-label="项目导航">
+    <a href="../../demo/frontier/" aria-current="page">24 篇语料</a>
+    <a href="../../method/">动态编排</a>
+    <a href="../../app/">工作台</a>
+  </nav>
+</div>
+<main id="content" class="replay" data-dl-page="demo" data-demo-run="PIPE-20261118T125916Z-7d1e32" data-replay-fixture="false">
+  <header class="replay-hero">
+    <div>
+      <h1>从文献走到待验证的假设</h1>
+      <p class="replay-question" lang="en">Do bug-fix commits in Python projects touch tests more often than feature commits, and does the difference survive project stratification?</p>
+      <dl class="replay-counts">
+        <div><dt>全文来源</dt><dd>24</dd></div>
+        <div><dt>可定位片段</dt><dd>15,045</dd></div>
+        <div><dt>候选假设</dt><dd>6</dd></div>
+      </dl>
+    </div>
+    <aside class="replay-decision" aria-label="当前研究停点">
+      <h2>待人工选择假设</h2>
+      <p>先核对最接近的已有工作与可用数据，再由研究者在 G1 决定验证哪条假设。</p>
+      <p>S5 实验未执行。</p>
+      <a href="#candidates">查看候选与证伪条件 ↓</a>
+    </aside>
+  </header>
+  <section id="candidates" aria-labelledby="candidates-heading">
+    <header class="replay-section-head">
+      <h2 id="candidates-heading">候选假设</h2>
+      <p>按生成顺序呈现。引用位置用于人工核查，主张的支持关系与新颖性仍需分别审查。</p>
+    </header>
+
+        <details class="replay-candidate">
+          <summary>
+            <span class="replay-candidate-label"><code>IDEA-01</code><span>机制</span></span>
+            <span lang="en" class="replay-candidate-title">Regression-test inscription hypothesis for bug-fix commits</span>
+          </summary>
+          <div class="replay-candidate-body">
+            <dl>
+              <dt>待检验的假设</dt><dd lang="en">In Python projects, commits labelled as bug fixes are more likely than feature commits to modify test files because fixes tend to add or update regression tests that reproduce the defect; the association should hold when comparing commits within the same project rather than only across pooled projects.</dd>
+              <dt>什么观察会推翻它</dt><dd lang="en">The hypothesis is falsified if, after within-project matching on commit size and time, bug-fix-labelled commits show the same or lower test-touch probability than feature commits, or if the direction reverses under an alternative SZZ label.</dd>
+            </dl>
+            <h3>本次运行关联的文献位置</h3>
+            <ul class="replay-refs"><li>Labelling Bug-Fixing Commits with Local Open-Weight Language Models<small>第 1 页 · <code>LOCAL-98e4a05ec9-S01-01</code></small></li><li>Rethinking SZZ Search Strategies: Lessons from Claude Code<small>第 1 页 · <code>LOCAL-e1250746bb-S01-02</code></small></li><li>SZZBench: Controlled Git Histories with Explicit Oracles for Diagnosing SZZ Implementations<small>第 1 页 · <code>LOCAL-f801f48b67-S01-01</code></small></li></ul>
+          </div>
+        </details>
+        <details class="replay-candidate">
+          <summary>
+            <span class="replay-candidate-label"><code>IDEA-02</code><span>适用范围</span></span>
+            <span lang="en" class="replay-candidate-title">Testing-infrastructure boundary on the bug-fix test-touch gap</span>
+          </summary>
+          <div class="replay-candidate-body">
+            <dl>
+              <dt>待检验的假设</dt><dd lang="en">The bug-fix versus feature test-touch difference in Python projects is strongest in repositories with visible test automation and should attenuate in repositories whose test suites are absent, ad hoc, or not run by CI; project stratification by test-infrastructure maturity should therefore reveal a boundary condition.</dd>
+              <dt>什么观察会推翻它</dt><dd lang="en">The boundary hypothesis is falsified if the bug-fix test-touch gap is equally strong in low-test-infrastructure and high-test-infrastructure strata, or if the sign of the gap is inconsistent across those strata.</dd>
+            </dl>
+            <h3>本次运行关联的文献位置</h3>
+            <ul class="replay-refs"><li>Evaluating Shaker for Flaky Test Detection in Python Projects<small>第 1 页 · <code>LOCAL-cd936ad44a-S01-01</code></small></li><li>Labelling Bug-Fixing Commits with Local Open-Weight Language Models<small>第 1 页 · <code>LOCAL-98e4a05ec9-S01-01</code></small></li></ul>
+          </div>
+        </details>
+        <details class="replay-candidate">
+          <summary>
+            <span class="replay-candidate-label"><code>IDEA-03</code><span>测量方式</span></span>
+            <span lang="en" class="replay-candidate-title">SZZ label-definition sensitivity</span>
+          </summary>
+          <div class="replay-candidate-body">
+            <dl>
+              <dt>待检验的假设</dt><dd lang="en">The observed tendency for bug-fix commits to touch tests in Python projects is sensitive to how bug-fix commits are identified: SZZ variants that differ in linking fixes to prior changes should produce different test-touch contrasts, so a robust effect must persist across label definitions rather than only under one local labelling heuristic.</dd>
+              <dt>什么观察会推翻它</dt><dd lang="en">The hypothesis is falsified if all tested SZZ or labelling variants yield a stable, same-direction test-touch contrast with no meaningful sensitivity, or if the contrast disappears only because one label definition systematically misclassifies feature commits.</dd>
+            </dl>
+            <h3>本次运行关联的文献位置</h3>
+            <ul class="replay-refs"><li>Labelling Bug-Fixing Commits with Local Open-Weight Language Models<small>第 1 页 · <code>LOCAL-98e4a05ec9-S01-01</code></small></li><li>Rethinking SZZ Search Strategies: Lessons from Claude Code<small>第 1 页 · <code>LOCAL-e1250746bb-S01-02</code></small></li><li>SZZBench: Controlled Git Histories with Explicit Oracles for Diagnosing SZZ Implementations<small>第 1 页 · <code>LOCAL-f801f48b67-S01-01</code></small></li></ul>
+          </div>
+        </details>
+        <details class="replay-candidate">
+          <summary>
+            <span class="replay-candidate-label"><code>IDEA-04</code><span>适用范围</span></span>
+            <span lang="en" class="replay-candidate-title">Project-stratified survival of the test-touch contrast</span>
+          </summary>
+          <div class="replay-candidate-body">
+            <dl>
+              <dt>待检验的假设</dt><dd lang="en">In Python projects, the positive bug-fix test-touch contrast survives stratification by repository, project age, and commit size, but the within-stratum magnitude is expected to be larger in mature repositories with established test suites than in young repositories where feature development also introduces tests.</dd>
+              <dt>什么观察会推翻它</dt><dd lang="en">The hypothesis is falsified if within-project stratified comparisons show no consistent positive contrast, or if the contrast is fully explained by stratification variables such as commit size, repository age, or project identity.</dd>
+            </dl>
+            <h3>本次运行关联的文献位置</h3>
+            <ul class="replay-refs"><li>Labelling Bug-Fixing Commits with Local Open-Weight Language Models<small>第 1 页 · <code>LOCAL-98e4a05ec9-S01-01</code></small></li><li>Evaluating Shaker for Flaky Test Detection in Python Projects<small>第 1 页 · <code>LOCAL-cd936ad44a-S01-01</code></small></li></ul>
+          </div>
+        </details>
+        <details class="replay-candidate">
+          <summary>
+            <span class="replay-candidate-label"><code>IDEA-05</code><span>机制</span></span>
+            <span lang="en" class="replay-candidate-title">Flaky-test remediation confound</span>
+          </summary>
+          <div class="replay-candidate-body">
+            <dl>
+              <dt>待检验的假设</dt><dd lang="en">A portion of the apparent excess test-touching by Python bug-fix commits is attributable to flaky-test remediation or test-stability changes that are misclassified as bug fixes; after excluding commits whose test changes target flaky or nondeterministic tests, a residual bug-fix test-touch contrast should remain if the underlying association is real.</dd>
+              <dt>什么观察会推翻它</dt><dd lang="en">The hypothesis is falsified if excluding flaky-test-related test changes leaves the bug-fix versus feature contrast unchanged, or if the contrast vanishes entirely and no residual association remains.</dd>
+            </dl>
+            <h3>本次运行关联的文献位置</h3>
+            <ul class="replay-refs"><li>How Far Are We from Detecting Flaky Tests? On the Limits of Code-Based Detection<small>第 1 页 · <code>LOCAL-2f5a3feff8-S01-01</code></small></li><li>Evaluating Shaker for Flaky Test Detection in Python Projects<small>第 1 页 · <code>LOCAL-cd936ad44a-S01-01</code></small></li><li>Labelling Bug-Fixing Commits with Local Open-Weight Language Models<small>第 1 页 · <code>LOCAL-98e4a05ec9-S01-01</code></small></li></ul>
+          </div>
+        </details>
+        <details class="replay-candidate">
+          <summary>
+            <span class="replay-candidate-label"><code>IDEA-06</code><span>测量方式</span></span>
+            <span lang="en" class="replay-candidate-title">Path-level versus test-semantic operationalization</span>
+          </summary>
+          <div class="replay-candidate-body">
+            <dl>
+              <dt>待检验的假设</dt><dd lang="en">In Python projects, the bug-fix test-touch difference is partly an artifact of treating any modified path under a test directory as a test touch; a stricter operationalization requiring changed test cases, assertions, or fixtures should preserve a same-direction contrast if bug-fix commits genuinely engage test semantics more than feature commits.</dd>
+              <dt>什么观察会推翻它</dt><dd lang="en">The hypothesis is falsified if the path-based test-touch contrast is positive but the stricter test-semantic contrast is zero or negative, or if both operationalizations agree only because test-directory paths perfectly proxy semantic test changes.</dd>
+            </dl>
+            <h3>本次运行关联的文献位置</h3>
+            <ul class="replay-refs"><li>Labelling Bug-Fixing Commits with Local Open-Weight Language Models<small>第 1 页 · <code>LOCAL-98e4a05ec9-S01-01</code></small></li><li>Evaluating Shaker for Flaky Test Detection in Python Projects<small>第 1 页 · <code>LOCAL-cd936ad44a-S01-01</code></small></li><li>SZZBench: Controlled Git Histories with Explicit Oracles for Diagnosing SZZ Implementations<small>第 1 页 · <code>LOCAL-f801f48b67-S01-01</code></small></li></ul>
+          </div>
+        </details>
+  </section>
+  <section aria-label="本次运行记录" class="replay-records">
+    <details class="replay-record">
+      <summary>查看阶段与门禁回执</summary>
+      <p class="replay-run-id">运行 <code>PIPE-20261118T125916Z-7d1e32</code> · fixture_mode: false</p>
+      <p>Q0=pass · G1=needs_human · G2=needs_human · G3=blocked · G5=blocked</p>
+      <div class="replay-table">
+        <table>
+          <thead><tr><th scope="col">阶段</th><th scope="col">原始状态</th><th scope="col">警告数</th></tr></thead>
+          <tbody><tr><td>S1 文献 / 全证据</td><td>ok</td><td>3</td></tr><tr><td>S1b 跨来源综合</td><td>synthesized</td><td>0</td></tr><tr><td>S2-S3 假设</td><td>candidates_need_human</td><td>12</td></tr><tr><td>S4 设计与协议</td><td>needs_human</td><td>7</td></tr><tr><td>S5 复现执行</td><td>not_run</td><td>0</td></tr><tr><td>S5b 证据判定</td><td>not_run</td><td>0</td></tr><tr><td>S6 示意图</td><td>schematic_ready</td><td>0</td></tr><tr><td>S7 结果图</td><td>not_run</td><td>0</td></tr><tr><td>S8-S12 稿件</td><td>needs_evidence</td><td>6</td></tr></tbody>
+        </table>
+      </div>
+      <p>设计指标 <span lang="en">Proportion of commits that modify at least one test file.</span></p>
+    </details>
+    <div data-dl-guide-slot></div>
+    <div class="replay-footer">
+      <a href="../run-frontier/">同次运行的完整来龙去脉 →</a>
+      <a href="../">返回主版本回放</a>
+      <a href="../../index.html#ese-run">主页的实证运行</a>
+    </div>
+  </section>
+</main>
+<script src="../../assets/demo-legibility.js"></script>
+</body>
+</html>

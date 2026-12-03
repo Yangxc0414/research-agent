@@ -3,7 +3,7 @@
     "id": "literature",
     "name": "文献调研",
     "stage": "S1",
-    "version": "0.12.0",
+    "version": "0.17.2",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -16,6 +16,7 @@
       "SourceManifest",
       "DownloadedPDF",
       "ConferenceCorpus",
+      "HarvestReceipt",
       "SynthesisMatrix"
     ],
     "tools": [
@@ -25,7 +26,9 @@
       "retriever.local_pdf",
       "retriever.arxiv_fetch",
       "retriever.arxiv_conference",
+      "query.expand",
       "literature.fetch",
+      "literature.harvest",
       "literature.conference_fetch",
       "literature.synthesis",
       "model.glm-5.3-flash"
@@ -45,6 +48,8 @@
       "arXiv fetch 只在用户显式 opt-in 时联网；只下载 arXiv 公开 PDF，不绕过付费墙；记录 arXiv id/URL/SHA256/license-note；下载后仍走 local PDF 解析与 Q0",
       "arXiv fetch 不把摘要当全文；下载失败/非 PDF/超限必须显式报错或记 skipped，不静默伪造来源",
       "顶会 fetch 只下载 arXiv 公开 PDF；venue 来自 arXiv comment，未独立核验；过滤 workshop/symposium/preprint/findings 与非 agent 标题；不是完整 proceedings 抓取",
+      "查询扩展只做确定性同义词/短语改写（数据化词表），不联网、不调模型；只扩展检索串，不改 question/Claim/证据边界；展开串必须显式列出，用户可禁用",
+      "一键 harvest 只在显式 opt-in 时联网，按「扩展查询 → arXiv 检索 → 候选去重/预筛 → 下载公开 PDF → local PDF 解析 → S1 span」顺序编排；下载的 PDF 必须经 LocalDocumentRetriever 解析才成为 Span，摘要与候选标题始终 clue-only；harvest 不创建 Claim/EA/gate，不绕过 Q0；扩写词表、每路命中、下载与 skipped 必须在回执里可核对",
       "综合矩阵每个主题至少覆盖 2 篇不同来源；未使用来源必须显式列出；不得把单篇结论写成领域共识",
       "GLM-5.3-Flash 仅生成检索子查询：key 走环境变量，无 key/调用失败回退规则模板；输出只是查询串，不创建 Claim、不改证据边界",
       "覆盖不足必须显式进入 gap / brief.saturation；不能用摘要-only 或重复来源伪造“足够覆盖”",
@@ -56,7 +61,7 @@
     "id": "idea",
     "name": "假设收敛",
     "stage": "S2–S3",
-    "version": "0.26.0",
+    "version": "0.29.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -137,7 +142,7 @@
     "id": "experiment",
     "name": "实验设计",
     "stage": "S4",
-    "version": "0.9.0",
+    "version": "0.12.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -207,10 +212,38 @@
     "spec": "modules/experiment/SPEC.md"
   },
   {
+    "id": "ese-exec",
+    "name": "ESE 研究执行器",
+    "stage": "S5",
+    "version": "0.4.2",
+    "status": "pilot",
+    "owner": "research-agent",
+    "outputs": [
+      "ese-study-result",
+      "evidence-table",
+      "ese-exploration-note",
+      "run-capsule",
+      "evidence-artifact",
+      "metrics-table"
+    ],
+    "tools": [
+      "ese_exec.run_study",
+      "ese_explore.run_exploration"
+    ],
+    "gates": [],
+    "invariants": [
+      "只读分析；可写 RunCapsule/EA/metrics 证据制品（`emit_run_artifacts`），但不创建 Claim/Verdict/Signature，不做门禁决定",
+      "协议必须先于数据冻结；记录 protocol sha256 与每个仓库的 HEAD",
+      "只挖掘本地 clone；联网 clone 是显式独立步骤",
+      "标签只来自预注册的路径/提交消息规则，结果标为 exploratory"
+    ],
+    "spec": "modules/ese-exec/SPEC.md"
+  },
+  {
     "id": "run",
     "name": "S5 执行与证据",
     "stage": "S5",
-    "version": "0.7.0",
+    "version": "0.11.0",
     "status": "draft",
     "owner": "research-agent",
     "outputs": [
@@ -240,7 +273,10 @@
       "ProtocolBinding 只能由 completed capsule + EA 生成，不能修改已冻结 ProtocolCard",
       "生成实验包只能在本地 CLI 经 approve + --allow-execute 后执行；MCP/HTTP 不执行训练",
       "执行前必须校验 approval/data/spec/code 哈希；环境只允许白名单变量，不自动安装依赖",
-      "execution receipt/experiment-evidence 不是 RunCapsule/EA/Claim；Claim 只能由 CLI 人签并绑定 evidence hash"
+      "execution receipt/experiment-evidence 不是 RunCapsule/EA/Claim；Claim 只能由 CLI 人签并绑定 evidence hash",
+      "方法组合未覆盖的阶段可以真跳过，但必须留下显式 not_applicable 产物与门禁，不得伪装成 pass 或空绑定",
+      "跳过阶段的专属门（Q0/G1/G2）标 not_applicable 并写入编排理由，治理语义不随阶段顺序漂移",
+      "未声明 method_id 时仍全阶段执行（向后兼容）；组合解析失败同样回退全阶段（fail-open）"
     ],
     "spec": "modules/run/SPEC.md"
   },
@@ -305,7 +341,7 @@
     "id": "figure",
     "name": "科研绘图",
     "stage": "S6",
-    "version": "0.4.1",
+    "version": "0.5.1",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -338,7 +374,7 @@
     "id": "manuscript",
     "name": "中文投稿工作稿与审计",
     "stage": "S8–S12",
-    "version": "0.9.4",
+    "version": "0.9.8",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -369,7 +405,7 @@
     "id": "paper",
     "name": "论文写作",
     "stage": "S8–S12",
-    "version": "0.6.0",
+    "version": "0.8.4",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -440,7 +476,7 @@
     "id": "writing",
     "name": "写作包与手稿预审",
     "stage": "S8–S12",
-    "version": "0.9.0",
+    "version": "0.12.0",
     "status": "draft",
     "owner": "research-agent",
     "outputs": [
@@ -448,6 +484,7 @@
       "ReferenceCards",
       "EvidenceMap",
       "WritingContract",
+      "PaperTemplateContract",
       "WritingAudit",
       "ManuscriptDraft",
       "ManuscriptReview",
@@ -486,9 +523,13 @@
       "G5"
     ],
     "invariants": [
-      "WritingPack 是单个 run 的只读投影；不创建 Claim、EA、Gate、Signature 或 Closure",
+      "写作契约必须携带 declarative paper template；模板只规定论证顺序与章节任务，不提供事实、引用、数字或 gate",
+      "empirical 模板必须覆盖摘要背景/进展/挑战/设计/代表性结果/实践意义、引言挑战拆解与贡献、含 this work 的相关工作对比表、方法、实验设计 RQ/数据/指标/baseline、讨论局限与有效性威胁、结论",
+      "review 模板不得伪造实验；使用证据综合、对比表、研究议程与局限性替代实证结果",
+      "写作包是单个 run 的只读投影；不创建 Claim、EA、Gate、Signature 或 Closure",
       "只允许引用 pack 中登记的 reference_id；不得编造标题、作者、DOI 或 URL",
-      "claim 未签核时 allowed_result_numbers 必须为空；结果段出现数值即阻断",
+      "既有 publication/empirical/pack 路径中 claim 未签核时 allowed_result_numbers 必须为空；结果段出现数值即阻断；不以新 phase 绕过旧审计",
+      "research-flow 的 pre_experiment 只登记结果槽位；observational_working_draft 仅接受 verified confirmatory receipt 并逐 cell/seed/单位/条件及计划和纸稿 SHA-256 严验后自动填观测，不创建 Claim/EA/签名，submission_ready=false",
       "实验包写作必须计算 `experiment-evidence.json` 的 SHA-256，并要求签名 claim 的 `evidence_sha256` 一致、evidence.status=verified、human_reason 非空；任一不满足则 claim 不得标 signed，写作包必须警告",
       "support 审计必须在模型 judge 前做确定性数值预检：句中的小数/百分比必须出现在引用 span 或已签 claim 的 allowed numbers 中，否则该项直接 `insufficient`，method=`deterministic_evidence_precheck`；不能把“数字有引用”当成证据",
       "实验包 EA 描述必须携带真实 evidence 路径、SHA-256、scope、claim 绑定状态；不得再返回空对象冒充 EA",
@@ -518,6 +559,11 @@
       "writer prompt 要求每句最多一个 REF；support-patch 拒绝含多个 REF 的改写句，防止把多来源支持拼成综述性断言",
       "写作包必须生成 claim_plan：每个 claim 绑定一个 ref_id 与一个 span_id，并携带该 span 的 quote；无 span 的 REF 进入 unusable_refs",
       "claim_plan 是写作辅助，不是 Claim/EA/证据或语义蕴含证明；writer 只能从 claim_plan 选择主张，每句对应一个 claim/REF",
+      "selected span 的 `score` 只表示写作包内的选择优先级，不表示证据质量、真实性或语义支持强度；每个 span 必须携带 `score_breakdown` 与 `score_semantics`",
+      "Span 选择不得因页码、正面措辞或英文句式获得系统性加分；否定、局限、边界条件和阴性结果同样是合法证据",
+      "已通过完整性与内容过滤的 span 不得仅因低于选择分数阈值而被静默淘汰；主题相关性与选择优先级只影响排序，不伪造支持关系",
+      "手稿评审缺失或非法维度必须记为不可评估，不得默认为 1 分；`overall` 只平均已评估维度，并报告 `score_complete`、`score_coverage` 与 `missing_dimensions`",
+      "评审维度不完整时不得达到 `threshold_reached`，即使已评维度的均值较高；模型不得用填零或填一分掩盖未评估项",
       "support judge 必须按批调用（默认每批 8 句，最多 20），避免长稿一次 payload 导致输出截断/非 JSON；每批校验后再合并",
       "项目内部 ID（TH/CP/SUP/CLM/EXP/PROT/BIB/SPAN 等）不得被当作结果数字；结果数值检查必须先剥离这些标识符",
       "Qoder-native 支持评审必须先返回只读 items，再由 Qoder 提供 verdict；verdict 必须覆盖所有 judgeable item（strict 默认 true），id/status/evidence_refs 必须来自当前 pack",
@@ -610,19 +656,23 @@
     "id": "closure",
     "name": "闭合与导出",
     "stage": "S13–S16",
-    "version": "0.18.1",
-    "status": "draft",
+    "version": "0.20.1",
+    "status": "pilot",
     "owner": "research-agent",
     "outputs": [
       "ClosureReport",
+      "HumanDecision",
       "Signature",
       "ExportManifest",
+      "ResearchBundle",
       "EvidenceBundle",
       "BundleVerification",
       "PipelineStaticAudit"
     ],
     "tools": [
       "closure.check",
+      "closure.finalize",
+      "closure.export",
       "closure.sign",
       "closure.publish",
       "closure.profiles",
@@ -635,9 +685,13 @@
     "invariants": [
       "没有 Claim/EA 不能闭合",
       "结果槽未绑定不能导出",
-      "未签署不能导出",
+      "本地 finalize 生成不可变 ClosureReport 与绑定报告/manifest SHA-256 的 HumanDecision；export 重新校验报告、决策与全部文件哈希后才可生成本地研究包",
+      "本地人工确认不是密码学签名，状态必须标 human_approved_local，不得冒充 signed",
+      "密码学 publish 必须存在 HMAC signature 并验证通过；缺失签名、legacy-unsigned 或不匹配一律拒绝",
+      "ESE 与 canonical 签名验证必须按 manifest 的 closure_profile 构造同一 payload",
       "不自动投稿、不生成评审意见",
       "证据 bundle 不可覆盖；先 staging、逐文件哈希、fsync，再原子 rename",
+      "export/publish 的源文件必须落在 manifest 显式列出的 source_roots 内；跨盘项目按盘分别约束，拒绝项目外路径",
       "bundle 只接受 submission=false 的 export manifest，并重新校验全部字节",
       "protocol/bibliography/result-figure 的伴随文件必须存在，且 id、状态、哈希与 demo 一致",
       "closure report 必须把全部可定位的伴随证据写入 artifact_refs，不能只签 demo/claim/EA/capsule",
@@ -655,7 +709,7 @@
     "id": "lineage",
     "name": "证据沿袭与变更影响",
     "stage": "S13–S16",
-    "version": "0.2.0",
+    "version": "0.3.1",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -684,8 +738,8 @@
     "id": "exec-port",
     "name": "执行面接缝",
     "stage": "META",
-    "version": "0.1.0",
-    "status": "draft",
+    "version": "0.2.0",
+    "status": "pilot",
     "owner": "research-agent",
     "outputs": [
       "ExecPortProjection"
@@ -733,7 +787,7 @@
     "id": "host-model",
     "name": "宿主模型交接",
     "stage": "META",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -764,7 +818,7 @@
     "id": "integration",
     "name": "通用 MCP 与项目目录",
     "stage": "META",
-    "version": "0.51.0",
+    "version": "0.80.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -786,8 +840,10 @@
       "ManuscriptReview",
       "ExperimentPackage",
       "ModelProfileCatalog",
+      "ModelValidationReceipt",
       "AgentCapabilityManifest",
-      "LoopCapsule"
+      "LoopCapsule",
+      "KernelAudit"
     ],
     "tools": [
       "research_project_init",
@@ -835,7 +891,16 @@
       "research_skill_packs",
       "research_mandate_status",
       "research_number_provenance",
-      "research_study_baseline"
+      "research_study_baseline",
+      "research_frontier_search",
+      "research_frontier_plan",
+      "research_frontier_fetch",
+      "research_frontier_distill",
+      "research_kernel_audit",
+      "research_evidence_graph",
+      "research_blueprint",
+      "research_security_plan",
+      "research_security_validate_evidence"
     ],
     "gates": [
       "Q0",
@@ -871,7 +936,7 @@
       "全量判定记录（`scripts/record_test_verdict.py`）必须把运行器 `FAILED (errors=N, failures=M)` 里的两个数解析进结构化 `errors`/`failures` 字段；`summary_line` 保留运行器原文，二者不得互相矛盾",
       "允许一条**不跨人工门**的自动回路：S1 覆盖判定（`saturation` / `coverage_score` / `gaps` / `evidence_breadth`）可驱动下一轮 `max_sources`，由 `research_cycle.decide_next_cycle()` 纯函数决策、`run_literature_cycle()` 执行；每轮的观测与决策写进 append-only 事件链，预算有界（`max_cycles` / `budget_cap`），饱和或预算耗尽必须停下，耗尽时显式写「需人补语料」而不是假装已收敛",
       "该回路**只改变检索预算**：不改 Q0/G1/G2/G3/G5 判定、不写 Claim/EA/gate/signature、不置真 `submission_ready`、不自动续跑整个 pipeline、不新增语料（不编造文献）。`PipelineRequest.adaptive_retrieval` 默认 False，关闭时行为与上一版逐字一致",
-      "writing audit 的 submission_ready 始终 false；fixture 来源、未知引用、未签核结果数值必须阻断",
+      "既有 publication 写作审计的 submission_ready 始终 false，fixture、未知引用、未签核结果数值仍阻断；经用户明确授权的新 observational_working_draft 只接受 verified receipt 的固定槽位数据，不授予正式发布或Claim签名",
       "MCP 只把 writing-pack.json/md 与 writing-audit.json 写入对应 run；draft 必须位于项目内",
       "模型 key 只来自用户/系统环境变量；Windows 启动器仅按名称从 HKCU\\Environment 回读，不写项目、不写 MCP 配置、不记录值",
       "conference fetch 仅下载 arXiv 公开 PDF；venue 来自 arXiv comment，未独立核验；不是完整 proceedings 抓取",
@@ -880,11 +945,19 @@
       "writing pack 的 experiment_id 只读取 verified experiment-evidence 与人签 claim；evidence 不是 EA",
       "MCP 不提供 experiment run/approve/claim；生成实验包的执行与签核只能在本地 CLI",
       "MCP、HTTP JSON、Python SDK 共用同一套工具名/JSON Schema/边界；适配器不得各自复制业务逻辑",
+      "HTTP `/api/research/tools/*` 返回体必须剥离项目根绝对路径，项目内路径还原为调用方相对 `project_dir`；MCP stdio 与 Python SDK 的本地契约不变",
+      "model validate / POST /api/models/validate 只返回脱敏连通性回执：profile/provider/model、请求/响应 SHA-256、request id、latency、usage、HTTP 状态与白名单错误码；不得返回或持久化模型正文，evidence_eligible 恒 false",
+      "安全测评运行必须绑定授权 JSON 与项目内输入；WAF/AI 只读脱敏评测文件，软件安全只读授权目录；runtime/MCP 不提供攻击执行或签核，Claim 仍需人工签署",
+      "HTTP 除 `/api/health` 外所有 API 路由统一鉴权：配置 token 时要求 Bearer，否则仅允许 loopback；敏感 GET 不得绕过写保护",
       "research_status 只读盘点 canonical_run/local_experiment closure 产物；不重跑、不签核、不改变 closure 状态",
       "runtime `/api/autopilot-status` 只读且剥离绝对路径；不提供任何触发 autopilot 的端点",
       "research_closure_status 一次只读一个 profile；canonical_run 与 local_experiment 的 closure 词汇不互换；只返回下一条人工命令",
       "research_evolution_status 只读一个 RSI 台账的生命周期读数（episodes/decided/rejection_rate/gate_verdict/gate_stops/timeline）；零拒绝判为 gate_uninformative 而非成功；不 propose、不 admit、不 reject、不 revoke、不 activate",
       "research_lineage_status 只重算项目内节点的 SHA-256 并判 fresh/stale；不重建 workspace、不读取项目外文件、不把 fresh 当作实验或 closure 有效",
+      "research_kernel_audit 只读检查一个项目运行的 Claim/EA/Capsule 归属、哈希、结构化断言、scope、closure 与签名验证状态；签名未提供验证器时必须标 unknown，文件存在不得视为 valid；不修改产物、不签署、不发布",
+      "research_evidence_graph 只读构建或审计一个项目运行的证据关系图；显式边与推导边分离，不自动生成 supports，不把引用存在当语义蕴含；不修改 Claim/EA/签名/导出权限",
+      "research_blueprint 只读把显式前沿候选、方法效力、活动编排、证据要求和写作契约编成可哈希研究蓝图；证据不足或方法不许可时结构化拒答，搜索算法不得绕过人工门",
+      "运行选题可携带蓝图；服务端必须重算蓝图哈希并核对 candidate_id、method_id 与 frontier plan_sha256，refused 蓝图不得受理",
       "research_support_panel 只接受与 pack_id/pack_sha256 绑定的稿件；judge profile 由调用方提供，不能证明 provider/model 独立；分歧必须 pending_human 或 strict 阻断",
       "research_support_panel 的 kappa 只覆盖被审计子集，不是 human gold；人工裁决必须带 status 与 human_reason；不创建 Claim/EA/gate/signature",
       "research_support_items/verdicts 是 Qoder 自评审通道：items 只读、verdicts 只记录 Qoder 提供的判断；不调用外部模型、不冒充独立评审",
@@ -896,6 +969,43 @@
       "capabilities 只暴露工具 schema、start-research/review-draft/review-idea prompt、边界/人类门，不暴露 secrets、绝对本地路径或内部 prompt"
     ],
     "spec": "modules/integration/SPEC.md"
+  },
+  {
+    "id": "local-broker",
+    "name": "本地命令代理",
+    "stage": "META",
+    "version": "0.2.0",
+    "status": "pilot",
+    "owner": "research-agent",
+    "outputs": [
+      "BrokerStatus",
+      "FileListing",
+      "FileContent",
+      "OperationReceipt",
+      "CommandReceipt",
+      "AuditRecord"
+    ],
+    "tools": [
+      "broker.status",
+      "broker.fs.list",
+      "broker.fs.read",
+      "broker.fs.write",
+      "broker.fs.mkdir",
+      "broker.fs.delete",
+      "broker.command.run"
+    ],
+    "gates": [],
+    "invariants": [
+      "broker 是独立本地进程，不并入 research runtime/MCP，不提供 sign/approve/freeze/publish/export 能力",
+      "所有路径相对 approved root 解析，绝对路径、..、符号链接逃逸和 Windows drive 路径一律拒绝",
+      "文件写入/删除与命令执行必须逐次人工确认，确认绑定计划 SHA-256，计划变更后旧确认失效",
+      "命令只接受 argv 数组，不使用 shell；默认禁用进程执行，显式启动参数与可执行文件白名单同时满足才允许",
+      "禁止已知研究门禁与签核 CLI 模式（flow g1/g2/g5、rsi admit/reject/revoke、experiment approve/claim/sign、closure sign/publish/export、run/study claim、protocol freeze）及 inline code 中的对应调用；任意脚本语义无法在非沙箱进程中完全证明，界面必须明确这一边界",
+      "默认仅绑定 loopback；远程绑定必须显式允许并提供 bearer token",
+      "审计日志追加写，执行前先写 approved 记录；审计目录不可写时拒绝执行，执行结果写失败时回执显式带 audit_error，不记录环境密钥",
+      "不创建 Claim/EA/Verdict/gate/signature，不把命令输出自动晋升为证据"
+    ],
+    "spec": "modules/local-broker/SPEC.md"
   },
   {
     "id": "mandate",
@@ -944,10 +1054,62 @@
     "spec": "modules/memory-port/SPEC.md"
   },
   {
+    "id": "method-registry",
+    "name": "研究方法注册表（阶段 × 方法）",
+    "stage": "META",
+    "version": "0.10.1",
+    "status": "draft",
+    "owner": "research-agent",
+    "outputs": [
+      "MethodList",
+      "MethodDefinition",
+      "StageMethodMatrix",
+      "TaskCard",
+      "MethodCheckReport",
+      "PipelineStagePlan  # ordered plan: topological stage order + per-stage execution contracts",
+      "OrchestrationPlan  # design/177: metamodel-derived order + contracts + port dependency edges",
+      "OrchestrationPlanWithWhy  # design/180: + per-edge/per-contract sourced order rationale + invariant gate layer",
+      "MethodExecutionContext  # design/182: stage-bound task/checks/constraints/role + context_sha256",
+      "MethodDiff  # structural difference between two methods (validity/evidence/order)",
+      "MethodRecommendation  # advisory ranking of methods for a research brief"
+    ],
+    "tools": [
+      "method.list",
+      "method.show",
+      "method.matrix",
+      "method.card",
+      "method.check",
+      "method.diff",
+      "method.recommend",
+      "method.plan  # design/180: read-only metamodel plan + sourced order rationale",
+      "method.adapt  # design/181: brief -> recommended method -> derived orchestration (advisory)",
+      "method.conformance  # design/181: executed coverage/order vs method-derived plan (read-only)"
+    ],
+    "gates": [],
+    "invariants": [
+      "注册表是数据不是门禁：检查结果只作 advisory，不改变 claim/EA/closure/signature 语义",
+      "阶段顺序由元素端口依赖推导（拓扑），不由 wiring 数组位置或方法偏好决定；声明顺序违反依赖即拒绝加载",
+      "每个阶段是元模型的契约实例：requires/produces/human/gate 来自 elements，iteration/tasks/checks 来自方法数据",
+      "人签阶段（human=true）的产物列入 locked_outputs，策略空间不得改写；gate 不随方法变化",
+      "拓扑遇到环、缺失上游端口或空 wiring 时 fail-closed，不猜顺序",
+      "每个方法必须声明非空 cannot_support，否则拒绝加载",
+      "每个方法必须引用至少一条指导性文献（key/citation/mandates 齐全）",
+      "每个方法必须声明 `validity_focus`（主类型 + 次类型），取值限于封闭词表；主类型不得重复出现在次类型",
+      "每个方法必须声明 `iteration_rule`（fixed/saturation/cycle/convergence + 停止条件的文字说明）",
+      "每个组合接线步骤必须有非空 `rationale`：回答“为何是这个顺序”，而不是只记录顺序",
+      "注册表必须带 `not_research` 对照：至少列出一种不算研究的形态及其缺失要素",
+      "每个方法必须声明 `selection_signals`（短语 + 1..3 权重），用于按研究内容排序候选；推荐是 advisory，不选方法、不读门",
+      "fit_stages 与 stage_tasks 必须落在已声明阶段内；未知阶段直接拒绝",
+      "缺字段按 fail-closed 报告；TODO(...) 占位等同未填写",
+      "不联网、不写项目产物、不创建 Claim"
+    ],
+    "spec": "modules/method-registry/SPEC.md"
+  },
+  {
     "id": "rsi",
     "name": "受治理的递归改进",
     "stage": "META",
-    "version": "0.12.0",
+    "version": "0.12.1",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -1019,6 +1181,46 @@
     "spec": "modules/rsi/SPEC.md"
   },
   {
+    "id": "security-assessment",
+    "name": "安全测评领域契约",
+    "stage": "META",
+    "version": "0.4.1",
+    "status": "draft",
+    "owner": "research-agent",
+    "outputs": [
+      "SecurityAssessmentPlan",
+      "SecurityEvidenceValidation",
+      "SecurityAssessmentResult",
+      "SecurityResearchFrame",
+      "FrontierPlan",
+      "ResearchBlueprint",
+      "RunCapsule",
+      "EvidenceArtifact",
+      "ClaimDraft"
+    ],
+    "tools": [
+      "security.plan",
+      "security.assess",
+      "security.validate-evidence"
+    ],
+    "gates": [
+      "G1",
+      "G2",
+      "S5b",
+      "G5"
+    ],
+    "invariants": [
+      "仅支持授权范围内的非破坏性安全测评；禁止 DoS、数据窃取/外传、凭证攻击、真实密钥与任意漏洞利用执行",
+      "计划必须绑定 owner、approved_by、asset_ids、scope、有效期、允许类别、数据分级与 authorization_sha256；缺失或越界即 refused",
+      "计划的 execution_allowed 仅表示攻击执行权限；内置离线评估不授予该权限，不执行攻击流量或自由 argv，local broker 不得执行自由 argv",
+      "证据校验只验证结构、授权、类别、资产与哈希，不把 candidate 自动晋升为 verified，不创建 Claim/EA/signature",
+      "WAF、AI、软件安全 profile 的指标与 baseline 不得混用；报告必须包含局限与有效性威胁",
+      "安全科研必须先形成前沿信号、问题空间、解空间与候选 Idea，再进入实验与写作；security-report.md 只是产物空间中的执行证据附件，不能冒充完整科研报告",
+      "热点组合与蓝图只产生 advisory 候选，不自动通过 G1/G2，不把热度当新颖性，不把 fixture 信号当真实证据"
+    ],
+    "spec": "modules/security-assessment/SPEC.md"
+  },
+  {
     "id": "skills",
     "name": "科研技能目录",
     "stage": "META",
@@ -1075,6 +1277,36 @@
     "spec": "modules/skills/SPEC.md"
   },
   {
+    "id": "workflow",
+    "name": "科研过程建模与工作流编排",
+    "stage": "META",
+    "version": "0.2.1",
+    "status": "draft",
+    "owner": "research-agent",
+    "outputs": [
+      "ResearchProcessModel",
+      "WorkflowPlan",
+      "WorkflowReceipt",
+      "WorkflowEvent"
+    ],
+    "tools": [
+      "workflow.plan"
+    ],
+    "gates": [],
+    "invariants": [
+      "过程模型定义可复用活动的输入输出、依赖、循环、并行与终止条件，不为每种方法复制一条固定流程",
+      "方法规则只改变活动组合与端口约束；Q0/G1/G2/S5b/G5 与 Claim/Closure 写权限不随编排改变",
+      "活动顺序由端口依赖拓扑推导；缺失端口只能补入过程模型声明的 prerequisite 活动，不能猜测顺序",
+      "证据状态决定已完成活动复用、缺口补救、循环继续与终止；预算和循环次数必须有界",
+      "独立活动可并行，但人工门未批准时其下游不得执行；阶段产物结构校验失败默认阻断",
+      "人工门节点不得因输出端口已存在而被 reused；外部状态文件/计划也不能跳过 G1/G2/S5b 批准",
+      "工作流运行时只调用注入的 StageHandler，不直接写 Claim/EA/gate/signature/closure，也不执行实验",
+      "非统计方法缺少 Claim/Closure 通道时必须显式 unsupported，不得用普通数值 Claim 冒充",
+      "Python 3.8 兼容；模型注册表损坏或过程模型非法时 fail-closed"
+    ],
+    "spec": "modules/workflow/SPEC.md"
+  },
+  {
     "id": "autopilot",
     "name": "策略自动驾驶",
     "stage": "S2–S16",
@@ -1117,10 +1349,70 @@
     "spec": "modules/autopilot/SPEC.md"
   },
   {
+    "id": "efficacy-compiler",
+    "name": "效力编译器",
+    "stage": "S0",
+    "version": "0.2.0",
+    "status": "draft",
+    "owner": "research-agent",
+    "outputs": [
+      "WiringPlan",
+      "Refusal",
+      "FalsificationBudget",
+      "MethodEfficacyContract"
+    ],
+    "tools": [
+      "efficacy.compile",
+      "efficacy.validate"
+    ],
+    "gates": [
+      "G1",
+      "G2"
+    ],
+    "invariants": [
+      "只编译与核验研究接线，不创建 Claim/EA/Verdict，不写门禁判定",
+      "推论规则是封闭集合；证据形态不足时必须拒答，不能用自然语言理由绕过类型检查",
+      "每个可答计划必须带一个可失败的反事实翻转测试，且预算优先给翻转测试",
+      "编译结果是 advisory：不替代 G1/G2/S5b/G5 人签，不改变 pipeline 的物理阶段顺序",
+      "不联网、不调用模型、不执行实验",
+      "方法契约必须绑定证据形态、独立单位、推论范围与来源要求；通用规则不能替代方法约束",
+      "证据数量不足或来源要求缺失时必须结构化拒答，不得由自然语言理由绕过"
+    ],
+    "spec": "modules/efficacy-compiler/SPEC.md"
+  },
+  {
+    "id": "evidence-graph",
+    "name": "证据关系图",
+    "stage": "S1–S16",
+    "version": "0.1.2",
+    "status": "draft",
+    "owner": "research-agent",
+    "outputs": [
+      "EvidenceGraph",
+      "EvidenceGraphAudit"
+    ],
+    "tools": [
+      "evidence.graph.build",
+      "evidence.graph.audit"
+    ],
+    "gates": [],
+    "invariants": [
+      "只读投影现有产物；不创建、修改或签署 Claim/EA/Protocol/Closure/Signature/Export",
+      "节点身份必须绑定项目、运行、产物相对路径与内容 SHA-256；文件名或裸 ID 不能独立证明归属",
+      "supports/refutes/qualifies 等语义边只能来自显式字段或可定位推导，不得由词法重叠伪造",
+      "显式边与推导边必须分别标记来源；缺失上游、未知引用和断链不得记为 pass",
+      "Claim 没有可解析的 EA 或 Span 推导路径时必须标记 unsupported_path，而不是默认相信 evidence_refs",
+      "反驳或限定证据必须保留在图中，不能用正向支持边覆盖",
+      "图完整不等于结论正确、语义蕴含成立、同行评审通过或可以导出",
+      "所有路径必须限制在项目内；symlink 逃逸与项目外文件直接拒绝"
+    ],
+    "spec": "modules/evidence-graph/SPEC.md"
+  },
+  {
     "id": "feedback",
     "name": "反馈端口",
     "stage": "S5–S16",
-    "version": "0.6.0",
+    "version": "0.7.1",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -1141,6 +1433,42 @@
       "反思不是环：只产出文本而不改变下一步动作的机制不进入本注册表（71-图① 底注口径）"
     ],
     "spec": "modules/feedback/SPEC.md"
+  },
+  {
+    "id": "frontier-radar",
+    "name": "前沿信号与科研组合编译",
+    "stage": "S0-S3",
+    "version": "0.6.0",
+    "status": "draft",
+    "owner": "research-agent",
+    "outputs": [
+      "FrontierAssessment",
+      "CompositionCandidate",
+      "FrontierPlan",
+      "TechnicalCombinationReview",
+      "SignalSearchReceipt",
+      "GenericResearchFrame",
+      "ResearchSolutionSpace",
+      "SourcePools",
+      "Refusal"
+    ],
+    "tools": [
+      "frontier.plan",
+      "research_frontier_search"
+    ],
+    "gates": [],
+    "invariants": [
+      "年份与关键词是显式输入；信号必须带来源 ID、来源类型、哈希与证据引用，fixture 必须显式标记",
+      "概念热度按独立来源数与来源类型计算，不等于新颖性、蓝海真实性或研究质量",
+      "概念热度只出现在前沿评估中；候选准入要求带出处的概念-问题连接，排序不使用热度",
+      "多部件组合须有各部件的来源、输入输出、相邻部件的交接说明、可对照基线及最近工作的明确差异；局部覆盖与缺证据可阻断候选",
+      "竞争/已有方案台账不完整时必须返回 insufficient_evidence，不得把“未检索到”解释为“没人做过”",
+      "组合候选必须绑定真实 ProblemCard、方法效力契约、所需证据、provenance 与翻转测试",
+      "组合优化是确定性、可解释、有界的评分与剪枝；不训练强化学习、不修改实验数据、不凭空创造来源",
+      "编译仅使用输入台账；采集适配器要求显式联网，限于注册的官方订阅地址；信号仅作线索",
+      "Python 3.8 兼容；输入 schema、来源引用、方法 id 或注册表损坏时 fail-closed"
+    ],
+    "spec": "modules/frontier-radar/SPEC.md"
   },
   {
     "id": "judge",
@@ -1213,10 +1541,116 @@
     "spec": "modules/orchestrator/SPEC.md"
   },
   {
+    "id": "research-blueprint",
+    "name": "研究蓝图编译",
+    "stage": "S0–S12",
+    "version": "0.3.1",
+    "status": "draft",
+    "owner": "research-agent",
+    "outputs": [
+      "ResearchBlueprint",
+      "BlueprintRefusal",
+      "CompositionSearchSpace",
+      "EvidenceGenerationPlan"
+    ],
+    "tools": [
+      "blueprint.compile",
+      "blueprint.validate"
+    ],
+    "gates": [
+      "G1",
+      "G2"
+    ],
+    "invariants": [
+      "只读组合既有编译器与注册表；不创建 Claim/EA/Protocol/Gate/Signature/Closure/Export",
+      "蓝图必须绑定 frontier plan、method contract、orchestration plan、workflow plan 与 writing contract 的 SHA-256",
+      "提供 security_assessment 输入时，蓝图必须绑定安全测评计划哈希；授权缺失、越界或禁止类别返回 refused，执行始终 disabled",
+      "证据生成计划必须区分原始采集、API 辅助归纳和确定性验收；API 输出只是候选材料，不能直接成为 EA/Claim",
+      "API 辅助必须声明模型模块、用途、输入引用、输出 schema、校验规则和证据晋升条件；未经验证的总结不得进入 EvidenceLedger",
+      "蓝图编译不联网、不调用模型；真实 API 调用需要显式模型绑定与网络/执行许可",
+      "API 不得生成实验测量值、修改冻结后的数据/指标/切分/停止规则，或绕过人工门",
+      "候选选择必须显式；多候选时不得静默替人做 G1",
+      "方法许可不足或证据/provenance 不足时必须返回结构化拒答，不得降低主张强度绕过",
+      "工作流 unsupported 活动或端口必须保留为缺口，不得伪造 handler 或数值 Claim",
+      "评审反馈在 G1 前只能改组合字段；G2 后数据、指标、切分、停止规则和基础设计冻结，变化必须另立协议版本",
+      "搜索算法只能生成或排序蓝图候选，不能绕过证据、方法许可、人工门和写权限",
+      "蓝图 ready_for_g1 只表示可提交人工选题，不表示已通过 G1/G2 或可执行实验"
+    ],
+    "spec": "modules/research-blueprint/SPEC.md"
+  },
+  {
+    "id": "research-flow",
+    "name": "六阶段科研主流程",
+    "stage": "M1-M6",
+    "version": "0.12.0",
+    "status": "pilot",
+    "owner": "research-agent",
+    "outputs": [
+      "ResearchSession",
+      "ProblemSpace",
+      "StageIndexedSolutionPlan",
+      "HarnessReceipt",
+      "RQFrequencyMatrix",
+      "ExperimentPlan",
+      "PreExperimentPaper",
+      "FilledWorkingDraft"
+    ],
+    "tools": [
+      "research-flow.create",
+      "research-flow.status",
+      "research-flow.step",
+      "research-flow.execute"
+    ],
+    "gates": [],
+    "invariants": [
+      "默认产品流程固定为问题空间、技术雷达、方法验证、RQ设计、占位论文、正式实验回填六个独立任务；内部可复用已有能力，不再让用户操作旧九阶段演示",
+      "研究确认只有领域提交、问题与解决阶段选择、RQ表确认、占位稿确认；方法阶段由程序静态验收，外部代码执行授权可嵌入对应主按钮",
+      "问题证据限定领域；技术检索按选定解决阶段和机制跨域，不复制问题查询的领域过滤；两池可有交集且必须披露",
+      "模型完成语义抽取、归并和写作，程序验证来源、计数、状态、篇幅、执行记录与单元格映射；不以固定词表或A+B模板冒充研究推理",
+      "所有产物保存在项目runs目录；变更上游使依赖产物和确认失效，重跑只影响相应下游，不覆盖历史attempt",
+      "方法验证和正式实验是两类独立执行；正式实验必须绑定已确认RQ、占位稿、Harness和代码版本",
+      "runtime与MCP不启动任意外部命令；实际执行走本地CLI或独立broker的哈希绑定授权，且不是OS沙箱",
+      "用户已在2026-12-02明确授权verified数据自动填写未发表工作稿；不自动创建Claim、EA、签名、正式发布或submission_ready",
+      "无模型、无全文、无仓库、无执行器、预算耗尽、失败和过期均显式停住；fixture只供测试，不替代真实研究",
+      "Python 3.8兼容，不自动安装依赖，不修改原始用户仓库"
+    ],
+    "spec": "modules/research-flow/SPEC.md"
+  },
+  {
+    "id": "signal-distill",
+    "name": "信号蒸馏",
+    "stage": "S0-S1",
+    "version": "0.2.0",
+    "status": "draft",
+    "owner": "research-agent",
+    "outputs": [
+      "SignalLedger",
+      "DistillReceipt",
+      "Refusal"
+    ],
+    "tools": [
+      "signal.fetch",
+      "signal.distill",
+      "signal.show",
+      "research_frontier_fetch",
+      "research_frontier_distill"
+    ],
+    "gates": [],
+    "invariants": [
+      "默认不联网；fetch 段必须显式 allow_network 且仅访问注册的 arxiv 官方 API",
+      "模型提炼物必须通过确定性验收（schema/来源哈希一致/evidence_ref 可定位/概念非空/年份关键词在范围内）才入台账；不合格字段原样丢弃不猜测补全",
+      "无模型绑定且无宿主应答时 fail-closed 拒绝；不提供模板退化（能力卡不允许无中生有）",
+      "提炼物是信号线索不是证据；不创建 Span/Claim/EA/Verdict/gate/signature",
+      "语料缺失或不可解析的论文逐篇标记，不阻断其他论文",
+      "Python 3.8 兼容；写盘走 storage.write_json_atomic"
+    ],
+    "spec": "modules/signal-distill/SPEC.md"
+  },
+  {
     "id": "task-agent",
     "name": "任务路由与执行",
     "stage": "S0–S12",
-    "version": "0.7.0",
+    "version": "0.9.0",
     "status": "draft",
     "owner": "research-agent",
     "outputs": [

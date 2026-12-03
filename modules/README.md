@@ -17,18 +17,26 @@ modules/
   paper/SPEC.md          # S8–S12 论文契约
   manuscript/SPEC.md     # 中文投稿工作稿与审计
   writing/SPEC.md        # S8–S12 写作包与手稿预审
+  writing/paper-templates.json # empirical/review 论文章节与论证顺序模板
   revision/SPEC.md       # 已有手稿修订、数据图与投稿包
   grant/SPEC.md          # NSFC/NSSFC 基金轨
   venue-audit/SPEC.md    # 中文期刊稿件与基金申请结构/合规检查
   rsi/SPEC.md            # 受治理的 RSI 控制面（META）
   search-study/SPEC.md   # S5 可执行改进搜索研究（记忆 × 接受门控）
   host-model/SPEC.md     # 宿主模型交接（META）：无外部 key 的生成能力供给
+  local-broker/SPEC.md   # 本地文件与 argv 命令代理（META）：根目录限定、逐次确认、审计
+  security-assessment/SPEC.md # WAF/AI/软件安全测评：授权、计划、证据校验与非破坏性边界
   autopilot/SPEC.md      # 策略自动驾驶（META）：人授权一次，G1/G2/S5b/G5 在边界内代跑
   mandate/SPEC.md        # 持续委托投影（META）：只读聚合 blockers/next_actions/policy，不新增权限
   verdict-ledger/SPEC.md # 判定总线（S5–S16）：确定性只读投影已存在的判定，快照漂移 fail-visible
   feedback/SPEC.md       # 反馈端口（S5–S16）：observe→propose→gate(默认拒绝)→apply→record，默认全关
   memory-port/SPEC.md    # 记忆写入端口（META）：四准入策略对象，默认 store_all=现状逐字节一致
   ccfa-audit/SPEC.md     # S4 CCF-A 实验设计披露审计（拆分研究设计与本地 run 设计）
+  method-registry/SPEC.md # META：ESE 阶段×方法注册表（数据 + 任务卡 + advisory 检查）
+  workflow/SPEC.md       # META：科研过程模型 + 证据驱动工作流编排（并行/循环/终止）
+  evidence-graph/SPEC.md # S1–S16 draft：来源/Span/设计/Run/EA/Claim/稿件槽位的只读证据关系图
+  research-blueprint/SPEC.md # S0–S12 draft：前沿候选→方法→活动→证据→写作的一致研究蓝图
+  efficacy-compiler/SPEC.md # S0 draft：方法绑定的证据形态、独立单位、provenance、推论许可与翻转预算（advisory）
   literature/fixtures/   # 仅离线测试用的 fixture 语料
 ```
 
@@ -53,6 +61,8 @@ modules/
 | 顶会语料获取 | 已实现（有界） | `conference fetch`；venue 来自 arXiv comment，不是完整 proceedings |
 | 多篇综合矩阵 | 已实现（模型辅助） | `literature synthesize`；每主题 ≥2 篇，未使用来源显式记录 |
 | 研究主循环 ledger | 已实现（只读） | `loop status`；阶段/门禁/迭代/下一步，不替代 orchestrator |
+| 动态科研工作流 | 已实现（可选） | `pipeline run --dynamic-workflow`；过程模型编译 + 证据补救 + 并行/循环/人工门停点 |
+| 证据关系图 | 契约与实现中 | `evidence graph`；只读连接来源/Span/设计/Run/EA/Claim/稿件槽位，不自动伪造 supports |
 | 创新/手稿评审 | 已实现（模型辅助） | `innovation review` / `manuscript review`；评分是 advisory，不替代 G1/同行评审 |
 | 声明式 Skill workflow | 未实现 | `SkillRuntime` roadmap |
 | 任意本地实验环境 | 未实现 | `LocalExperimentRunner` roadmap |

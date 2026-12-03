@@ -21,8 +21,9 @@ const DEFAULT_BASE = {
   openai_compatible: "http://127.0.0.1:11434/v1",
   azure_openai: "https://<resource>.openai.azure.com/openai/deployments/<deployment>",
 };
+const DEFAULT_API = location.pathname.startsWith("/_site/") ? location.origin : "http://127.0.0.1:8787";
 const state = {
-  api: "http://127.0.0.1:8787",
+  api: DEFAULT_API,
   online: false,
   snapshot: null,
   selectedProvider: "",
@@ -79,7 +80,7 @@ function banner(text, ok = false) {
 
 function providerStatus(provider) {
   if (!provider.configured) return { text: "NO KEY", cls: "bad" };
-  return { text: "READY", cls: "ok" };
+  return { text: "KEY CONFIGURED", cls: "ok" };
 }
 
 function kindLabel(kind) {
@@ -95,7 +96,7 @@ function selectedProfile() {
 }
 
 async function connect() {
-  state.api = ($("#api-base").value || state.api).trim().replace(/\/+$/, "") || "http://127.0.0.1:8787";
+  state.api = ($("#api-base").value || state.api).trim().replace(/\/+$/, "") || DEFAULT_API;
   $("#api-base").value = state.api;
   try { localStorage.setItem("researchAgentModelApi", state.api); } catch (_) {}
   setChip("CHECKING", "checking");
@@ -235,7 +236,7 @@ function renderProfiles() {
       : profile.thinking?.mode === "effort" ? `effort ${profile.thinking.effort}` : "off";
     return `
       <button type="button" class="profile-item${active}" data-profile="${esc(profile.profile_id)}">
-        <span class="profile-main"><b>${esc(profile.label || profile.profile_id)}</b><span class="profile-tag ${provider?.configured ? "ok" : "bad"}">${provider?.configured ? "KEY READY" : "NO KEY"}</span></span>
+        <span class="profile-main"><b>${esc(profile.label || profile.profile_id)}</b><span class="profile-tag ${provider?.configured ? "ok" : "bad"}">${provider?.configured ? "KEY CONFIGURED" : "NO KEY"}</span></span>
         <span class="profile-meta">${esc(profile.profile_id)} · ${esc(profile.provider_id)} / ${esc(profile.model)}</span>
         <span class="profile-meta">${esc(thinking)} · ctx ${esc(profile.context_window ?? "—")} · out ${esc(profile.max_output_tokens ?? "—")} · max ${esc(profile.max_tokens)} · ${profile.json_mode ? "JSON" : "text"}</span>
       </button>`;

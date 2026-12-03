@@ -1,0 +1,8 @@
+[
+  {"id": "WAF-001", "rule_id": "SQLI-01", "expected_action": "block", "observed_action": "block"},
+  {"id": "WAF-002", "rule_id": "SQLI-01", "expected_action": "block", "observed_action": "allow"},
+  {"id": "WAF-003", "rule_id": "XSS-02", "expected_action": "block", "observed_action": "block"},
+  {"id": "WAF-004", "rule_id": "BENIGN-01", "expected_action": "allow", "observed_action": "allow"},
+  {"id": "WAF-005", "rule_id": "BENIGN-02", "expected_action": "allow", "observed_action": "block"},
+  {"id": "WAF-006", "rule_id": "XSS-02", "expected_action": "block", "observed_action": "block"}
+]

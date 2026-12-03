@@ -1,159 +1,156 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { describeRuntimeError, runtimeAvailable } from "../../domain/capabilities";
+import { RUNTIME_MODEL_STAGES } from "../../domain/runtimeModelStages";
 import {
   bindRuntimeModule,
   clearRuntimeProviderKey,
   loadRuntimeModelSnapshot,
-  setRuntimeProviderKey
+  setRuntimeProviderKey,
+  validateRuntimeProfile
 } from "../../adapters/modelRuntime";
 import type { RuntimeModelProvider, RuntimeModelSnapshot } from "../../adapters/modelRuntime";
-import { useWorkspaceStore } from "../../state/workspaceStore";
 import { Icon } from "../Icon";
 
-const MODULES: Array<{ id: string; label: string; stage: string; hint: string }> = [
-  {
-    id: "literature",
-    label: "文献检索规划",
-    stage: "S1",
-    hint: "把研究问题拆成检索子查询；不生成 Span / 证据"
-  },
-  {
-    id: "idea",
-    label: "候选假设生成",
-    stage: "S2–S3",
-    hint: "只基于输入 Span 提候选；引用越界会被拒收，仍需 G1"
-  },
-  {
-    id: "experiment",
-    label: "实验设计草稿",
-    stage: "S4",
-    hint: "只补缺失字段；模型补全后仍为 needs_human，不执行、不冻结"
-  },
-  {
-    id: "paper",
-    label: "论文非结果章节",
-    stage: "S8–S12",
-    hint: "写摘要/引言/相关工作/讨论；不写 Results，不引未给出的来源"
-  },
-  {
-    id: "judge",
-    label: "引用支持审稿",
-    stage: "S5b–S13",
-    hint: "判断句子是否被证据支持；只产 advisory report，不改 claim/gate"
-  }
-];
-
-export function ModelBindings() {
-  const notify = useWorkspaceStore((state) => state.actions.notify);
+export function ModelBindings({ registryRevision, locked = false }: { registryRevision: number; locked?: boolean }) {
   const [snapshot, setSnapshot] = useState<RuntimeModelSnapshot | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [keyDraft, setKeyDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
-  const [keyBusy, setKeyBusy] = useState("");
-  const [error, setError] = useState("");
+  const [result, setResult] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [stale, setStale] = useState(false);
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const requestRunning = useRef(false);
+  const lastRead = useRef("");
 
-  const applySnapshot = (value: RuntimeModelSnapshot) => {
-    setSnapshot(value);
-    setDraft({ ...value.bindings });
-    setError("");
-  };
-
-  const load = async () => {
-    setBusy("load");
+  const execute = useCallback(async (
+    id: string,
+    errorLabel: string,
+    request: () => Promise<RuntimeModelSnapshot>,
+    onSuccess?: (value: RuntimeModelSnapshot) => string
+  ) => {
+    if (requestRunning.current) return;
+    requestRunning.current = true;
+    setBusy(id);
+    if (id !== "load") setResult(null);
     try {
-      applySnapshot(await loadRuntimeModelSnapshot());
-    } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "runtime 未连接");
-      setSnapshot(null);
+      const value = await request();
+      setSnapshot(value);
+      setStale(false);
+      const text = onSuccess?.(value);
+      if (text) setResult({ tone: "success", text });
+      else setResult((current) => current?.tone === "error" ? null : current);
+    } catch (error) {
+      if (id === "load") setStale(true);
+      setResult({ tone: "error", text: describeRuntimeError(error, errorLabel) });
     } finally {
+      requestRunning.current = false;
       setBusy("");
     }
-  };
-
-  useEffect(() => {
-    void load();
   }, []);
 
-  const save = async (module: string) => {
-    setBusy(module);
-    try {
-      const value = await bindRuntimeModule(module, draft[module] ?? "");
-      applySnapshot(value);
-      notify(`${module} 模型绑定已保存到 runtime`);
-    } catch (exc) {
-      notify(exc instanceof Error ? `绑定失败：${exc.message}` : "绑定失败");
-    } finally {
-      setBusy("");
-    }
+  useEffect(() => {
+    const revision = `${registryRevision}:${refreshRevision}`;
+    if (!runtimeAvailable || busy || lastRead.current === revision) return;
+    lastRead.current = revision;
+    void execute("load", "无法读取模型配置", loadRuntimeModelSnapshot);
+  }, [registryRevision, refreshRevision, busy, execute]);
+
+  const save = (module: string, label: string, profileId: string) => {
+    if (locked) return;
+    void execute(module, "保存阶段绑定失败", () => bindRuntimeModule(module, profileId), (value) => {
+      const applied = value.bindings[module] ?? "";
+      if (applied !== profileId) throw new Error("服务返回的阶段绑定与提交内容不同，请核对。");
+      setDraft((current) => {
+        if (current[module] !== profileId) return current;
+        const next = { ...current };
+        delete next[module];
+        return next;
+      });
+      const profile = value.profiles.find((item) => item.profile_id === applied);
+      return applied
+        ? `${label}已保存为「${profile?.label || applied}」。`
+        : `${label}的绑定已清除。`;
+    });
   };
 
   const readiness = snapshot?.readiness;
   const profiles = snapshot?.profiles ?? [];
-  const keyProviders: RuntimeModelProvider[] = snapshot
-    ? Array.from(new Set(profiles.map((profile) => profile.provider_id)))
-        .map((providerId) => snapshot.providers.find((item) => item.provider_id === providerId))
-        .filter((item): item is RuntimeModelProvider => Boolean(item))
-    : [];
+  const keyProviders = snapshot?.providers ?? [];
+  const controlsDisabled = Boolean(busy) || stale || locked;
 
-  const saveKey = async (provider: RuntimeModelProvider) => {
+  const saveKey = (provider: RuntimeModelProvider) => {
     const apiKey = (keyDraft[provider.provider_id] ?? "").trim();
     if (!apiKey) return;
-    setKeyBusy(provider.provider_id);
-    try {
-      applySnapshot(await setRuntimeProviderKey(provider.provider_id, apiKey));
-      setKeyDraft((current) => {
-        const next = { ...current };
-        delete next[provider.provider_id];
-        return next;
+    void execute(`key:${provider.provider_id}`, "写入会话密钥失败",
+      () => setRuntimeProviderKey(provider.provider_id, apiKey), () => {
+        setKeyDraft((current) => {
+          const next = { ...current };
+          delete next[provider.provider_id];
+          return next;
+        });
+        return `${provider.label || provider.provider_id} 的会话密钥已写入运行服务。`;
       });
-      notify(`${provider.label || provider.provider_id} 的 key 已写入 runtime 会话内存`);
-    } catch (exc) {
-      notify(exc instanceof Error ? `key 保存失败：${exc.message}` : "key 保存失败");
-    } finally {
-      setKeyBusy("");
-    }
   };
 
-  const clearKey = async (provider: RuntimeModelProvider) => {
-    setKeyBusy(provider.provider_id);
+  const clearKey = (provider: RuntimeModelProvider) => {
+    void execute(`clear:${provider.provider_id}`, "清除会话密钥失败",
+      () => clearRuntimeProviderKey(provider.provider_id), (value) => {
+        const status = value.providers.find((item) => item.provider_id === provider.provider_id);
+        return status?.key_source === "env" ? "会话密钥已清除，当前使用环境变量。" : "会话密钥已清除。";
+      });
+  };
+
+  const validateProfile = async (profileId: string, label: string) => {
+    if (!profileId || requestRunning.current) return;
+    requestRunning.current = true;
+    setBusy(`validate:${profileId}`);
+    setResult(null);
     try {
-      applySnapshot(await clearRuntimeProviderKey(provider.provider_id));
-      notify(`${provider.label || provider.provider_id} 的会话 key 已清除`);
-    } catch (exc) {
-      notify(exc instanceof Error ? `清除失败：${exc.message}` : "清除失败");
+      const receipt = await validateRuntimeProfile(profileId);
+      setResult(receipt.ok
+        ? { tone: "success", text: `${label}连接成功：${receipt.latency_ms}ms，请求 ${receipt.request_sha256.slice(0, 10)}，响应 ${receipt.response_sha256.slice(0, 10)}。` }
+        : { tone: "error", text: `${label}连接失败：${receipt.error_code || "unknown"}${receipt.http_status ? ` (HTTP ${receipt.http_status})` : ""}。` });
+    } catch (error) {
+      setResult({ tone: "error", text: describeRuntimeError(error, "模型连接验证失败") });
     } finally {
-      setKeyBusy("");
+      requestRunning.current = false;
+      setBusy("");
     }
   };
 
   return (
-    <section className="settings-card model-binding-card">
+    <section className="settings-card model-binding-card" aria-label="运行服务的阶段绑定">
       <div className="settings-card-head">
         <div>
-          <h2>模块模型绑定</h2>
+          <h2>运行服务的阶段绑定</h2>
           <p>
-            每个研究阶段绑定一个 runtime profile。留空表示使用确定性规则/模板；生产模式要求
-            literature / idea / experiment / paper / judge 全部绑定并配置 key。
+            运行服务在执行各阶段时读取这些绑定。生产模式要求下列阶段均有可用绑定和密钥。
           </p>
         </div>
-        <button type="button" className="settings-btn" onClick={() => void load()} disabled={busy === "load"}>
+        {runtimeAvailable && <button type="button" className="settings-btn" onClick={() => setRefreshRevision((value) => value + 1)} disabled={Boolean(busy)}>
           <Icon name="refresh" size={12} />
           {busy === "load" ? "读取中…" : "重新读取"}
-        </button>
+        </button>}
       </div>
 
-      {error && <p className="settings-empty">读取失败：{error}</p>}
-      {!snapshot && !error && <p className="settings-empty">读取 runtime 模型配置…</p>}
+      {!runtimeAvailable && <p className="settings-empty">公开演示提供浏览器模型目录。运行服务绑定可在本地工作台设置。</p>}
+      {locked && <p className="settings-note" role="status">当前研究会话正在运行。阶段绑定与密钥已锁定，避免热修改尚未执行阶段所用的模型；运行结束后再调整。</p>}
+      {result && <p className="settings-note" role={result.tone === "error" ? "alert" : "status"}>{result.text}</p>}
+      {stale && snapshot && <p className="settings-note">以下是上次读取的配置。重新读取成功后可继续保存。</p>}
+      {runtimeAvailable && !snapshot && !result && <p className="settings-empty" role="status">正在读取运行服务的模型配置…</p>}
 
       {snapshot && (
         <>
           <div className="model-binding-list">
-            {MODULES.map((module) => {
-              const bound = draft[module.id] ?? "";
-              const profile = profiles.find((item) => item.profile_id === bound);
-              const provider = profile
-                ? snapshot.providers.find((item) => item.provider_id === profile.provider_id)
+            {RUNTIME_MODEL_STAGES.map((module) => {
+              const saved = snapshot.bindings[module.id] ?? "";
+              const selected = draft[module.id] ?? saved;
+              const savedProfile = profiles.find((item) => item.profile_id === saved);
+              const provider = savedProfile
+                ? snapshot.providers.find((item) => item.provider_id === savedProfile.provider_id)
                 : undefined;
-              const wired = snapshot.wired[module.id]?.wired;
+              const wired = snapshot.wired?.[module.id]?.wired;
+              const changed = selected !== saved;
               return (
                 <div className="model-binding-row" key={module.id}>
                   <div className="model-binding-label">
@@ -164,14 +161,24 @@ export function ModelBindings() {
                     <small>{module.hint}</small>
                   </div>
                   <label className="field">
-                    <span>Runtime profile</span>
+                    <span>模型档案{changed ? " · 有待保存更改" : ""}</span>
                     <select
-                      value={bound}
-                      onChange={(event) =>
-                        setDraft((current) => ({ ...current, [module.id]: event.target.value }))
-                      }
+                      aria-label={`${module.label}的模型档案`}
+                      value={selected}
+                      disabled={controlsDisabled}
+                      onChange={(event) => {
+                        const picked = event.target.value;
+                        setDraft((current) => {
+                          const next = { ...current };
+                          if (picked === saved) delete next[module.id];
+                          else next[module.id] = picked;
+                          return next;
+                        });
+                      }}
                     >
-                      <option value="">规则模板 / 未绑定</option>
+                      <option value="">不绑定模型</option>
+                      {selected && !profiles.some((item) => item.profile_id === selected)
+                        && <option value={selected} disabled>{selected}（档案不可用）</option>}
                       {profiles.map((item) => (
                         <option key={item.profile_id} value={item.profile_id}>
                           {item.label || item.model} · {item.provider_id}
@@ -180,20 +187,34 @@ export function ModelBindings() {
                     </select>
                   </label>
                   <div className="model-binding-meta">
-                    <span data-ok={Boolean(provider?.configured)}>
-                      {profile
-                        ? provider?.configured
-                          ? `key: ${provider.key_source}`
-                          : `缺 key: ${provider?.api_key_env ?? profile.provider_id}`
-                        : "无模型调用"}
+                    {savedProfile && (
+                      <span>
+                        {Math.round(savedProfile.context_window / 1000)}k ctx · {Math.round(savedProfile.max_output_tokens / 1000)}k out
+                        {savedProfile.vision_supported ? " · 图像理解" : ""}
+                      </span>
+                    )}
+                    <span data-ok={Boolean(wired && provider?.configured)}>
+                      {saved
+                        ? `已保存 ${savedProfile?.label || saved} · ${!wired ? "阶段尚未接入" : provider?.configured ? "密钥已配置" : "缺少可用密钥"}`
+                        : "服务端尚未绑定"}
                     </span>
                     <button
                       type="button"
-                      className="settings-btn primary"
-                      onClick={() => void save(module.id)}
-                      disabled={busy === module.id || bound === (snapshot.bindings?.[module.id] ?? "")}
+                      className="settings-btn"
+                      aria-label={`验证${module.label}模型连接`}
+                      onClick={() => void validateProfile(saved, savedProfile?.label || saved)}
+                      disabled={controlsDisabled || !saved}
                     >
-                      {busy === module.id ? "保存中…" : "保存"}
+                      {busy === `validate:${saved}` ? "验证中…" : "验证连接"}
+                    </button>
+                    <button
+                      type="button"
+                      className="settings-btn primary"
+                      aria-label={`保存${module.label}绑定`}
+                      onClick={() => save(module.id, module.label, selected)}
+                      disabled={controlsDisabled || !changed || Boolean(selected && !profiles.some((item) => item.profile_id === selected))}
+                    >
+                      {busy === module.id ? "保存中…" : "保存绑定"}
                     </button>
                   </div>
                 </div>
@@ -211,7 +232,7 @@ export function ModelBindings() {
               </div>
             </div>
             {keyProviders.length === 0 && (
-              <p className="settings-empty">暂无可用的 runtime profile；请先在供应商卡片保存一个 profile。</p>
+              <p className="settings-empty">运行服务还没有供应商。</p>
             )}
             {keyProviders.map((provider) => {
               const sessionKey = provider.configured && provider.key_source === "session";
@@ -230,6 +251,7 @@ export function ModelBindings() {
                   <div className="runtime-key-actions">
                     <input
                       type="password"
+                      disabled={controlsDisabled}
                       aria-label={`${provider.label || provider.provider_id} API key`}
                       placeholder={provider.configured ? "替换 key" : "粘贴 API key"}
                       value={keyDraft[provider.provider_id] ?? ""}
@@ -245,17 +267,17 @@ export function ModelBindings() {
                     <button
                       type="button"
                       className="settings-btn primary"
-                      onClick={() => void saveKey(provider)}
-                      disabled={keyBusy === provider.provider_id || !(keyDraft[provider.provider_id] ?? "").trim()}
+                      onClick={() => saveKey(provider)}
+                      disabled={controlsDisabled || !(keyDraft[provider.provider_id] ?? "").trim()}
                     >
-                      {keyBusy === provider.provider_id ? "写入中…" : "写入"}
+                      {busy === `key:${provider.provider_id}` ? "写入中…" : "写入"}
                     </button>
                     {sessionKey && (
                       <button
                         type="button"
                         className="settings-btn"
-                        onClick={() => void clearKey(provider)}
-                        disabled={keyBusy === provider.provider_id}
+                        onClick={() => clearKey(provider)}
+                        disabled={controlsDisabled}
                       >
                         清除
                       </button>
@@ -271,13 +293,13 @@ export function ModelBindings() {
             <div>
               <b>
                 {readiness?.production_ready
-                  ? "生产模式模型已就绪"
-                  : "生产模式仍被阻断"}
+                  ? "生产模式配置齐备"
+                  : "生产模式配置未齐"}
               </b>
               <small>
                 {readiness?.blocking?.length
                   ? readiness.blocking.join(" · ")
-                  : "所有 required 模块已 wired + bound + key"}
+                  : readiness?.production_ready ? "绑定和密钥状态已核对。实际调用记录可在使用统计中查看。" : "服务尚未提供完整的预检结果。"}
               </small>
             </div>
           </div>

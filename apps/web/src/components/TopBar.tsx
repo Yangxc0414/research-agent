@@ -19,6 +19,7 @@ function useNarrowLayout(): boolean {
 
 export function TopBar() {
   const task = useWorkspaceStore(selectCurrentTask);
+  const taskArchived = useWorkspaceStore((state) => state.archivedTaskIds.includes(state.selectedTaskId));
   const contextOpen = useWorkspaceStore((state) => state.ui.contextOpen);
   const contextCollapsed = useWorkspaceStore((state) => state.ui.contextCollapsed);
   const welcomeOpen = useWorkspaceStore((state) => state.ui.welcomeOpen);
@@ -88,7 +89,7 @@ export function TopBar() {
           type="button"
           className="chrome-nav"
           onClick={() => task && actions.selectTask(task.id)}
-          disabled={!welcomeOpen || !task}
+          disabled={!welcomeOpen || !task || taskArchived}
           aria-label="返回最近任务"
           title="返回最近任务"
         >
@@ -97,21 +98,32 @@ export function TopBar() {
       </div>
 
       <div className="top-actions">
+        {!__STATIC_ONLY__ && <a className="control" href={import.meta.env.BASE_URL} aria-label="返回六步研究">六步研究</a>}
+        {__STATIC_ONLY__ && <button
+          type="button"
+          className="demo-trigger"
+          onClick={() => actions.startDemoPlayer()}
+          aria-label="打开教学回放"
+          title="打开教学回放"
+        >
+          <Icon name="play" size={13} />
+          <span>完整演示</span>
+        </button>}
         <span
           className={`sim-badge${apiConnected && !__STATIC_ONLY__ ? " is-live" : ""}`}
           title={
             __STATIC_ONLY__
               ? "静态演示构建：runtime 已在编译时禁用，真实运行、人工签核与导出只在本地 CLI 可用"
               : apiConnected
-                ? "本地 runtime API 已连接；工作台默认仍为本地会话，/live 运行才走真实 pipeline"
-                : "静态适配器：不调用 API、不产生真实实验或 claim"
+                ? "本地运行服务已连接。可以在研究会话中选择来源并提交。"
+                : "当前未连上本地运行服务。仍可编辑研究会话。"
           }
         >
           {__STATIC_ONLY__
-            ? "静态演示 · RUNTIME 已禁用"
+            ? "STATIC SNAPSHOT · runtime 禁用"
             : apiConnected
-              ? "API · LOCAL"
-              : "演示数据 · 静态"}
+              ? "LOCAL RUNTIME · 已连接"
+              : "本地运行服务未连接"}
         </span>
         <button
           type="button"

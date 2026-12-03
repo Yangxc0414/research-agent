@@ -1,3 +1,4 @@
+import json
 import tempfile
 import time
 import unittest
@@ -42,6 +43,11 @@ class RuntimeApiTest(unittest.TestCase):
                 # count here would only remind the author to edit the test
                 self.assertEqual(len(payload["tools"]), len(TOOL_NAMES))
                 self.assertEqual({tool["name"] for tool in payload["tools"]}, set(TOOL_NAMES))
+                invalid_profile = client.post(
+                    "/api/models/validate", headers=headers,
+                    json={"profile_id": "missing-profile"},
+                )
+                self.assertEqual(invalid_profile.status_code, 400)
                 created = client.post(
                     "/api/research/tools/research_project_init",
                     headers=headers,
@@ -50,10 +56,66 @@ class RuntimeApiTest(unittest.TestCase):
                 self.assertEqual(created.status_code, 200)
                 self.assertTrue(created.json()["result"]["created"])
                 self.assertTrue((settings.research_api_root / "demo" / "project.json").is_file())
+                status = client.post(
+                    "/api/research/tools/research_status",
+                    headers=headers,
+                    json={"project_dir": "demo"},
+                )
+                self.assertEqual(status.status_code, 200)
+                self.assertEqual(status.json()["result"]["project_dir"], "demo")
+                self.assertNotIn(str(root), json.dumps(status.json()))
                 missing = client.post(
                     "/api/research/tools/made_up", headers=headers, json={}
                 )
                 self.assertEqual(missing.status_code, 400)
+
+    def test_security_assessment_runs_through_http_pipeline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = default_settings()
+            settings.repo_root = root
+            settings.jobs_root = root / "jobs"
+            settings.research_api_root = root
+            settings.model_store_path = root / "model_gateway.json"
+            settings.research_api_token = ""
+            inputs = root / "security-input"
+            inputs.mkdir(parents=True)
+            auth = {
+                "owner": "security-team", "approved_by": "asset-owner",
+                "asset_ids": ["waf-staging"], "scope": "staging-only",
+                "valid_from": "2020-01-01T00:00:00Z", "valid_until": "2100-01-01T00:00:00Z",
+                "allowed_categories": ["rule_replay"], "data_classification": "synthetic",
+            }
+            import hashlib
+            auth["authorization_sha256"] = hashlib.sha256(
+                json.dumps(auth, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            (inputs / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+            (inputs / "cases.json").write_text(json.dumps([
+                {"id": "A", "rule_id": "R1", "expected_action": "block", "observed_action": "block"},
+                {"id": "B", "rule_id": "R1", "expected_action": "block", "observed_action": "allow"},
+            ]), encoding="utf-8")
+            app = create_app(settings)
+            with TestClient(app) as client:
+                created = client.post("/api/runs", json={
+                    "topic": "Evaluate authorized WAF rule replay",
+                    "task_type": "auto",
+                    "flow_mode": "review",
+                    "security_domain": "waf",
+                    "security_input": "security-input/cases.json",
+                    "security_authorization": "security-input/auth.json",
+                })
+                self.assertEqual(created.status_code, 202)
+                job_id = created.json()["job_id"]
+                job = None
+                for _ in range(120):
+                    job = client.get("/api/runs/" + job_id).json()
+                    if job["status"] in ("completed", "failed"):
+                        break
+                    time.sleep(0.25)
+                self.assertEqual(job["status"], "completed", job)
+                self.assertEqual(job["result"]["modules"]["security_assessment"], "completed")
+                self.assertTrue(job["result"]["artifacts"]["security_report"])
 
     def test_project_experiment_inventory_is_read_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,7 +174,7 @@ class RuntimeApiTest(unittest.TestCase):
                 closures = client.get("/api/project-closures", params={"project_dir": "paper"})
                 self.assertEqual(closures.status_code, 200)
                 closure_body = closures.json()
-                self.assertEqual(closure_body["schema_version"], "closure-profiles-0.7")
+                self.assertEqual(closure_body["schema_version"], "closure-profiles-0.8")
                 self.assertEqual(
                     [item["experiment_id"] for item in closure_body["local_experiment"]],
                     ["EXP-INVENTORY"],

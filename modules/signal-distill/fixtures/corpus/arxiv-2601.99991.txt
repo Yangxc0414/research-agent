@@ -1,0 +1,21 @@
+Behavioral Diff Analysis for Python Refactoring
+
+Abstract
+We study how Python refactoring changes program behavior by comparing pre- and
+post-change executions. The technique takes a code diff together with the touched
+test suite and infers input-condition changes, assertion changes, and possibly
+newly protected behaviors. Each inferred behavior change is reported with a
+pointer back to the exact diff hunk that justifies it.
+
+Method
+Input: a unified diff and the test files it touches. Output: a list of behavior
+change hypotheses, each with the test function, the assertion delta, and a
+confidence note. The analysis is purely local: it never executes the program.
+On our corpus of Rope refactoring commits, the analysis recovered 78% of
+behavior-relevant hunks while flagging 12% false candidates.
+
+Scope and Limitations
+The approach assumes the diff is self-contained; changes propagated through
+fixtures or helper functions may be missed. We do not claim regression
+protection: a behavior hypothesis is a candidate that a labeled oracle must
+confirm.

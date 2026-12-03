@@ -20,12 +20,16 @@ npm run dev        # http://127.0.0.1:5173
 npm run typecheck
 npm run test:unit  # node:test + type stripping；覆盖 runtimeLoop capsule 投影
 npm run test:ui    # Playwright live smoke：启动 runtime+Vite，验证 loop/next actions/evolution/project experiments
+npm run test:static # 独立 static 构建：回放只读、教学预览、示例深链与剪贴板失败
+npm run test:production # 独立生产构建：runtime 连接、会话入口与设置导航
 npm run check      # typecheck + unit + build
 npm run build      # dist/
 npm run build:site # ../../site/app/（主站使用）
 ```
 
-`vite.config.ts` 将 `/api` 代理到 `http://127.0.0.1:8787`，但当前 UI 不主动请求它。`VITE_SITE_BASE` 可覆盖子页面前缀（默认 `../`，适配 `/app/` 部署）。
+`vite.config.ts` 将 `/api` 代理到 `http://127.0.0.1:8787`。本地开发时，模型接入、运行控制台和演示页面通过同一 Vite 服务的 `/_site/` 打开，页面顶部的工作台链接返回原入口。发布到 `/app/` 时使用相对站点前缀 `../`，也可用 `VITE_SITE_BASE` 指定站点位置。
+
+本地文件与命令操作使用独立 broker（默认 `127.0.0.1:8793`），启动方式见根目录 `QUICKSTART.md`。工作台「运行上下文 → 本地」只提交结构化计划；写文件/删除/命令执行必须逐次确认，research runtime 与 MCP 不暴露 broker 执行能力。
 
 ## 目录
 

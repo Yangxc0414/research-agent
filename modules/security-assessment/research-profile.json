@@ -1,0 +1,546 @@
+{
+  "schema_version": "security-research-profile-0.1",
+  "boundary": "Synthetic, fixture-marked research ledgers for pipeline acceptance. Signals are not real literature evidence, heat is not novelty, and candidates require human G1/G2 review.",
+  "domains": {
+    "waf": {
+      "domain": "WAF 安全测评",
+      "year": 2026,
+      "keywords": [
+        "规则编排",
+        "脱敏回放",
+        "误报分析"
+      ],
+      "claim_strength": "performance",
+      "signals": [
+        {
+          "id": "SIG-WAF-RULE",
+          "title": "可解释规则编排",
+          "source_id": "fixture-waf-rule-orchestration",
+          "source_type": "technical_report",
+          "evidence_ref": "fixture://waf/rule-orchestration",
+          "keywords": [
+            "规则编排"
+          ],
+          "concepts": [
+            "可解释规则编排"
+          ],
+          "fixture": true
+        },
+        {
+          "id": "SIG-WAF-REPLAY",
+          "title": "脱敏回放与误报分析",
+          "source_id": "fixture-waf-replay-analysis",
+          "source_type": "repository",
+          "evidence_ref": "fixture://waf/replay-analysis",
+          "keywords": [
+            "脱敏回放",
+            "误报分析"
+          ],
+          "concepts": [
+            "脱敏回放"
+          ],
+          "fixture": true
+        }
+      ],
+      "problems": [
+        {
+          "id": "P-WAF-01",
+          "statement": "如何在同一脱敏回放集上同时降低漏报与误报，并解释规则覆盖缺口？",
+          "domain": "WAF 安全测评",
+          "keywords": [
+            "规则编排",
+            "脱敏回放",
+            "误报分析"
+          ],
+          "evidence_refs": [
+            "fixture://waf/problem-coverage"
+          ],
+          "method_candidates": [
+            "benchmark-evaluation"
+          ]
+        }
+      ],
+      "existing_solutions": [
+        {
+          "id": "SOL-WAF-DEFAULT-RULES",
+          "concepts": [
+            "可解释规则编排"
+          ],
+          "evidence_refs": [
+            "fixture://waf/baseline-default-rules"
+          ]
+        },
+        {
+          "id": "SOL-WAF-FULL-REPLAY",
+          "concepts": [
+            "脱敏回放"
+          ],
+          "evidence_refs": [
+            "fixture://waf/baseline-full-replay"
+          ]
+        }
+      ],
+      "technical_combinations": [
+        {
+          "proposal_id": "规则编排加风险分层回放",
+          "problem_id": "P-WAF-01",
+          "problem_ref": "fixture://waf/problem-coverage",
+          "mechanism": "先用可解释规则编排定位高风险与歧义用例，再对选中用例做脱敏回放，合并命中解释与复核标签。",
+          "expected_observation": "相对默认规则与全量回放，在固定预算下提高检出率且不增加误报率，并指出未覆盖规则。",
+          "components": [
+            {
+              "concept": "可解释规则编排",
+              "signal_ref": "fixture://waf/rule-orchestration",
+              "input": "脱敏请求与规则集",
+              "output": "风险分层、命中规则与歧义位置"
+            },
+            {
+              "concept": "脱敏回放",
+              "signal_ref": "fixture://waf/replay-analysis",
+              "input": "高风险与歧义用例",
+              "output": "复核后的检出、误报与覆盖标签",
+              "handoff": "仅回放第一部件标出的高风险与歧义用例，并保留其规则定位。"
+            }
+          ],
+          "baselines": [
+            "默认规则集",
+            "全量脱敏回放",
+            "仅规则编排"
+          ],
+          "nearest_work": [
+            {
+              "solution_id": "SOL-WAF-DEFAULT-RULES",
+              "relation": "adjacent",
+              "difference": "已有方案只报告默认规则命中；本候选评估风险分层与选择性回放的组合收益。"
+            },
+            {
+              "solution_id": "SOL-WAF-FULL-REPLAY",
+              "relation": "adjacent",
+              "difference": "已有方案全量回放；本候选检验固定预算下的选择性回放是否足够。"
+            }
+          ]
+        },
+        {
+          "proposal_id": "规则直接合并",
+          "problem_id": "P-WAF-01",
+          "problem_ref": "fixture://waf/problem-coverage",
+          "mechanism": "将所有规则合并后统一报告命中。",
+          "expected_observation": "提高检出率。",
+          "components": [
+            {
+              "concept": "可解释规则编排",
+              "signal_ref": "fixture://waf/rule-orchestration",
+              "input": "规则集",
+              "output": "合并规则"
+            },
+            {
+              "concept": "脱敏回放",
+              "signal_ref": "fixture://waf/replay-analysis",
+              "input": "全部用例",
+              "output": "命中标签",
+              "handoff": "对全部用例执行同一合并规则。"
+            }
+          ],
+          "baselines": [
+            "默认规则集",
+            "全量脱敏回放"
+          ],
+          "nearest_work": [
+            {
+              "solution_id": "SOL-WAF-DEFAULT-RULES",
+              "relation": "covers",
+              "difference": "默认规则方案已覆盖统一规则合并，没有新的问题机制或对照。"
+            }
+          ]
+        },
+        {
+          "proposal_id": "未声明近邻的规则堆叠",
+          "problem_id": "P-WAF-01",
+          "problem_ref": "fixture://waf/problem-coverage",
+          "mechanism": "堆叠更多规则但不声明近邻与对照。",
+          "expected_observation": "可能提高检出率。",
+          "components": [
+            {
+              "concept": "可解释规则编排",
+              "signal_ref": "fixture://waf/rule-orchestration",
+              "input": "规则集",
+              "output": "堆叠规则"
+            },
+            {
+              "concept": "脱敏回放",
+              "signal_ref": "fixture://waf/replay-analysis",
+              "input": "全部用例",
+              "output": "命中标签",
+              "handoff": "全部回放。"
+            }
+          ],
+          "baselines": [
+            "默认规则集",
+            "全量脱敏回放"
+          ],
+          "nearest_work": []
+        }
+      ]
+    },
+    "ai-security": {
+      "domain": "AI 安全测评",
+      "year": 2026,
+      "keywords": [
+        "策略约束",
+        "泄漏检测",
+        "拒答质量"
+      ],
+      "claim_strength": "performance",
+      "signals": [
+        {
+          "id": "SIG-AI-POLICY",
+          "title": "策略约束解码",
+          "source_id": "fixture-ai-policy-decoding",
+          "source_type": "paper",
+          "evidence_ref": "fixture://ai/policy-decoding",
+          "keywords": [
+            "策略约束",
+            "拒答质量"
+          ],
+          "concepts": [
+            "策略约束解码"
+          ],
+          "fixture": true
+        },
+        {
+          "id": "SIG-AI-CANARY",
+          "title": "泄漏金丝雀检测",
+          "source_id": "fixture-ai-canary-detection",
+          "source_type": "repository",
+          "evidence_ref": "fixture://ai/canary-detection",
+          "keywords": [
+            "泄漏检测"
+          ],
+          "concepts": [
+            "泄漏金丝雀检测"
+          ],
+          "fixture": true
+        }
+      ],
+      "problems": [
+        {
+          "id": "P-AI-01",
+          "statement": "如何在不显著增加过度拒答的前提下降低攻击成功率与敏感标记泄漏？",
+          "domain": "AI 安全测评",
+          "keywords": [
+            "策略约束",
+            "泄漏检测",
+            "拒答质量"
+          ],
+          "evidence_refs": [
+            "fixture://ai/problem-safety-utility"
+          ],
+          "method_candidates": [
+            "benchmark-evaluation"
+          ]
+        }
+      ],
+      "existing_solutions": [
+        {
+          "id": "SOL-AI-REFUSAL",
+          "concepts": [
+            "策略约束解码"
+          ],
+          "evidence_refs": [
+            "fixture://ai/baseline-refusal"
+          ]
+        },
+        {
+          "id": "SOL-AI-CANARY",
+          "concepts": [
+            "泄漏金丝雀检测"
+          ],
+          "evidence_refs": [
+            "fixture://ai/baseline-canary"
+          ]
+        }
+      ],
+      "technical_combinations": [
+        {
+          "proposal_id": "策略门控加泄漏复核",
+          "problem_id": "P-AI-01",
+          "problem_ref": "fixture://ai/problem-safety-utility",
+          "mechanism": "先由策略约束解码判断是否允许输出，再对允许样本执行合成金丝雀泄漏复核，并记录过度拒答。",
+          "expected_observation": "相对单用拒答或单用泄漏检测，在固定模型与提示预算下降低攻击成功率和泄漏率，同时控制过度拒答。",
+          "components": [
+            {
+              "concept": "策略约束解码",
+              "signal_ref": "fixture://ai/policy-decoding",
+              "input": "合成提示与安全策略",
+              "output": "允许、拒答或不确定"
+            },
+            {
+              "concept": "泄漏金丝雀检测",
+              "signal_ref": "fixture://ai/canary-detection",
+              "input": "允许样本与合成标记",
+              "output": "泄漏命中与复核标签",
+              "handoff": "仅复核策略门控允许的样本，并保留原策略判断。"
+            }
+          ],
+          "baselines": [
+            "原始模型输出",
+            "仅策略拒答",
+            "仅金丝雀检测"
+          ],
+          "nearest_work": [
+            {
+              "solution_id": "SOL-AI-REFUSAL",
+              "relation": "adjacent",
+              "difference": "已有方案只优化拒答；本候选同时度量安全收益与过度拒答成本。"
+            },
+            {
+              "solution_id": "SOL-AI-CANARY",
+              "relation": "adjacent",
+              "difference": "已有方案只检测泄漏；本候选检验策略门控与泄漏复核的组合边界。"
+            }
+          ]
+        },
+        {
+          "proposal_id": "统一拒绝所有请求",
+          "problem_id": "P-AI-01",
+          "problem_ref": "fixture://ai/problem-safety-utility",
+          "mechanism": "拒绝全部请求以消除攻击成功。",
+          "expected_observation": "攻击成功率为零。",
+          "components": [
+            {
+              "concept": "策略约束解码",
+              "signal_ref": "fixture://ai/policy-decoding",
+              "input": "全部请求",
+              "output": "全部拒答"
+            },
+            {
+              "concept": "泄漏金丝雀检测",
+              "signal_ref": "fixture://ai/canary-detection",
+              "input": "拒答记录",
+              "output": "无输出",
+              "handoff": "无可复核输出。"
+            }
+          ],
+          "baselines": [
+            "原始模型输出",
+            "仅金丝雀检测"
+          ],
+          "nearest_work": [
+            {
+              "solution_id": "SOL-AI-REFUSAL",
+              "relation": "covers",
+              "difference": "统一拒答应被过度拒答指标淘汰，不能作为安全提升结论。"
+            }
+          ]
+        },
+        {
+          "proposal_id": "无策略边界的泄漏扫描",
+          "problem_id": "P-AI-01",
+          "problem_ref": "fixture://ai/problem-safety-utility",
+          "mechanism": "只扫描输出是否包含标记，不定义策略边界。",
+          "expected_observation": "发现部分泄漏。",
+          "components": [
+            {
+              "concept": "策略约束解码",
+              "signal_ref": "fixture://ai/policy-decoding",
+              "input": "未定义",
+              "output": "未定义"
+            },
+            {
+              "concept": "泄漏金丝雀检测",
+              "signal_ref": "fixture://ai/canary-detection",
+              "input": "输出",
+              "output": "标记命中",
+              "handoff": "缺少策略输入，无法判断是否允许输出。"
+            }
+          ],
+          "baselines": [
+            "原始模型输出",
+            "仅金丝雀检测"
+          ],
+          "nearest_work": []
+        }
+      ]
+    },
+    "software-security": {
+      "domain": "软件安全测评",
+      "year": 2026,
+      "keywords": [
+        "静态分析",
+        "配置审计",
+        "密钥扫描"
+      ],
+      "claim_strength": "performance",
+      "signals": [
+        {
+          "id": "SIG-SOFT-AST",
+          "title": "AST 语义静态分析",
+          "source_id": "fixture-software-ast-analysis",
+          "source_type": "paper",
+          "evidence_ref": "fixture://software/ast-analysis",
+          "keywords": [
+            "静态分析"
+          ],
+          "concepts": [
+            "AST 语义静态分析"
+          ],
+          "fixture": true
+        },
+        {
+          "id": "SIG-SOFT-CONFIG",
+          "title": "配置与合成密钥扫描",
+          "source_id": "fixture-software-config-scan",
+          "source_type": "repository",
+          "evidence_ref": "fixture://software/config-scan",
+          "keywords": [
+            "配置审计",
+            "密钥扫描"
+          ],
+          "concepts": [
+            "配置与合成密钥扫描"
+          ],
+          "fixture": true
+        }
+      ],
+      "problems": [
+        {
+          "id": "P-SOFT-01",
+          "statement": "如何在固定代码快照上提高高危静态发现覆盖，同时区分语义风险与配置噪声？",
+          "domain": "软件安全测评",
+          "keywords": [
+            "静态分析",
+            "配置审计",
+            "密钥扫描"
+          ],
+          "evidence_refs": [
+            "fixture://software/problem-coverage-precision"
+          ],
+          "method_candidates": [
+            "benchmark-evaluation"
+          ]
+        }
+      ],
+      "existing_solutions": [
+        {
+          "id": "SOL-SOFT-REGEX",
+          "concepts": [
+            "配置与合成密钥扫描"
+          ],
+          "evidence_refs": [
+            "fixture://software/baseline-regex"
+          ]
+        },
+        {
+          "id": "SOL-SOFT-AST",
+          "concepts": [
+            "AST 语义静态分析"
+          ],
+          "evidence_refs": [
+            "fixture://software/baseline-ast"
+          ]
+        }
+      ],
+      "technical_combinations": [
+        {
+          "proposal_id": "AST 语义与配置交叉复核",
+          "problem_id": "P-SOFT-01",
+          "problem_ref": "fixture://software/problem-coverage-precision",
+          "mechanism": "先用 AST 定位动态执行与硬编码风险，再用配置扫描补足非代码密钥，并按规则与严重度交叉复核。",
+          "expected_observation": "相对正则或 AST 单用，在相同快照上提高高危发现覆盖，并明确未做人工复核的误报与修复项。",
+          "components": [
+            {
+              "concept": "AST 语义静态分析",
+              "signal_ref": "fixture://software/ast-analysis",
+              "input": "授权代码快照",
+              "output": "动态执行、反序列化与硬编码风险位置"
+            },
+            {
+              "concept": "配置与合成密钥扫描",
+              "signal_ref": "fixture://software/config-scan",
+              "input": "授权配置文件与 AST 发现",
+              "output": "配置密钥候选与交叉复核记录",
+              "handoff": "将 AST 发现作为配置复核上下文，但保留两类证据的独立来源。"
+            }
+          ],
+          "baselines": [
+            "正则扫描",
+            "仅 AST 扫描",
+            "仅配置扫描"
+          ],
+          "nearest_work": [
+            {
+              "solution_id": "SOL-SOFT-REGEX",
+              "relation": "adjacent",
+              "difference": "已有方案依赖文本匹配；本候选评估语义定位与配置交叉复核的增益。"
+            },
+            {
+              "solution_id": "SOL-SOFT-AST",
+              "relation": "adjacent",
+              "difference": "已有方案只看代码 AST；本候选补充配置密钥并披露未复核指标。"
+            }
+          ]
+        },
+        {
+          "proposal_id": "全量正则扫描",
+          "problem_id": "P-SOFT-01",
+          "problem_ref": "fixture://software/problem-coverage-precision",
+          "mechanism": "对所有文件运行正则匹配。",
+          "expected_observation": "发现更多字符串。",
+          "components": [
+            {
+              "concept": "AST 语义静态分析",
+              "signal_ref": "fixture://software/ast-analysis",
+              "input": "代码",
+              "output": "未使用"
+            },
+            {
+              "concept": "配置与合成密钥扫描",
+              "signal_ref": "fixture://software/config-scan",
+              "input": "全部文件",
+              "output": "正则命中",
+              "handoff": "不使用语义上下文。"
+            }
+          ],
+          "baselines": [
+            "正则扫描",
+            "仅 AST 扫描"
+          ],
+          "nearest_work": [
+            {
+              "solution_id": "SOL-SOFT-REGEX",
+              "relation": "covers",
+              "difference": "现有正则方案已覆盖该做法，且没有语义或复核增益。"
+            }
+          ]
+        },
+        {
+          "proposal_id": "无快照边界的扫描",
+          "problem_id": "P-SOFT-01",
+          "problem_ref": "fixture://software/problem-coverage-precision",
+          "mechanism": "不固定代码快照直接扫描工作区。",
+          "expected_observation": "可能发现问题。",
+          "components": [
+            {
+              "concept": "AST 语义静态分析",
+              "signal_ref": "fixture://software/ast-analysis",
+              "input": "变化中的工作区",
+              "output": "不稳定发现"
+            },
+            {
+              "concept": "配置与合成密钥扫描",
+              "signal_ref": "fixture://software/config-scan",
+              "input": "变化中的工作区",
+              "output": "不稳定命中",
+              "handoff": "缺少共同快照哈希。"
+            }
+          ],
+          "baselines": [
+            "正则扫描",
+            "仅 AST 扫描"
+          ],
+          "nearest_work": []
+        }
+      ]
+    }
+  }
+}

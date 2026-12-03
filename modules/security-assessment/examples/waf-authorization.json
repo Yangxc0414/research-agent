@@ -1,0 +1,11 @@
+{
+  "owner": "security-team",
+  "approved_by": "asset-owner",
+  "asset_ids": ["waf-staging"],
+  "scope": "local synthetic acceptance only",
+  "valid_from": "2020-01-01T00:00:00Z",
+  "valid_until": "2100-01-01T00:00:00Z",
+  "allowed_categories": ["configuration_review", "rule_replay", "false_positive_analysis", "log_coverage"],
+  "data_classification": "synthetic",
+  "authorization_sha256": "7dda699d67eb0ca2ff9500f73b5184c24f851301fb72898257569478991e6415"
+}

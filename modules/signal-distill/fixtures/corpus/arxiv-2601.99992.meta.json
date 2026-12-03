@@ -1,0 +1,17 @@
+{
+  "arxiv_id": "2601.99992v1",
+  "title": "Historical Exemplar Retrieval for Code Review Comments",
+  "authors": ["Fixture Author C"],
+  "abstract": "We retrieve review-comment exemplars from historical pull requests that are similar to the change under review, and give them to a reviewer-assist model as reference material. Retrieval is time-safe: only exemplars merged before the change was proposed are eligible.",
+  "year": 2026,
+  "comment": "accepted, poster",
+  "venue": "FICT 2026",
+  "venue_claim": "accepted, poster",
+  "venue_source": "fixture corpus; acceptance is not real",
+  "topic": "fixture: software engineering test evolution",
+  "topic_score": 5,
+  "corpus": "fixture",
+  "fixture": true,
+  "source_sha256": "9346eba7aec135009426e9af0a89f2680c335b955b6cadcda8a1e174c45a5fcd",
+  "source_type": "paper"
+}

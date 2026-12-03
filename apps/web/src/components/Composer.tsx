@@ -30,6 +30,8 @@ function suggestionsFor(task: ResearchTask): string[] {
     if (task.auto.paused) return ["继续", "单步", "停止"];
     return ["暂停", "单步", "停止"];
   }
+  if (task.runtime) return ["查看运行记录", "查看证据链"];
+  if (task.conversationDraft && !task.runtime) return [];
   if (task.mode === "auto") {
     if (task.evaluation.hiddenAccessCount > 0) return ["查看评估隔离", "查看证据链"];
     return ["启动全自动", "单步", "查看证据链"];
@@ -49,11 +51,14 @@ function suggestionsFor(task: ResearchTask): string[] {
     if (task.protocol) return ["G2 冻结命令", "查看证据链"];
     return ["送入实验设计", "查看证据链"];
   }
-  if (task.coverage.spans > 0) return ["运行真实 pipeline", "运行审阅包", "查看证据链"];
-  return ["运行真实 pipeline", "开始检索", "查看证据链"];
+  // A static build has no runtime at compile time, so a button promising to run
+  // the "real pipeline" can only fail. Offer the honest, working alternative.
+  const pipelineLabel = __STATIC_ONLY__ ? "推演一次 pipeline（演示）" : "运行真实 pipeline";
+  if (task.coverage.spans > 0) return [pipelineLabel, "运行审阅包", "查看证据链"];
+  return [pipelineLabel, "开始检索", "查看证据链"];
 }
 
-export function Composer() {
+export function Composer({ suggestedReply }: { suggestedReply?: { text: string } }) {
   const [value, setValue] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -68,10 +73,22 @@ export function Composer() {
     if (focusTick > 0) inputRef.current?.focus();
   }, [focusTick]);
 
+  useEffect(() => {
+    if (!suggestedReply) return;
+    setValue((current) => current.includes(suggestedReply.text)
+      ? current : [current.trim(), suggestedReply.text].filter(Boolean).join("\n\n"));
+    setSlashDismissed(true);
+    inputRef.current?.focus();
+  }, [suggestedReply]);
+
   if (!task) return null;
   const displayMode = task.auto.running ? "auto" : task.mode;
   const meta = MODE_META[displayMode];
   const suggestions = suggestionsFor(task);
+  const isCommand = value.trimStart().startsWith("/");
+  const sendLabel = isCommand ? "执行命令"
+    : task.runtime ? "添加备注"
+    : task.conversationDraft ? "补充说明" : "发送";
   const availableSkills = skills.filter((skill) => skill.activation !== "off");
   const slashQuery = value.startsWith("/") && !/\s/.test(value) ? value.slice(1).toLowerCase() : null;
   const commandMatches = slashQuery !== null ? matchSlashCommands(slashQuery, 6, task) : [];
@@ -124,7 +141,11 @@ export function Composer() {
   const handleSuggestion = (suggestion: string) => {
     switch (suggestion) {
       case "运行真实 pipeline":
-        void actions.startLiveRun();
+      case "推演一次 pipeline（演示）":
+        // In a static build there is no runtime to call, so run the local stage
+        // walkthrough the label promises instead of failing on a fetch.
+        if (__STATIC_ONLY__) actions.startAuto();
+        else void actions.startLiveRun();
         break;
       case "开始检索":
       case "扩展检索":
@@ -140,6 +161,9 @@ export function Composer() {
       case "查看证据链":
       case "查看 EA":
         actions.setContextTab("evidence");
+        break;
+      case "查看运行记录":
+        actions.setContextTab("run");
         break;
       case "查看评估隔离":
         actions.setContextTab("eval");
@@ -186,7 +210,7 @@ export function Composer() {
 
   return (
     <div className="composer">
-      <div className="composer-top">
+      {(task.auto.running || suggestions.length > 0) && <div className="composer-top">
         <div className="composer-meta">
           {task.auto.running && (
             <span className={`guidance-live${task.auto.paused ? " is-paused" : ""}`}>
@@ -202,7 +226,7 @@ export function Composer() {
             </button>
           ))}
         </div>
-      </div>
+      </div>}
 
       {pendingGuidance.length > 0 && (
         <button
@@ -285,7 +309,11 @@ export function Composer() {
             rows={2}
             value={value}
             maxLength={4000}
-            placeholder={meta.placeholder}
+            placeholder={task.runtime
+              ? "记录下一轮想补的来源或要调整的问题…"
+              : task.conversationDraft
+                ? "可以补充年份、关键词、已有资料，或你最想验证的问题…"
+                : meta.placeholder}
             aria-label="给 Research Agent 发消息"
             onChange={(event) => {
               setValue(event.target.value);
@@ -325,8 +353,8 @@ export function Composer() {
               }
             }}
           />
-          <button type="button" className="send-button" onClick={submit} disabled={!value.trim()} aria-label="发送">
-            发送
+          <button type="button" className="send-button" onClick={submit} disabled={!value.trim()}>
+            {sendLabel}
             <Icon name="send" size={13} />
           </button>
         </div>

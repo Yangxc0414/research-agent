@@ -2,6 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { compactRuntimeLoop } from "../src/domain/runtimeLoop.ts";
+import { applyRuntimeSnapshot, runtimeRunState } from "../src/domain/runtimeSnapshot.ts";
+import type { ResearchTask } from "../src/domain/types.ts";
+
+test("running and failed jobs are distinguished from evidence and human stops", () => {
+  assert.equal(runtimeRunState({ status: "completed", stoppedAt: "Q0" }), "NEEDS EVIDENCE");
+  assert.equal(runtimeRunState({ status: "completed", taskStatus: "needs_evidence", stoppedAt: "workflow" }), "NEEDS EVIDENCE");
+  assert.equal(runtimeRunState({ status: "completed", taskStatus: "needs_human", stoppedAt: "G1" }), "NEEDS HUMAN");
+  assert.equal(runtimeRunState({ status: "completed", taskStatus: "blocked", stoppedAt: "workflow" }), "BLOCKED");
+  assert.equal(runtimeRunState({ status: "running", stoppedAt: "Q0" }), "RUNNING");
+  assert.equal(runtimeRunState({ status: "failed", stoppedAt: "Q0" }), "FAILED");
+});
 
 test("projects linked experiment, writing audit and next actions", () => {
   const loop = compactRuntimeLoop({
@@ -42,4 +53,66 @@ test("caps declarations without inventing experiments or writing", () => {
   assert.equal(loop.experiments, undefined);
   assert.equal(loop.writing, undefined);
   assert.deepEqual(loop.blockers, ["S5_NOT_RUN"]);
+});
+
+test("a new runtime snapshot clears run-derived state from the previous run", () => {
+  const task = {
+    id: "T-1", goal: "old", protocol: { hypothesis: "old" }, protocolFrozen: true,
+    run: { id: "RUN-OLD" }, completedStages: [0, 1, 2, 3, 4, 5, 6], stage: 6,
+    evidencePackages: [{ id: "OLD" }], methodId: "controlled-experiment"
+  } as ResearchTask;
+  const patch = applyRuntimeSnapshot(task, {
+    run_id: "RUN-NEW", topic: "new", gates: [{ gate: "Q0", status: "pass" }],
+    modules: { literature: { spans: [{ span_id: "S-1", source_id: "SRC-1" }] } }
+  }, "fixture");
+  assert.equal(patch.run, null);
+  assert.equal(patch.protocol, null);
+  assert.equal(patch.protocolFrozen, false);
+  assert.deepEqual(patch.evidencePackages, []);
+  assert.equal(patch.methodId, undefined);
+  assert.deepEqual(patch.completedStages, [0]);
+});
+
+test("runtime run baseline averages finite per-seed values", () => {
+  const patch = applyRuntimeSnapshot({ id: "T-1", goal: "old" } as ResearchTask, {
+    run_id: "RUN-BASE",
+    modules: {
+      run: {
+        capsule: {
+          run_id: "RUN-BASE", dataset_id: "chemlab", seeds: [1, 2, 3], metric_name: "r2", mean: 0.5,
+          metrics_by_seed: [
+            { baseline_r2: 0.1 }, { baseline_r2: 0.3 }, { baseline_r2: null }
+          ]
+        },
+        evidence: { artifact_id: "EA-1" }
+      }
+    }
+  }, "real_corpus");
+  assert.ok(Math.abs((patch.run?.baseline ?? 0) - 0.2) < 1e-9);
+});
+
+test("runtime progress requires frozen design and a data result figure", () => {
+  const task = { id: "T-1", goal: "old" } as ResearchTask;
+  const patch = applyRuntimeSnapshot(task, {
+    run_id: "RUN-NEW",
+    gates: [
+      { gate: "Q0", status: "pass" }, { gate: "G1", status: "needs_human" },
+      { gate: "G2", status: "needs_human" }
+    ],
+    modules: {
+      composition_plan: { covered_stages: ["literature", "idea", "experiment", "run", "figure", "paper"] },
+      literature: { spans: [{ span_id: "S-1", source_id: "SRC-1" }] },
+      synthesis: { themes: [{ id: "theme-1" }] },
+      idea: { candidates: [{ idea_id: "IDEA-1" }] },
+      experiment: { hypothesis: "draft only" },
+      figure: { figure_id: "FIG-SCHEMATIC" },
+      paper: { status: "needs_evidence", draft: [{ section: "Introduction" }] }
+    }
+  }, "fixture");
+  const byId = Object.fromEntries((patch.autoStages || []).map((stage) => [stage.id, stage.status]));
+  assert.equal(byId.S1, "done");
+  assert.equal(byId["S2–S3"], "waiting");
+  assert.equal(byId.S4, "waiting");
+  assert.equal(byId.S6, "pending");
+  assert.equal(byId["S8–S12"], "waiting");
 });

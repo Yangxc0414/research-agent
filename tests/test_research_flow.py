@@ -1,0 +1,454 @@
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from concurrent.futures import Future
+from pathlib import Path
+from unittest import mock
+
+from research_agent.models import GatewayStore, ModelGateway, ModelProfile, ModelRequiredError, ModelTurnPending, SessionKeyStore
+from research_agent.research_flow import ResearchFlowConflict, ResearchFlowError, ResearchFlowService, _quote_spans, _source_context
+from research_agent.research_flow_execution import execute_prepared
+from research_agent.research_flow_reading import model_input_budget
+from research_agent.storage import write_json_atomic
+from tests.test_research_flow_writing import FakePaperModel, FakeRQModel, literature
+
+
+class InlineExecutor:
+    def submit(self, function, *args):
+        future = Future()
+        try:
+            future.set_result(function(*args))
+        except BaseException as exc:
+            future.set_exception(exc)
+        return future
+
+
+class FlowModel:
+    def __init__(self):
+        self.rq = FakeRQModel()
+        self.paper = FakePaperModel()
+        self.tasks = []
+        self.force_radar_supplement = False
+
+    def complete(self, messages, json_mode=True):
+        payload = json.loads(messages[-1]["content"])
+        self.tasks.append(payload)
+        if payload.get("task") == "radar_search_plan":
+            reuse_ids = [row["id"] for row in payload["local_indexes"][:1]]
+            supplement = not reuse_ids or self.force_radar_supplement
+            return json.dumps({"reuse_ids": reuse_ids, "query": "budgeted candidate reranking" if supplement else "",
+                               "needs_supplement": supplement, "gap": "benchmark conditions" if supplement else ""})
+        if payload.get("task") == "m1_repository_reading":
+            reads = payload.get("last_reads", [])
+            if not reads:
+                requests = [{"op": "list", "path": "."}]
+            elif reads[0].get("op") == "list":
+                requests = [{"op": "read", "path": "tokenizer.rs", "start_line": 2, "end_line": 2},
+                            {"op": "read", "path": "../secrets.json", "start_line": 1, "end_line": 2}]
+            elif reads[0].get("op") == "read":
+                paper = payload["paper_index"][0]
+                offset = paper["sections"][1]["offset"]
+                requests = [{"op": "paper", "ref": paper["ref"], "start": offset, "end": paper["characters"]}]
+            else:
+                requests = []
+            return json.dumps({"notes": "Inspect the paper and the code in both directions.", "requests": requests})
+        if payload.get("task") in ("rq_matrix", "audit_rq_matrix", "rq_designs", "design_rq_experiments"):
+            return self.rq.complete(messages, json_mode=json_mode)
+        if payload.get("task") in ("paper_section", "audit_preexperiment"):
+            return self.paper.complete(messages, json_mode=json_mode)
+        if "problem_evidence" in payload:
+            return json.dumps({"combinations": [{
+                "components": ["archive"], "mechanism": "Use the supported archive representation.",
+                "expected_observation": "Compare under the selected evaluation conditions.",
+                "baselines": ["baseline"], "adaptation": "Keep the target input contract unchanged.",
+                "implementation_steps": ["Implement the archive path", "Validate the baseline and ablation configuration"],
+                "problem_evidence_refs": [payload["problem_evidence"][0]["ref"]],
+                "technology_evidence_refs": [payload["technology_evidence"][0]["ref"]],
+            }]})
+        context = payload["contexts"][0]
+        quote = {"ref": context["ref"], "quote": context["text"]}
+        if "problem_stage" in payload:
+            return json.dumps({"components": [{"name": "archive", "input": "queries", "output": "representations",
+                                                "mechanism": "Reuse stored representations", "quotes": [quote]}]})
+        result = {"problems": [{"statement": "Which archive retrieval conditions explain failures?",
+                                "problem_stage": "retrieval", "quotes": [quote],
+                                "stage_card": {"purpose": "Rank candidate records", "inputs": ["candidate records"],
+                                               "outputs": ["ranked records"], "constraints": ["fixed budget"]}}]}
+        if payload.get("repository_files"):
+            file = payload["repository_files"][0]
+            result["repository_matches"] = [{"paper_ref": context["ref"], "path": file["path"],
+                                             "detail": "Repository exposes the entry point.",
+                                             "quote": file["text"].splitlines()[0]}]
+        return json.dumps(result)
+
+
+class ResearchFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        self.project = self.root / "research-project"
+        self.repo = self.root / "input-repository"
+        self.repo.mkdir()
+        self.model = FlowModel()
+        self.service = ResearchFlowService(self.project, source_root=self.root, executor=InlineExecutor())
+        self.model_patch = mock.patch.object(self.service, "_model", return_value=self.model)
+        self.source_patch = mock.patch.object(self.service, "_retrieve", side_effect=lambda *args: copy.deepcopy(literature()))
+        self.model_patch.start()
+        self.source_patch.start()
+        self.addCleanup(self.model_patch.stop)
+        self.addCleanup(self.source_patch.stop)
+        self.harness = {
+            "validation_command": [sys.executable, "validate.py", "{output_dir}"],
+            "experiment_command": [sys.executable, "experiment.py", "{output_dir}", "{experiment_plan}"],
+            "validation_outputs": ["validation.json"], "result_file": "metrics.json",
+            "methods": ["baseline", "archive", "no-archive"], "datasets": ["user-corpus"],
+            "conditions": ["default", "stress", "low_budget", "high_budget", "sparse-query"],
+            "metrics": [{"id": "utility", "unit": "points"}, {"id": "cost", "unit": "seconds"}],
+        }
+        write_json_atomic(self.repo / "harness-template.json", self.harness)
+        self._script("engine.py", """import json, pathlib, sys
+request = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+assert request['solution']['components'] == ['archive']
+pathlib.Path('harness.json').write_text(pathlib.Path('harness-template.json').read_text(encoding='utf-8'), encoding='utf-8')
+""")
+        self._script("validate.py", """import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+values = [float(value) for value in pathlib.Path('data.txt').read_text().split()]
+assert sum(values) == -3
+(out / 'validation.json').write_text(json.dumps({'ok': True, 'baseline': True, 'archive': True}), encoding='utf-8')
+""")
+        self._script("experiment.py", """import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+plan = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))
+values = [float(value) for value in pathlib.Path('data.txt').read_text().split()]
+rows = []
+for cell in plan['cells']:
+    for seed in plan['seeds']:
+        row = {key:cell[key] for key in ('rq_id','method','dataset','condition','metric','unit')}
+        row.update(seed=seed, value=sum(values) + (0.5 if cell['method']=='archive' else 0) - (1 if cell['condition']!='default' else 0))
+        rows.append(row)
+(out / 'metrics.json').write_text(json.dumps({'rows': rows}), encoding='utf-8')
+""")
+        self._script("data.txt", "-1 -2\n")
+
+    def tearDown(self):
+        self.service.shutdown()
+        self.tmp.cleanup()
+
+    def _script(self, name, text):
+        with (self.repo / name).open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+
+    def create(self):
+        return self.service.create({"domain": "Archive retrieval", "source": "fixture", "technology_source": "fixture"})
+
+    def act(self, state, action, payload=None):
+        return self.service.action(state["session_id"], action, state["revision"], payload or {})
+
+    @staticmethod
+    def artifact(state, name):
+        return next(stage["artifact"] for stage in state["stages"] if stage["id"] == name)
+
+    def through_plan(self):
+        state = self.create()
+        frame = self.artifact(state, "problem")["frame"]
+        state = self.act(state, "select_problem", {"problem_id": frame["problem_space"]["problems"][0]["id"],
+                                                   "problem_stage": "retrieval", "repository_path": "input-repository"})
+        self.assertEqual(state["current_stage"], "radar")
+        candidate = self.artifact(state, "radar")["technical_combinations"][0]
+        return self.act(state, "select_plan", {"proposal_id": candidate["proposal_id"],
+                    "execution": {"backend": "command", "command": [sys.executable, "engine.py", "{task_file}"],
+                                  "python": sys.executable, "timeout_seconds": 10}})
+
+    def execute_stage(self, state, purpose):
+        stage = "method" if purpose == "validation" else "results"
+        plan = self.artifact(state, stage)["execution_plan"]
+        self.assertEqual(plan["status"], "prepared", plan)
+        result = execute_prepared(self.project, state["session_id"], purpose, plan["plan_sha256"], allow_execute=True)
+        self.assertTrue(result["verified"], result)
+        return self.act(state, "ingest_execution", {"purpose": purpose})
+
+    def through_rqs(self):
+        state = self.execute_stage(self.through_plan(), "validation")
+        self.assertEqual(state["current_stage"], "experiment")
+        return state
+
+    def test_method_setup_can_follow_plan_selection_without_repository_or_commands(self):
+        state = self.create()
+        frame = self.artifact(state, "problem")["frame"]
+        state = self.act(state, "select_problem", {"problem_id": frame["problem_space"]["problems"][0]["id"],
+                                                   "problem_stage": "retrieval"})
+        plan_id = self.artifact(state, "radar")["technical_combinations"][0]["proposal_id"]
+        state = self.act(state, "select_plan", {"proposal_id": plan_id})
+        self.assertEqual(self.artifact(state, "method")["execution_plan"]["status"], "needs_input")
+        self.assertEqual(state["stages"][2]["status"], "needs_input")
+        execution = {"backend": "command", "command": [sys.executable, "engine.py", "{task_file}"],
+                     "python": sys.executable, "timeout_seconds": 10}
+        revised = self.act(state, "retry", {"repository_path": "input-repository", "execution": execution})
+        self.assertEqual(self.artifact(revised, "method")["execution_plan"]["status"], "prepared")
+        self.assertEqual(revised["decisions"]["plan"], state["decisions"]["plan"])
+
+    def test_radar_uses_stage_card_and_reuses_confirmed_index_before_searching(self):
+        prior = self.through_plan()
+        state = self.create()
+        frame = self.artifact(state, "problem")["frame"]
+        card = frame["problem_space"]["problems"][0]
+        with mock.patch.object(self.service, "_retrieve", side_effect=AssertionError("already covered by local index")):
+            state = self.act(state, "select_problem", {"problem_id": card["id"], "problem_stage": "portable retrieval"})
+        self.assertEqual(state["stages"][1]["status"], "ready")
+        artifact = self.artifact(state, "radar")
+        self.assertEqual(artifact["stage_card"]["inputs"], ["candidate records"])
+        self.assertEqual(artifact["stage_card"]["label"], "portable retrieval")
+        self.assertEqual(artifact["retrieval_trace"]["stage_sha256"], state["decisions"]["problem"]["stage_card"]["sha256"])
+        self.assertEqual(artifact["retrieval_trace"]["reused"][0]["run_id"], prior["session_id"])
+        self.assertIsNone(artifact["retrieval_trace"]["supplement"])
+        prompt = next(item for item in reversed(self.model.tasks) if item.get("task") == "radar_search_plan")
+        self.assertNotIn("domain", prompt)
+        self.assertEqual(prompt["stage_card"]["outputs"], ["ranked records"])
+
+    def test_radar_supplements_reused_index_with_available_cross_domain_source(self):
+        prior = self.through_plan()
+        self.model.force_radar_supplement = True
+        state = self.create()
+        frame = self.artifact(state, "problem")["frame"]
+        with mock.patch.object(self.service, "_retrieve", return_value=literature()) as retrieve:
+            state = self.act(state, "select_problem", {
+                "problem_id": frame["problem_space"]["problems"][0]["id"], "problem_stage": "retrieval",
+            })
+        retrieve.assert_called_once()
+        self.assertEqual(retrieve.call_args.args[1:3], ("technology", "budgeted candidate reranking"))
+        artifact = self.artifact(state, "radar")
+        self.assertEqual(artifact["retrieval_trace"]["reused"][0]["run_id"], prior["session_id"])
+        self.assertEqual(artifact["retrieval_trace"]["supplement"], "fixture")
+        self.assertTrue(artifact["technical_combinations"])
+
+    def through_paper(self):
+        state = self.through_rqs()
+        artifact = self.artifact(state, "experiment")
+        config = dict(artifact["plan_config"], seeds=[1, 2], budget_seconds=10)
+        state = self.act(state, "confirm_rqs", {"selected_ids": artifact["matrix"]["default_selected_ids"],
+                                               "config": config, "layout": {"language": "en", "target_pages": 6}})
+        self.assertEqual(state["current_stage"], "paper")
+        return state
+
+    def test_all_six_tasks_run_in_order_without_claim_signatures(self):
+        state = self.through_paper()
+        paper = self.artifact(state, "paper")
+        self.assertEqual(paper["phase"], "pre_experiment")
+        self.assertEqual(paper["layout"]["profile_id"], "meeting_6p")
+        self.assertIn("{{RESULT:", paper["markdown"])
+        self.assertFalse((self.project / "runs" / state["session_id"] / "execution" / "confirmatory").exists())
+        state = self.act(state, "confirm_paper", {"paper_sha256": paper["paper_sha256"], "human_reason": "已核对占位稿与实验安排"})
+        self.assertEqual(state["current_stage"], "results")
+        state = self.execute_stage(state, "confirmatory")
+        self.assertEqual(state["status"], "completed")
+        self.assertTrue(all(stage["status"] == "completed" for stage in state["stages"]))
+        filled = self.artifact(state, "results")["paper"]
+        self.assertEqual(filled["status"], "filled_unpublished")
+        self.assertFalse(filled["submission_ready"])
+        self.assertNotIn("{{RESULT:", filled["markdown"])
+        self.assertTrue(all(slot["value"] < 0 for slot in filled["slots"]))
+        self.assertEqual(set(state["decisions"]), {"domain", "problem", "plan", "rq", "paper"})
+        self.assertEqual(state["decisions"]["domain"]["checkpoint"], "H0")
+        self.assertEqual(state["decisions"]["problem"]["checkpoint"], "H1")
+        self.assertEqual(state["decisions"]["problem"]["human_reason"], "")
+        self.assertEqual(state["decisions"]["plan"]["checkpoint"], "H2")
+        self.assertEqual(state["decisions"]["plan"]["source"], "plan_selection")
+        self.assertEqual(state["decisions"]["rq"]["checkpoint"], "H4")
+        self.assertEqual(state["decisions"]["paper"]["checkpoint"], "H5")
+        self.assertEqual(state["decisions"]["paper"]["human_reason"], "已核对占位稿与实验安排")
+        self.assertTrue(state["decisions"]["plan"]["harness_receipt_sha256"])
+        self.assertTrue(state["decisions"]["paper"]["result_receipt_sha256"])
+        self.assertEqual(list(self.project.rglob("claim.json")), [])
+        self.assertEqual(list(self.project.rglob("signature.json")), [])
+        self.assertTrue(any(item["name"] == "working-paper.md" for item in state["artifacts"]))
+        self.assertTrue(any(item["name"] == "pre-experiment-paper.tex" for item in state["artifacts"]))
+        self.assertTrue(any(item["name"] == "working-paper.tex" for item in state["artifacts"]))
+        self.assertTrue(any(item["kind"] == "image" for item in state["artifacts"]))
+
+    def test_domain_confirmation_rejects_unapproved_network_and_fixture_mixing(self):
+        for payload in ({"domain": "Archive", "source": "arxiv", "allow_network": False},
+                        {"domain": "Archive", "source": "fixture", "technology_source": "real"},
+                        {"domain": "X", "source": "fixture"}):
+            with self.subTest(payload=payload), self.assertRaises(ResearchFlowError):
+                self.service.create(payload)
+        self.assertFalse((self.project / "project.json").exists())
+
+    def test_model_unavailable_stops_before_retrieval_and_can_resume(self):
+        with mock.patch.object(self.service, "_model", side_effect=ModelRequiredError("missing")), mock.patch.object(self.service, "_retrieve") as retrieve:
+            state = self.create()
+            self.assertEqual(state["stages"][0]["status"], "needs_model")
+            retrieve.assert_not_called()
+        state = self.act(state, "retry")
+        self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation")
+
+    def test_stage_model_accepts_only_official_deepseek_profiles(self):
+        store, keys = GatewayStore(), SessionKeyStore()
+        keys.set("zhipu", "fixture-other-provider")
+        local_service = ResearchFlowService(self.project, source_root=self.root, gateway=ModelGateway(store, keys),
+                                            executor=InlineExecutor())
+        with mock.patch.dict("os.environ", {"DEEPSEEK_API_KEY": ""}):
+            with self.assertRaisesRegex(ModelRequiredError, "DeepSeek"):
+                local_service._model("literature", "test missing credential")
+            keys.set("deepseek", "fixture-deepseek")
+            for module in ("idea", "experiment", "paper"):
+                self.assertEqual(local_service._model(module, "test fallback").profile_id, "deepseek")
+            store.upsert_profile(ModelProfile(profile_id="custom-deepseek", provider_id="deepseek", model="fixture-model"))
+            store.bindings["paper"] = "custom-deepseek"
+            self.assertEqual(local_service._model("paper", "test explicit binding").profile_id, "custom-deepseek")
+
+    def test_host_pending_preserves_task_boundary(self):
+        with mock.patch.object(self.service, "_model", side_effect=ModelTurnPending("waiting", "MT-TEST", "a" * 64)):
+            state = self.create()
+        self.assertEqual(state["pending_turn"]["turn_id"], "MT-TEST")
+        self.assertEqual(state["current_stage"], "problem")
+        self.assertIsNone(state["stages"][0]["artifact"])
+
+    def test_revision_and_stage_checks_refuse_skipping_paper_confirmation(self):
+        state = self.create()
+        with self.assertRaises(ResearchFlowConflict):
+            self.service.action(state["session_id"], "retry", state["revision"] - 1, {})
+        with self.assertRaises(ResearchFlowError):
+            self.act(state, "confirm_paper", {"paper_sha256": "a" * 64})
+        with self.assertRaises(ResearchFlowError):
+            self.act(state, "ingest_execution", {"purpose": "confirmatory"})
+        self.assertEqual(self.service.get(state["session_id"])["current_stage"], "problem")
+
+    def test_revising_upstream_invalidates_dependents_without_deleting_history(self):
+        state = self.through_plan()
+        previous = list(state["artifacts"])
+        state = self.act(state, "revise", {"from_stage": "problem", "domain": "Archive reliability"})
+        self.assertEqual(state["domain"], "Archive reliability")
+        self.assertEqual(state["decisions"]["domain"]["checkpoint"], "H0")
+        self.assertEqual(state["decisions"]["domain"]["object_id"], "Archive reliability")
+        self.assertNotIn("problem", state["decisions"])
+        self.assertTrue(all(stage["status"] == "pending" for stage in state["stages"][1:]))
+        for item in previous:
+            self.assertTrue(self.service.artifact_path(state["session_id"], item["id"]).is_file())
+
+    def test_revising_method_clears_its_previous_verification(self):
+        state = self.through_rqs()
+        self.assertTrue(state["decisions"]["plan"]["harness_receipt_sha256"])
+        revised = self.act(state, "revise", {"from_stage": "method"})
+        self.assertEqual(revised["current_stage"], "method")
+        self.assertEqual(revised["decisions"]["plan"]["proposal_id"], state["decisions"]["plan"]["proposal_id"])
+        self.assertNotIn("harness_receipt_sha256", revised["decisions"]["plan"])
+        self.assertIsNone(self.artifact(revised, "experiment"))
+
+    def test_incomplete_rq_plan_stays_at_the_review_checkpoint(self):
+        state = self.through_rqs()
+        artifact = self.artifact(state, "experiment")
+        diagnostic = next(row for row in artifact["matrix"]["dimensions"] if row["kind"] == "diagnostic")
+        override = dict(diagnostic["design"], rq_id=diagnostic["id"], conditions=["default"])
+        config = dict(artifact["plan_config"], rq_designs=[override])
+        with self.assertRaisesRegex(ResearchFlowError, "实验设计仍有缺口"):
+            self.act(state, "confirm_rqs", {"selected_ids": artifact["matrix"]["default_selected_ids"], "config": config})
+        current = self.service.get(state["session_id"])
+        self.assertEqual(current["revision"], state["revision"])
+        self.assertEqual(current["current_stage"], "experiment")
+        self.assertNotIn("rq", current["decisions"])
+
+    def test_paper_layout_can_be_revised_without_reconfirming_rqs(self):
+        state = self.through_paper()
+        with self.assertRaisesRegex(ValueError, "at least 3"):
+            self.act(state, "revise", {"from_stage": "paper", "layout": {"target_pages": 2}})
+        unchanged = self.service.get(state["session_id"])
+        self.assertEqual(unchanged["revision"], state["revision"])
+        self.assertEqual(self.artifact(unchanged, "paper"), self.artifact(state, "paper"))
+
+        revised = self.act(state, "revise", {"from_stage": "paper", "layout": {"target_pages": 7}})
+        paper = self.artifact(revised, "paper")
+        self.assertEqual(paper["layout"]["target_pages"], 7)
+        self.assertEqual(paper["layout"]["profile_id"], "meeting_6p")
+        self.assertEqual(revised["decisions"]["rq"], state["decisions"]["rq"])
+        self.assertNotIn("paper", revised["decisions"])
+
+    def test_ingest_preserves_the_prepared_artifact_and_rejects_duplicates(self):
+        state = self.through_plan()
+        previous = list(state["artifacts"])
+        state = self.execute_stage(state, "validation")
+        for item in previous:
+            self.assertTrue(self.service.artifact_path(state["session_id"], item["id"]).is_file())
+        with self.assertRaises(ResearchFlowError):
+            self.act(state, "ingest_execution", {"purpose": "validation"})
+
+    def test_artifact_mutation_is_not_an_approval_and_paths_stay_inside(self):
+        state = self.create()
+        item = next(row for row in state["artifacts"] if row["name"].startswith("artifact-"))
+        path = self.service.artifact_path(state["session_id"], item["id"])
+        path.write_text("{}", encoding="utf-8")
+        frame = state["stages"][0]["artifact"]["frame"]
+        with self.assertRaises(ResearchFlowError):
+            self.act(state, "select_problem", {"problem_id": frame["problem_space"]["problems"][0]["id"], "problem_stage": "retrieval"})
+        with self.assertRaises((ResearchFlowError, ValueError)):
+            self.service.get("../outside")
+        with self.assertRaises(FileNotFoundError):
+            self.service.artifact_path(state["session_id"], "../../project.json")
+
+    def test_long_context_prioritizes_named_experimental_sections_not_gap_keywords(self):
+        lit = {"hits": [{"source_id": "P1", "full_text": True}], "documents": [{"source_id": "P1", "sections": [
+            {"name": "Introduction", "text": "x" * 200000},
+            {"name": "Discussion", "text": "An observed boundary remains unresolved under the tested conditions."},
+        ]}]}
+        context, _coverage = _source_context(lit)
+        self.assertEqual(context[0]["section"], "Discussion")
+
+    def test_m1_feeds_one_whole_paper_and_uses_paper_to_select_repo_files(self):
+        introduction = "First, we define the archive retrieval setting."
+        discussion = "The performance boundary remains open."
+        literature_input = {"hits": [{"source_id": "P1", "title": "Archive", "full_text": True}],
+                            "documents": [{"source_id": "P1", "sections": [
+                                {"name": "Introduction", "page": 1, "text": introduction},
+                                {"name": "Discussion", "page": 4, "text": discussion},
+                            ]}]}
+        self._script("secrets.json", '{"secret":"test-only"}')
+        self._script("tokenizer.rs", "// File header.\nconst ARCHIVE_MODE: bool = true;\n")
+        with mock.patch.object(self.service, "_retrieve", return_value=literature_input):
+            state = self.service.create({"domain": "Archive retrieval", "reading_repository_path": "input-repository"})
+        self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation")
+        initial_read, directory, read_result, paper_read_result, extraction = self.model.tasks
+        paper = extraction["contexts"][0]
+        self.assertEqual(paper["text"], introduction + "\n\n" + discussion)
+        self.assertEqual(len(extraction["contexts"]), 1)
+        self.assertTrue(paper["complete_text"])
+        self.assertEqual(paper["sections"][1]["page"], 4)
+        self.assertEqual(initial_read["papers"], extraction["contexts"])
+        self.assertIn("tokenizer.rs", directory["last_reads"][0]["entries"])
+        self.assertNotIn("secrets.json", directory["last_reads"][0]["entries"])
+        self.assertEqual(read_result["last_reads"][1]["status"], "unavailable")
+        self.assertEqual(paper_read_result["last_reads"][0]["text"], discussion)
+        self.assertNotIn("papers", paper_read_result)
+        reading = self.artifact(state, "problem")["repository_reading"]
+        self.assertEqual(reading["matches"][0]["path"], "tokenizer.rs")
+        self.assertEqual(reading["matches"][0]["line"], 2)
+
+    def test_m1_whole_paper_budget_skips_oversized_paper_and_keeps_page_locations(self):
+        note = "This finding only applies to a fixed query budget."
+        literature_input = {"documents": [
+            {"source_id": "LARGE", "sections": [{"name": "Methods", "text": "x" * 200}]},
+            {"source_id": "SMALL", "sections": [{"name": "Methods", "page": 1, "text": "Retrieval setup."},
+                                               {"name": "Discussion", "page": 7, "text": note}]},
+        ]}
+        with mock.patch("research_agent.research_flow.MAX_CONTEXT_CHARS", 100):
+            context, coverage = _source_context(literature_input, whole_papers=True)
+        self.assertEqual(coverage["omitted_refs"], ["LARGE-FULL"])
+        self.assertEqual(context[0]["source_id"], "SMALL")
+        self.assertEqual(_quote_spans([{"ref": "SMALL-FULL", "quote": note}], context, "MODEL-")[0]["page"], 7)
+
+    def test_m1_whole_paper_budget_uses_runtime_profile(self):
+        model = mock.Mock(profile_id="configured-deepseek")
+        profile = model.gateway.store.profile.return_value
+        profile.context_window, profile.max_tokens = 1048576, 32768
+        literature_input = {"documents": [{"source_id": "P1", "sections": [
+            {"name": "Methods", "text": "x" * 210000}
+        ]}]}
+        context, coverage = _source_context(literature_input, whole_papers=True, byte_budget=model_input_budget(model))
+        model.gateway.store.profile.assert_called_once_with("configured-deepseek")
+        self.assertEqual(len(context[0]["text"]), 210000)
+        self.assertEqual(coverage["omitted_refs"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

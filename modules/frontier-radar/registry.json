@@ -1,0 +1,106 @@
+{
+  "schema": "ese-frontier-radar-0.2",
+  "boundary": "热度用于查看前沿信号。候选排序看问题引用与已有方案台账。",
+  "source_types": [
+    "paper",
+    "technical_report",
+    "news",
+    "repository",
+    "dataset"
+  ],
+  "feeds": [
+    {
+      "id": "github-engineering",
+      "publisher": "GitHub Engineering",
+      "url": "https://github.blog/engineering/feed/"
+    },
+    {
+      "id": "aws-ml",
+      "publisher": "AWS Machine Learning",
+      "url": "https://aws.amazon.com/blogs/machine-learning/feed/"
+    }
+  ],
+  "min_independent_sources": 2,
+  "min_source_types": 2,
+  "max_candidates": 5,
+  "minimum_candidate_score": 0.58,
+  "heat_weights": {
+    "independent_sources": 0.55,
+    "source_diversity": 0.3,
+    "year_match": 0.15
+  },
+  "composition_weights": {
+    "problem_reference_coverage": 0.7,
+    "competition_headroom": 0.3
+  },
+  "saturation_full_scale": 5,
+  "saturated_threshold": 0.65,
+  "writing_contract": {
+    "abstract": [
+      "pain_point",
+      "prior_work_gap",
+      "core_challenge",
+      "method_response",
+      "quantified_evidence",
+      "application_effect"
+    ],
+    "introduction": [
+      "challenge_decomposition",
+      "concrete_case"
+    ],
+    "related_work": [
+      "comparison_table",
+      "novelty_and_necessity"
+    ],
+    "method": [
+      "module_maps_to_challenge"
+    ],
+    "experiments": [
+      "research_question",
+      "dataset",
+      "evaluation_criteria",
+      "result_maps_to_question"
+    ],
+    "discussion": [
+      "why_it_works",
+      "theoretical_or_methodological_implication",
+      "human_ai_cocreation_value"
+    ]
+  },
+  "review_contract": {
+    "schema": "research-frame-review-contract-0.1",
+    "boundary": "评审机制领域无关：五维 verdict 只依赖框架与稿件中的可核查事实；罚分只调整候选组合排序，不修改实验数据、EA、Claim 草稿与任何门禁。领域可用 research profile 覆盖（预留，当前无覆盖）。",
+    "dimensions": [
+      {
+        "id": "challenge_alignment",
+        "label": "挑战对应",
+        "penalty": 1.0,
+        "question": "选中 Idea 是否给出机制、预期观察与基线，不含占位符"
+      },
+      {
+        "id": "quantitative_evidence",
+        "label": "量化证据",
+        "penalty": 0.5,
+        "question": "执行计划是否声明指标与基线要求；有执行证据时是否给出计算口径与不可用指标清单"
+      },
+      {
+        "id": "composition_novelty",
+        "label": "组合新颖性对比",
+        "penalty": 1.5,
+        "question": "选中组合的近邻工作是否可对比且没有被完全覆盖"
+      },
+      {
+        "id": "related_work_contrast",
+        "label": "相关工作对比",
+        "penalty": 0.5,
+        "question": "近邻方案台账是否存在并进入稿件对比"
+      },
+      {
+        "id": "boundary_honesty",
+        "label": "边界诚实",
+        "penalty": 2.0,
+        "question": "fixture/advisory/人工门禁边界是否如实标注且稿件无占位符泄漏"
+      }
+    ]
+  }
+}

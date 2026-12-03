@@ -13,6 +13,7 @@ import type {
   EvolutionPolicySnapshot
 } from "../../adapters/runtimeApi";
 import { Card } from "./SettingsSections";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { AGENT_TEMPLATES, type AgentPreset, type AgentTemplate } from "../../domain/agentTemplates";
 import { SourcePill, type SourceKind } from "../SourcePill";
 
@@ -62,7 +63,7 @@ function writeLocal(key: string, value: unknown): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // localStorage can be unavailable; the runtime path remains authoritative.
+    throw new Error("浏览器拒绝写入本地存储；草稿未保存，请检查存储权限或配额。");
   }
 }
 
@@ -149,6 +150,7 @@ export function AgentManagement() {
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CustomAgentRecord | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
   const [pending, setPending] = useState<PendingAgent[]>([]);
   const [batchError, setBatchError] = useState("");
@@ -388,6 +390,8 @@ export function AgentManagement() {
         setPending([]);
         setBatchOpen(false);
       }
+    } catch (error: unknown) {
+      setBatchError(String(error));
     } finally {
       setBatchSaving(false);
     }
@@ -509,11 +513,12 @@ export function AgentManagement() {
       }
     } catch (error: unknown) {
       setAgentState((current) => ({ ...current, error: String(error) }));
+    } finally {
+      setDeleteTarget(null);
     }
   };
 
   const onDeleteAgent = async (agent: CustomAgentRecord) => {
-    if (!window.confirm(`删除自定义子智能体「${agent.name}」？`)) return;
     try {
       if (agentState.source === "runtime") {
         await deleteCustomAgent(agent.id);
@@ -671,7 +676,8 @@ export function AgentManagement() {
                     disabled={batchSaving}
                     onClick={() => void onBatchCreate()}
                   >
-                    {batchSaving ? "创建中…" : `创建 ${pending.length} 个`}
+                    {batchSaving ? "保存中…" : agentState.source === "runtime"
+                      ? `注册 ${pending.length} 个角色` : `保存 ${pending.length} 个草稿`}
                   </button>
                   <button
                     type="button"
@@ -740,7 +746,8 @@ export function AgentManagement() {
             {formError && <p className="settings-empty">{formError}</p>}
             <div className="settings-toolbar">
               <button type="button" className="settings-btn primary" disabled={saving} onClick={() => void onSave()}>
-                {saving ? "保存中…" : editingId ? "保存修改" : "注册单个"}
+                {saving ? "保存中…" : agentState.source !== "runtime" ? "保存浏览器草稿"
+                  : editingId ? "保存修改" : "注册到运行服务"}
               </button>
               <button type="button" className="settings-btn" onClick={() => { setFormOpen(false); resetForm(); }}>
                 取消
@@ -761,7 +768,7 @@ export function AgentManagement() {
                 <div className="custom-agent-actions">
                   <Switch checked={agent.enabled} onChange={() => void onToggleAgent(agent)} label={`启用 ${agent.name}`} />
                   <button type="button" className="settings-mini-btn" onClick={() => startEdit(agent)}>编辑</button>
-                  <button type="button" className="settings-mini-btn" onClick={() => void onDeleteAgent(agent)}>删除</button>
+                  <button type="button" className="settings-mini-btn" onClick={() => setDeleteTarget(agent)}>删除</button>
                 </div>
               </div>
               <p>{agent.purpose}</p>
@@ -778,7 +785,8 @@ export function AgentManagement() {
           <p className="settings-empty">还没有手动子智能体。可以先用上方模板批量创建，或用“添加单个”选择检查项注册一个；它们只会在对应阶段产出 advisory note。</p>
         )}
         <p className="settings-note">
-          自定义子智能体只接收白名单 checks；不接收任意 prompt、不执行代码、不调用外部工具。{agentState.source === "local" ? "当前是本地草稿；需在 runtime 在线时重新保存，才会进入 CLI/编排执行。" : ""}
+          子智能体的工具和输出由所选检查项决定。
+          {agentState.source !== "runtime" ? " 草稿保存在此浏览器。供运行使用的角色需要在已连接的工作台注册。" : ""}
         </p>
       </Card>
 
@@ -843,6 +851,17 @@ export function AgentManagement() {
           关闭是“停止新的自动改进”，不是撤销已有证据或租约；Claim/EA/gate 仍需人工。{policySource === "local" ? "本地草稿不会改变 CLI 读取的 runtime policy 文件。" : ""}
         </p>
       </Card>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        eyebrow={agentState.source === "runtime" ? "DELETE / RUNTIME" : "DELETE / LOCAL"}
+        title={deleteTarget ? `删除自定义子智能体「${deleteTarget.name}」？` : "删除？"}
+        body={agentState.source === "runtime"
+          ? "该子智能体只读、只产生 advisory 检查；删除会移除运行服务中的注册记录，不影响已产生的证据或门禁。"
+          : "该子智能体只读、只产生 advisory 检查；删除会移除当前浏览器中的草稿，不影响运行服务或已产生的证据。"}
+        confirmLabel="删除"
+        onConfirm={() => { void onDeleteAgent(deleteTarget!); }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

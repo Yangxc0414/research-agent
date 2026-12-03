@@ -1,0 +1,1 @@
+LAYOUT OK: 05-two-loops.svg — box labels centred, font >= 14.0, arrow endpoints on box borders

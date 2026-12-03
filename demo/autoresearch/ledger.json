@@ -1,0 +1,110 @@
+{
+  "fixture_info": "四空间工作台的固定样本。公开出处供回查，哈希标识演示记录，无检索回执或实验结果。",
+  "year": 2026,
+  "keywords": ["测试演化", "代码评审"],
+  "domain": "实证软件工程",
+  "claim_strength": "performance",
+  "saturation_evidence_complete": true,
+  "signals": [
+    {
+      "id": "SIG-DIFF",
+      "year": 2026,
+      "title": "Python 重构 diff 的行为分析",
+      "source_id": "oliveira-2608.09919v1",
+      "source_type": "paper",
+      "source_sha256": "1a1a7ebd4e6d7d51d527925d7709731ee5ed7b1c3b0e82e8b4d37bbc8df21a0e",
+      "evidence_ref": "https://arxiv.org/abs/2608.09919v1",
+      "keywords": ["测试演化"],
+      "concepts": ["差异语义分析"],
+      "fixture": true
+    },
+    {
+      "id": "SIG-RETRIEVAL",
+      "year": 2026,
+      "title": "Python 代码评审的历史样例检索",
+      "source_id": "icoz-2026-1875",
+      "source_type": "paper",
+      "source_sha256": "a548f936a0d56a28ec8a867640f5cca98845172bee885cc9118b8b50368d824b",
+      "evidence_ref": "https://www.mdpi.com/2076-3417/16/4/1875",
+      "keywords": ["代码评审"],
+      "concepts": ["历史样例检索"],
+      "fixture": true
+    }
+  ],
+  "problems": [
+    {
+      "id": "P-01",
+      "statement": "如何识别已有 Python 测试的变化是否增强了针对当前修复的回归保护？",
+      "domain": "实证软件工程",
+      "keywords": ["测试演化"],
+      "evidence_refs": ["https://github.com/pallets/click/pull/2940/files", "https://arxiv.org/abs/2607.18057v1"],
+      "method_candidates": ["benchmark-evaluation"]
+    },
+    {
+      "id": "P-02",
+      "statement": "如何用 diff 上下文与历史评审示例生成常规代码评审意见？",
+      "domain": "实证软件工程",
+      "keywords": ["代码评审"],
+      "evidence_refs": ["https://arxiv.org/abs/2512.01356"],
+      "method_candidates": ["benchmark-evaluation"]
+    }
+  ],
+  "existing_solutions": [
+    {
+      "id": "LAURA",
+      "concepts": ["差异语义分析", "历史样例检索"],
+      "evidence_refs": ["https://arxiv.org/abs/2512.01356"]
+    },
+    {
+      "id": "测试覆盖研究",
+      "concepts": ["差异语义分析"],
+      "evidence_refs": ["https://arxiv.org/abs/2607.18057v1"]
+    }
+  ],
+  "technical_combinations": [
+    {
+      "proposal_id": "按需补历史样例",
+      "problem_id": "P-01",
+      "problem_ref": "https://github.com/pallets/click/pull/2940/files",
+      "mechanism": "先找出发生变化的断言。遇到无法判断的 fixture 或跨辅助函数变化时，用差异类型和受影响行为检索标注案例。",
+      "expected_observation": "相对只看 diff，提高预定义歧义子集的识别表现，并报告全体样本表现、拒判和成本。",
+      "components": [
+        {"concept": "差异语义分析", "signal_ref": "https://arxiv.org/abs/2608.09919v1", "input": "代码与测试的 PR diff", "output": "断言变化、行为线索及歧义位置"},
+        {"concept": "历史样例检索", "signal_ref": "https://www.mdpi.com/2076-3417/16/4/1875", "input": "有歧义的变化及行为描述", "output": "相近样例和标注位置", "handoff": "仅将第一部件标出的歧义及其变更位置作为检索输入。"}
+      ],
+      "baselines": ["路径与断言规则", "只做语义分析", "每条都检索"],
+      "nearest_work": [
+        {"solution_id": "LAURA", "relation": "adjacent", "difference": "评估常规评审意见生成。该候选评价已有测试变更是否保护特定修复。"},
+        {"solution_id": "测试覆盖研究", "relation": "adjacent", "difference": "以测试增改及代码行覆盖为指标。该候选针对具体行为保护。"}
+      ]
+    },
+    {
+      "proposal_id": "通用 PR 评审组合",
+      "problem_id": "P-02",
+      "problem_ref": "https://arxiv.org/abs/2512.01356",
+      "mechanism": "将 diff 补上下文，从历史样例选参考意见，生成常规代码评审意见。",
+      "expected_observation": "在相同 PR 上获得更相关的评审意见。",
+      "components": [
+        {"concept": "差异语义分析", "signal_ref": "https://arxiv.org/abs/2608.09919v1", "input": "PR diff", "output": "变更上下文"},
+        {"concept": "历史样例检索", "signal_ref": "https://www.mdpi.com/2076-3417/16/4/1875", "input": "变更上下文", "output": "参考建议", "handoff": "使用变更描述检索评审样例。"}
+      ],
+      "baselines": ["只看 diff", "只参考历史意见"],
+      "nearest_work": [
+        {"solution_id": "LAURA", "relation": "covers", "difference": "LAURA 已把变更上下文和历史评审样例用于常规评审意见生成。当前提议未给出额外差异。"}
+      ]
+    },
+    {
+      "proposal_id": "从历史测试直接投票",
+      "problem_id": "P-01",
+      "problem_ref": "https://github.com/pallets/click/pull/2940/files",
+      "mechanism": "先检索历史样例，再根据当前 diff 解释多个样例的投票结果。",
+      "expected_observation": "在同一批样本上改善独立测试集的行为标签判断。",
+      "components": [
+        {"concept": "历史样例检索", "signal_ref": "https://www.mdpi.com/2076-3417/16/4/1875", "input": "当前 PR 差异", "output": "近邻样例标签"},
+        {"concept": "差异语义分析", "signal_ref": "https://arxiv.org/abs/2608.09919v1", "input": "当前差异和样例标签", "output": "对投票结果的解释", "handoff": "将历史标签与当前差异一起送入语义判断。"}
+      ],
+      "baselines": ["只用检索标签", "只用 diff 语义"],
+      "nearest_work": []
+    }
+  ]
+}

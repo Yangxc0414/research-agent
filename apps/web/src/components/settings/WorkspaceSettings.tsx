@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  createRun,
   createRuntimeArchive,
   createRuntimeMemory,
   deleteRuntimeArchive,
   deleteRuntimeMemory,
-  getRun,
   loadAgents,
   loadCommands,
   loadRunArtifacts,
@@ -28,10 +26,11 @@ import type {
   SignerSnapshot,
   SnapshotResult
 } from "../../adapters/runtimeApi";
+import { describeRuntimeError, runtimeAvailable } from "../../domain/capabilities";
 import { SHORTCUT_ACTIONS, formatShortcutLabel } from "../../domain/shortcuts";
-import { siteHref } from "../../domain/links";
 import type { MemoryKind } from "../../domain/types";
 import { useWorkspaceStore } from "../../state/workspaceStore";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { Icon } from "../Icon";
 import { SourcePill } from "../SourcePill";
 import { AgentManagement } from "./AgentManagement";
@@ -44,6 +43,10 @@ const MEMORY_KINDS: Array<{ id: MemoryKind; label: string }> = [
   { id: "constraint", label: "约束" },
   { id: "note", label: "笔记" }
 ];
+
+function isDemoMemory(entry: { id: string; source: string }): boolean {
+  return entry.id.startsWith("mem-seed-") || entry.source.startsWith("demo-task:");
+}
 
 const SAFETY_LABEL = {
   read_only: "只读",
@@ -123,7 +126,8 @@ function SourceBadge({ source }: { source: "runtime" | "snapshot" | null }) {
 
 export function MemorySettingsPage() {
   const memory = useWorkspaceStore((state) => state.memory);
-  const tasks = useWorkspaceStore((state) => state.tasks);
+  const task = useWorkspaceStore((state) => state.ui.settingsOrigin.kind === "task"
+    ? state.tasks.find((entry) => entry.id === state.ui.settingsOrigin.taskId) : undefined);
   const actions = useWorkspaceStore((state) => state.actions);
   const [text, setText] = useState("");
   const [kind, setKind] = useState<MemoryKind>("note");
@@ -131,31 +135,30 @@ export function MemorySettingsPage() {
   const [syncBusy, setSyncBusy] = useState(false);
   const [remote, setRemote] = useState<RuntimeMemorySnapshot | null>(null);
   const [remoteError, setRemoteError] = useState("");
+  const [syncError, setSyncError] = useState("");
+  const [remoteLoading, setRemoteLoading] = useState(runtimeAvailable);
+  const unsynced = memory.filter((entry) => !entry.syncedAt && !isDemoMemory(entry));
 
-  const candidates = useMemo(
-    () =>
-      tasks
-        .flatMap((task) =>
-          task.evidence
-            .filter((item) => item.kind === "claim" || item.kind === "hypothesis" || item.kind === "gap")
-            .map((item) => ({ task, item }))
-        )
-        .filter(({ item }) => item.text.trim())
-        .slice(0, 8),
-    [tasks]
-  );
+  const candidates = task?.evidence.filter((item) => item.text.trim() &&
+    (item.kind === "claim" || item.kind === "hypothesis" || item.kind === "gap")).slice(0, 8) ?? [];
+  const recorded = task?.runtime ? task.runtime.source !== "fixture" : task?.replay?.basis === "real";
+  const taskSource = task ? `${recorded ? "task" : "demo-task"}:${task.name}`.slice(0, 120) : "";
+
+  const refreshRemote = useCallback(async () => {
+    setRemoteLoading(true);
+    try {
+      setRemote(await loadRuntimeMemory());
+      setRemoteError("");
+    } catch (error: unknown) {
+      setRemoteError(describeRuntimeError(error, "读取运行服务记忆失败"));
+    } finally {
+      setRemoteLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    loadRuntimeMemory()
-      .then((snapshot) => {
-        setRemote(snapshot);
-        setRemoteError("");
-      })
-      .catch((error: unknown) => {
-        setRemote(null);
-        setRemoteError(String(error));
-      });
-  }, []);
+    if (runtimeAvailable) void refreshRemote();
+  }, [refreshRemote]);
 
   const add = () => {
     if (!text.trim()) return;
@@ -164,12 +167,10 @@ export function MemorySettingsPage() {
   };
 
   const sync = async () => {
-    const unsynced = memory.filter((entry) => !entry.syncedAt);
-    if (!unsynced.length) {
-      actions.notify("没有待同步的本地记忆");
-      return;
-    }
+    if (!runtimeAvailable || syncBusy || !unsynced.length) return;
     setSyncBusy(true);
+    setSyncError("");
+    let accepted = 0;
     try {
       for (const entry of unsynced) {
         await createRuntimeMemory({
@@ -178,14 +179,13 @@ export function MemorySettingsPage() {
           scope: entry.scope,
           source: entry.source
         });
+        actions.markMemorySynced([entry.id]);
+        accepted++;
       }
-      actions.markMemorySynced(unsynced.map((entry) => entry.id));
-      setRemote(await loadRuntimeMemory());
-      setRemoteError("");
-      actions.notify(`已同步 ${unsynced.length} 条记忆到本地 runtime`);
-    } catch {
-      actions.notify("runtime 未连接；记忆已保存在本地");
+    } catch (error: unknown) {
+      setSyncError(describeRuntimeError(error, `已确认 ${accepted} 条，剩余 ${unsynced.length - accepted} 条待同步`));
     } finally {
+      await refreshRemote();
       setSyncBusy(false);
     }
   };
@@ -193,7 +193,7 @@ export function MemorySettingsPage() {
   const removeRemote = async (id: string) => {
     try {
       await deleteRuntimeMemory(id);
-      setRemote(await loadRuntimeMemory());
+      await refreshRemote();
     } catch {
       actions.notify("删除 runtime 记忆失败；请检查连接");
     }
@@ -212,6 +212,7 @@ export function MemorySettingsPage() {
           <textarea
             value={text}
             onChange={(event) => setText(event.target.value)}
+            aria-label="记忆内容"
             placeholder="例如：只在 85°C / 85% RH 条件下比较 T80；摘要-only 不能当证据。"
             rows={3}
             maxLength={2000}
@@ -245,7 +246,8 @@ export function MemorySettingsPage() {
                   <span className="memory-kind" data-kind={entry.kind}>{entry.kind}</span>
                   <div>
                     <b>{entry.text}</b>
-                    <small>{entry.scope} · {entry.source} · {shortTime(entry.createdAt)}{entry.syncedAt ? " · 已同步" : ""}</small>
+                    <small>{entry.scope} · {isDemoMemory(entry) ? "演示记忆 · 浏览器" : entry.source} · {shortTime(entry.createdAt)}
+                      {!isDemoMemory(entry) && entry.syncedAt ? " · 已同步" : ""}</small>
                   </div>
                   <button type="button" className="icon-button" onClick={() => actions.deleteMemory(entry.id)} aria-label="删除本地记忆">
                     <Icon name="trash" size={12} />
@@ -256,14 +258,20 @@ export function MemorySettingsPage() {
           ) : (
             <p className="settings-empty">还没有本地记忆。可以从下方任务证据中固定一条，或手动写入。</p>
           )}
-          <div className="settings-actions">
-            <button type="button" className="settings-btn" onClick={sync} disabled={syncBusy || !memory.length}>
-              <Icon name="refresh" size={12} />{syncBusy ? "同步中…" : "同步到本地 runtime"}
+          {runtimeAvailable && <div className="settings-actions">
+            <button type="button" className="settings-btn" onClick={sync} disabled={syncBusy || !unsynced.length}>
+              <Icon name="refresh" size={12} />{syncBusy ? "同步中…" : "同步待处理记忆"}
             </button>
-          </div>
+            <span role="status">{unsynced.length} 条待同步</span>
+          </div>}
+          {syncError && <p className="settings-empty" role="alert">{syncError}</p>}
         </Card>
 
-        <Card title={`Runtime 记忆 · ${remote?.count ?? 0}`} description="runtime 本地存储；不是云端同步。">
+        <Card title={remote ? `运行服务记忆 · ${remote.count}` : "运行服务记忆"} description="保存在当前本地运行服务的工作区。">
+          {runtimeAvailable && <button type="button" className="settings-btn" disabled={remoteLoading || syncBusy} onClick={refreshRemote}>
+            {remoteLoading ? "读取中…" : "重新读取运行服务记忆"}
+          </button>}
+          {remoteError && <p className="settings-empty" role="alert">{remoteError}{remote ? "。下方为上一次读取的记录。" : ""}</p>}
           {remote ? (
             <div className="memory-list">
               {remote.entries.slice(0, 8).map((entry) => (
@@ -280,19 +288,20 @@ export function MemorySettingsPage() {
               ))}
               {!remote.entries.length && <p className="settings-empty">runtime 记忆为空；先同步本地记忆。</p>}
             </div>
-          ) : (
+          ) : !runtimeAvailable && (
             <div className="settings-boundary">
               <Icon name="shield" size={14} />
-              <span>未连接本地 runtime（{runtimeBaseLabel()}）。本地记忆仍可用；启动 `python -m research_agent.runtime` 后可同步。{remoteError && <small> {remoteError}</small>}</span>
+              <span>静态演示的记忆保存在此浏览器。与运行服务同步请使用本地工作台。</span>
             </div>
           )}
         </Card>
       </div>
 
-      <Card title="从任务固定记忆" description="只读取当前任务证据的文本与引用；固定后仍是记忆，不是证据。">
+      {task && <Card title="从当前任务固定记忆" description={`${task.name} · 固定条目保存在工作区记忆。`}>
         <div className="memory-candidates">
-          {candidates.map(({ task, item }) => {
-            const exists = memory.some((entry) => entry.text === item.text);
+          {candidates.map((item) => {
+            const exists = memory.some((entry) => entry.text === item.text.trim().slice(0, 2000)
+              && entry.scope === item.scope && entry.source === taskSource);
             return (
               <div className="memory-candidate" key={`${task.id}-${item.id}`}>
                 <span className="memory-kind" data-kind={item.kind}>{item.kind}</span>
@@ -308,7 +317,7 @@ export function MemorySettingsPage() {
                     text: item.text,
                     kind: item.kind === "claim" ? "decision" : item.kind === "gap" ? "constraint" : "note",
                     scope: item.scope,
-                    source: `task:${task.name}`
+                    source: taskSource
                   })}
                 >
                   {exists ? "已记录" : "固定为记忆"}
@@ -318,7 +327,7 @@ export function MemorySettingsPage() {
           })}
           {!candidates.length && <p className="settings-empty">当前任务还没有可固定的 claim / 候选 / gap。</p>}
         </div>
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -340,7 +349,7 @@ export function AgentsSettingsPage() {
       <PageHead
         eyebrow="AGENT / SUBAGENTS"
         title="子智能体"
-        description="只读投影 modules/<id>/SPEC.md，并展示 S1 scout fan-out、文献过程记忆与停在 G1 前的协作拓扑。这里不执行 agent，也不修改状态。"
+        description="查看模块与协作阶段，或为后续研究注册检查角色。实际参加协作的角色以运行记录为准。"
       />
       <OrchestrationOverview />
       <AgentManagement />
@@ -348,13 +357,13 @@ export function AgentsSettingsPage() {
         <div className="settings-toolbar">
           <label className="settings-search">
             <Icon name="search" size={13} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索模块、阶段、owner 或工具" />
+            <input aria-label="搜索模块、阶段、负责人或工具" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索模块、阶段、owner 或工具" />
           </label>
           <SourceBadge source={result?.source ?? null} />
           <button type="button" className="settings-btn" onClick={reload}>重新读取</button>
         </div>
         {loading && <p className="settings-empty">读取 SPEC 注册表…</p>}
-        {error && <p className="settings-empty">读取失败：{error}</p>}
+        {error && <p className="settings-empty">{describeRuntimeError(error)}</p>}
         <div className="agent-list">
           {filtered.map((agent) => (
             <article className="agent-card" key={agent.id} data-status={agent.status}>
@@ -398,7 +407,8 @@ export function CommandsSettingsPage() {
     const needle = query.trim().toLowerCase();
     if (!needle) return commands;
     return commands.filter((command) =>
-      `${command.id} ${command.label} ${command.syntax} ${command.description} ${command.group}`.toLowerCase().includes(needle)
+      [command.id, command.label, command.syntax, command.description, command.group,
+        command.safety, SAFETY_LABEL[command.safety]].join(" ").toLowerCase().includes(needle)
     );
   }, [commands, query]);
   const groups = useMemo(() => {
@@ -416,10 +426,25 @@ export function CommandsSettingsPage() {
       <PageHead
         eyebrow="AGENT / COMMANDS"
         title="命令"
-        description="CLI 命令目录与当前键盘映射。命令只做说明；设置页不会执行 shell。"
+        description="查询本地研究命令、适用权限和当前快捷键。"
       />
-      <div className="settings-two-col">
-        <Card title="键盘命令" description="来自 Preferences.shortcuts；在快捷键页录制。">
+      <Card title="CLI 目录" description="命令在本地终端执行。">
+        <div className="settings-toolbar">
+          <label className="settings-search">
+            <Icon name="search" size={13} />
+            <input value={query} onChange={(event) => setQuery(event.target.value)}
+              aria-label="搜索命令、语法或安全级别" placeholder="搜索命令、语法或安全级别" />
+          </label>
+          <SourcePill source={result?.source ?? null} labels={{ runtime: "运行服务目录", snapshot: "发布快照" }}
+            emptyLabel={loading ? "正在读取目录" : "目录未取得"} />
+          <button type="button" className="settings-btn" onClick={reload} disabled={loading}>重新读取</button>
+        </div>
+        <details className="settings-command-help">
+          <summary>快捷键与命令权限</summary>
+          <div className="settings-boundary">
+            <Icon name="shield" size={14} />
+            <span>本地写入会修改文件。联网命令需显式开启网络，人工门按本地 CLI 的签核要求执行。</span>
+          </div>
           <div className="command-list">
             {SHORTCUT_ACTIONS.map((action) => (
               <div className="command-row" key={action.id}>
@@ -431,29 +456,9 @@ export function CommandsSettingsPage() {
               </div>
             ))}
           </div>
-        </Card>
-        <Card title="执行边界" description="目录不是执行器。">
-          <div className="settings-boundary">
-            <Icon name="shield" size={14} />
-            <span>只读命令可直接运行；本地写入会改变文件；显式联网需要单独开关；`run claim` 与 `closure sign` 永远需要人签。设置页不提供签核按钮。</span>
-          </div>
-          <div className="settings-kv-list">
-            <div><span>runtime</span><b>{runtimeBaseLabel()}</b></div>
-            <div><span>命令来源</span><b>{result ? (result.source === "runtime" ? "runtime API" : "STATIC snapshot") : "—"}</b></div>
-          </div>
-        </Card>
-      </div>
-      <Card title="CLI 目录" description="与仓库 CLI 同步的描述性目录。">
-        <div className="settings-toolbar">
-          <label className="settings-search">
-            <Icon name="search" size={13} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索命令、语法或安全级别" />
-          </label>
-          <SourceBadge source={result?.source ?? null} />
-          <button type="button" className="settings-btn" onClick={reload}>重新读取</button>
-        </div>
+        </details>
         {loading && <p className="settings-empty">读取命令目录…</p>}
-        {error && <p className="settings-empty">读取失败：{error}</p>}
+        {error && <p className="settings-empty">{describeRuntimeError(error)}</p>}
         {groups.map(([group, items]) => (
           <div className="command-group" key={group}>
             <div className="settings-group-label">{group}</div>
@@ -476,125 +481,75 @@ export function CommandsSettingsPage() {
 }
 
 export function RuntimeSettingsPage() {
+  const origin = useWorkspaceStore((state) => state.ui.settingsOrigin);
+  const actions = useWorkspaceStore((state) => state.actions);
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [run, setRun] = useState<RunJob | null>(null);
-  const [artifacts, setArtifacts] = useState<RunArtifact[]>([]);
-  const [runBusy, setRunBusy] = useState(false);
-  const [runError, setRunError] = useState("");
+  const [loading, setLoading] = useState(runtimeAvailable);
+  const [reload, setReload] = useState(0);
+  const [selectedJob, setSelectedJob] = useState("");
+  const [artifactView, setArtifactView] = useState<{
+    jobId: string; artifacts: RunArtifact[]; busy: boolean; error: string;
+  } | null>(null);
   const [recentRuns, setRecentRuns] = useState<RunJob[]>([]);
   const [recentError, setRecentError] = useState("");
   const [signers, setSigners] = useState<SignerSnapshot | null>(null);
+  const [signerError, setSignerError] = useState("");
+  const run = recentRuns.find((job) => job.job_id === selectedJob);
+  const currentArtifacts = artifactView?.jobId === run?.job_id ? artifactView : null;
 
-  const refreshRecent = () => {
-    loadRuns(8)
-      .then((jobs) => {
-        setRecentRuns(jobs);
-        setRecentError("");
+  useEffect(() => {
+    if (!runtimeAvailable) return;
+    let cancelled = false;
+    setLoading(true);
+    Promise.allSettled([probeRuntime(), loadRuns(8), loadSigners()]).then(([connection, jobs, identities]) => {
+      if (cancelled) return;
+      setHealth(connection.status === "fulfilled" ? connection.value : null);
+      setRecentRuns(jobs.status === "fulfilled" ? jobs.value : []);
+      setRecentError(jobs.status === "rejected" ? describeRuntimeError(jobs.reason, "运行记录读取失败") : "");
+      setSigners(identities.status === "fulfilled" ? identities.value : null);
+      setSignerError(identities.status === "rejected" ? describeRuntimeError(identities.reason, "签署身份读取失败") : "");
+      setLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [reload]);
+
+  useEffect(() => {
+    if (!run || !["completed", "failed"].includes(run.status)) {
+      setArtifactView(null);
+      return;
+    }
+    let cancelled = false;
+    const jobId = run.job_id;
+    setArtifactView({ jobId, artifacts: [], busy: true, error: "" });
+    loadRunArtifacts(run.job_id)
+      .then((artifacts) => {
+        if (!cancelled) setArtifactView({ jobId, artifacts, busy: false, error: "" });
       })
       .catch((error: unknown) => {
-        setRecentRuns([]);
-        setRecentError(error instanceof Error ? error.message : String(error));
+        if (!cancelled) setArtifactView({ jobId, artifacts: [], busy: false, error: describeRuntimeError(error, "产物读取失败") });
       });
-  };
-
-  useEffect(refreshRecent, []);
-  useEffect(() => {
-    if (run?.status === "completed" || run?.status === "failed") refreshRecent();
-  }, [run?.status]);
-
-  useEffect(() => {
-    if (!run || run.status === "completed" || run.status === "failed") return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      getRun(run.job_id)
-        .then((next) => {
-          if (cancelled) return;
-          setRun(next);
-          if (next.status === "completed" || next.status === "failed") setRunBusy(false);
-        })
-        .catch((error: unknown) => {
-          if (cancelled) return;
-          setRunError(error instanceof Error ? error.message : String(error));
-          setRunBusy(false);
-        });
-    }, 1000);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
   }, [run]);
-
-  useEffect(() => {
-    if (!run || run.status !== "completed") return;
-    let cancelled = false;
-    loadRunArtifacts(run.job_id)
-      .then((nextArtifacts) => {
-        if (!cancelled) setArtifacts(nextArtifacts);
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setRunError(error instanceof Error ? error.message : String(error));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [run?.job_id, run?.status]);
-
-  const startRun = () => {
-    setRunBusy(true);
-    setRunError("");
-    setArtifacts([]);
-    createRun({
-      topic: "ChemLab reaction conversion baseline",
-      language: "en",
-      venue_type: "en_conference",
-      max_sources: 4,
-      real_corpus: true,
-      run_dataset: "chemlab",
-      run_seeds: 3
-    })
-      .then(setRun)
-      .catch((error: unknown) => {
-        setRunError(error instanceof Error ? error.message : String(error));
-        setRunBusy(false);
-      });
-  };
-
-  const probe = () => {
-    setLoading(true);
-    probeRuntime()
-      .then((snapshot) => {
-        setHealth(snapshot);
-      })
-      .catch(() => {
-        setHealth(null);
-      })
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(probe, []);
-  useEffect(() => {
-    loadSigners()
-      .then(setSigners)
-      .catch(() => setSigners(null));
-  }, []);
 
   return (
     <div className="settings-section-body">
       <PageHead
         eyebrow="SYSTEM / RUNTIME"
         title="执行环境"
-        description="本地 FastAPI runtime 的真实状态。它只执行 pipeline、SSE、产物与只读 RSI；没有 claim/sign 端点。"
+        description="查看本地运行服务、签署身份和最近运行。研究任务从会话发起。"
       />
       <Card title="连接状态" description={`API base：${runtimeBaseLabel()}`}>
         <div className="settings-toolbar">
-          <span className="settings-state" data-state={health ? "ok" : "offline"}>
-            {loading ? "探测中…" : health ? "CONNECTED" : "OFFLINE"}
+          <span className="settings-state" role="status" data-state={!loading && health?.status === "ok" ? "ok" : "offline"}>
+            {!runtimeAvailable ? "静态演示" : loading ? "正在检测…" : health?.status === "ok" ? "运行服务已连接" : "未连接运行服务"}
           </span>
-          <button type="button" className="settings-btn" onClick={probe} disabled={loading}>重新探测</button>
-          <a className="settings-btn" href={siteHref("live/")} target="_blank" rel="noopener noreferrer">
-            运行控制台 <Icon name="external" size={11} />
-          </a>
+          {runtimeAvailable && <button type="button" className="settings-btn" onClick={() => setReload((tick) => tick + 1)} disabled={loading}>重新检测</button>}
+          <button type="button" className="settings-btn" onClick={() => {
+            actions.closeSettings();
+            if (origin.kind === "task") actions.setContextTab("run");
+          }}>{origin.kind === "task" ? "返回当前任务的运行面板" : "返回工作台首页"}</button>
         </div>
         {health ? (
           <div className="settings-kv-list">
@@ -610,14 +565,22 @@ export function RuntimeSettingsPage() {
             <div><span>model store</span><b>{health.model_store ?? "—"}</b></div>
           </div>
         ) : (
-          <div className="settings-boundary">
-            <Icon name="shield" size={14} />
-            <span>{loading ? "正在连接本地 runtime…" : "未连接本地 runtime。启动：python -m research_agent.runtime --port 8787"}</span>
-          </div>
+            <div className="settings-boundary">
+              <Icon name="shield" size={14} />
+              <span>
+                {__STATIC_ONLY__
+                  ? "静态演示构建：runtime 在构建时已禁用，浏览器不会发起本地连接。真实运行 / 队列 / 签核请在本地 CLI 工作台查看。"
+                  : loading
+                    ? "正在连接本地 runtime…"
+                    : "未连接本地 runtime。启动：python -m research_agent.runtime --port 8787"}
+              </span>
+            </div>
         )}
       </Card>
-      <Card title="Signer 身份" description="本地 HMAC signer；runtime 只读，创建与签核只在 CLI。">
-        {signers?.count ? (
+      {runtimeAvailable && <Card title="签署身份" description="这里可查看已登记的身份。创建身份和签署由作者在终端完成。">
+        {loading ? <p className="settings-empty">正在读取签署身份…</p> : signerError ? (
+          <p className="storage-warning" role="alert">{signerError}</p>
+        ) : signers?.count ? (
           <>
             <div className="settings-kv-list">
               {signers.signers.map((signer) => (
@@ -634,7 +597,7 @@ export function RuntimeSettingsPage() {
             还没有本地 signer。终端运行：<code>python -m research_agent signer create --name "PI"</code>
           </p>
         )}
-      </Card>
+      </Card>}
       {health?.research_mode === "production" && !health.production_ready && (
         <Card title="生产模式被阻断" description="production 不允许规则模板静默兜底；必须先完成模型接线、绑定与 key 配置。">
           <div className="settings-boundary">
@@ -643,48 +606,12 @@ export function RuntimeSettingsPage() {
           </div>
         </Card>
       )}
-      {!__STATIC_ONLY__ && <Card title="本地任务 API · 集成测试" description="固定 ChemLab 协议验证；当前任务的真实运行在右侧 RUN 面板。">
-        <div className="settings-toolbar">
-          <button type="button" className="settings-btn primary" onClick={startRun} disabled={runBusy}>
-            <Icon name="play" size={12} />{runBusy ? "运行中…" : "运行 ChemLab 集成测试"}
-          </button>
-          <span className={`settings-source${run ? " is-live" : ""}`}>{run ? run.status : "idle"}</span>
-          {run && <code className="settings-code">{run.job_id}</code>}
-        </div>
-        {runError && <p className="storage-warning">{runError}</p>}
-        {run && (
-          <div className="settings-kv-list">
-            <div><span>job</span><b>{run.job_id}</b></div>
-            <div><span>status</span><b>{run.status}</b></div>
-            <div><span>fixture</span><b>{run.result?.fixture_mode ? "fixture" : run.result ? "real corpus / local run" : "—"}</b></div>
-            <div><span>events</span><b>{run.events_count}</b></div>
-            <div><span>run</span><b>{run.result?.run_id ?? "—"}</b></div>
-          </div>
-        )}
-        {run?.result?.warnings?.length ? (
-          <div className="settings-boundary">
-            <Icon name="alert" size={14} />
-            <span>{run.result.warnings.join(" · ")}</span>
-          </div>
-        ) : null}
-        {artifacts.length > 0 && (
-          <div className="settings-link-grid">
-            {artifacts.map((artifact) => (
-              <a key={artifact.path} href={runtimeUrl(artifact.url)} target="_blank" rel="noopener noreferrer">
-                <Icon name="download" size={14} />
-                <span><b>{artifact.path}</b><small>{artifact.kind} · {Math.round(artifact.size / 1024)} KB</small></span>
-                <Icon name="external" size={11} />
-              </a>
-            ))}
-          </div>
-        )}
-      </Card>}
-      {!__STATIC_ONLY__ && (
-        <Card title={`最近运行 · ${recentRuns.length}`} description="来自 /api/runs 的持久化记录；重启 runtime 后仍可读取状态与产物。">
-          {recentError ? (
+      {runtimeAvailable && (
+        <Card title="最近运行" description="查看运行服务保存的任务、停点和产物。">
+          {loading ? <p className="settings-empty">正在读取运行记录…</p> : recentError ? (
             <div className="settings-boundary">
               <Icon name="alert" size={14} />
-              <span>runtime 未连接：{recentError}</span>
+              <span role="alert">{recentError}</span>
             </div>
           ) : recentRuns.length ? (
             <div className="settings-kv-list">
@@ -695,12 +622,10 @@ export function RuntimeSettingsPage() {
                   <button
                     type="button"
                     className="settings-btn"
-                    onClick={() => {
-                      setRun(job);
-                      setArtifacts([]);
-                    }}
+                    aria-pressed={job.job_id === selectedJob}
+                    onClick={() => setSelectedJob(job.job_id === selectedJob ? "" : job.job_id)}
                   >
-                    查看
+                    {job.job_id === selectedJob ? "收起详情" : "查看详情"}
                   </button>
                 </div>
               ))}
@@ -708,12 +633,34 @@ export function RuntimeSettingsPage() {
           ) : (
             <p className="settings-note">还没有持久化运行记录。</p>
           )}
+          {!loading && run && <section className="settings-section-body" aria-label="运行详情">
+            <div className="settings-kv-list">
+              <div><span>任务</span><b>{run.request.topic}</b></div>
+              <div><span>运行编号</span><b>{run.job_id}</b></div>
+              <div><span>运行状态</span><b>{run.status}</b></div>
+              <div><span>研究停点</span><b>{run.result?.stopped_at ?? "尚未记录"}</b></div>
+              {typeof run.result?.fixture_mode === "boolean" && <div><span>固定样本</span><b>{run.result.fixture_mode ? "是" : "否"}</b></div>}
+            </div>
+            {(run.error || run.result?.error || run.result?.failure?.suggested_action) && <p className="storage-warning" role="alert">
+              {[run.error || run.result?.error, run.result?.failure?.suggested_action].filter(Boolean).join(" · ")}
+            </p>}
+            {run.result?.warnings?.length ? <p className="settings-note">{run.result.warnings.join(" · ")}</p> : null}
+            {currentArtifacts?.error && <p className="storage-warning" role="alert">{currentArtifacts.error}</p>}
+            {currentArtifacts?.busy && <p role="status">正在读取产物…</p>}
+            {currentArtifacts && currentArtifacts.artifacts.length > 0 && <div className="settings-link-grid">
+              {currentArtifacts.artifacts.map((artifact) => <a key={artifact.path} href={runtimeUrl(artifact.url)} target="_blank" rel="noopener noreferrer">
+                <Icon name="download" size={14} />
+                <span><b>{artifact.path}</b><small>{artifact.kind} · {Math.round(artifact.size / 1024)} KB</small></span>
+                <Icon name="external" size={11} />
+              </a>)}
+            </div>}
+          </section>}
         </Card>
       )}
       <div className="settings-two-col">
         <Card title="启动本地 runtime" description="默认只绑定 127.0.0.1。">
           <pre className="settings-code">python -m research_agent.runtime --port 8787</pre>
-          <p className="settings-note">Vite 开发服务器会把 <code>/api</code> 代理到 8787；静态站点需要同源反代或显式 <code>VITE_RUNTIME_URL</code>。</p>
+          <p className="settings-note">本地 Vite 工作台默认将 <code>/api</code> 代理到 8787。公开静态演示使用固定快照。</p>
         </Card>
         <Card title="能力边界" description="不把 runtime 当成云后端。">
           <div className="settings-boundary">
@@ -733,26 +680,36 @@ export function ArchiveSettingsPage() {
   const actions = useWorkspaceStore((state) => state.actions);
   const [remote, setRemote] = useState<RuntimeArchiveSnapshot | null>(null);
   const [remoteError, setRemoteError] = useState("");
+  const [loading, setLoading] = useState(runtimeAvailable);
+  const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
 
   const archived = tasks.filter((task) => archivedTaskIds.includes(task.id));
   const active = tasks
     .filter((task) => !archivedTaskIds.includes(task.id))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-  const loadRemote = () => {
-    loadRuntimeArchive()
+  useEffect(() => {
+    if (!runtimeAvailable) return;
+    let cancelled = false;
+    setLoading(true);
+    setRemoteError("");
+    void loadRuntimeArchive()
       .then((snapshot) => {
+        if (cancelled) return;
         setRemote(snapshot);
-        setRemoteError("");
       })
       .catch((error: unknown) => {
+        if (cancelled) return;
         setRemote(null);
-        setRemoteError(String(error));
+        setRemoteError(describeRuntimeError(error, "读取运行服务归档失败"));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
-  };
-
-  useEffect(loadRemote, []);
+    return () => { cancelled = true; };
+  }, [refresh]);
 
   const download = (taskId: string) => {
     const task = tasks.find((item) => item.id === taskId);
@@ -777,21 +734,31 @@ export function ArchiveSettingsPage() {
         note: `archived from workspace · ${task.workspaceId}`,
         payload: task as unknown as Record<string, unknown>
       });
-      loadRemote();
-      actions.notify(`已归档到 runtime：${task.name}`);
-    } catch {
-      actions.notify("runtime 未连接；任务仍保留在本地归档");
+      setRefresh((value) => value + 1);
+      actions.notify(`已将「${task.name}」的快照保存到运行服务`);
+    } catch (error) {
+      actions.notify(describeRuntimeError(error, "快照未同步，本地归档仍保留"));
     } finally {
       setBusy("");
     }
   };
 
-  const removeRemote = async (id: string) => {
+  const removeRemote = async () => {
+    if (!pendingDelete || busy) return;
+    const { id, title } = pendingDelete;
+    setPendingDelete(null);
+    setBusy(id);
     try {
       await deleteRuntimeArchive(id);
-      loadRemote();
-    } catch {
-      actions.notify("删除 runtime 归档失败；请检查连接");
+      setRemote((current) => current
+        ? { ...current, items: current.items.filter((item) => item.id !== id), count: Math.max(0, current.count - 1) }
+        : current);
+      actions.notify(`已删除运行服务中的「${title}」快照`);
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      actions.notify(describeRuntimeError(error, "删除服务端快照失败"));
+    } finally {
+      setBusy("");
     }
   };
 
@@ -800,7 +767,7 @@ export function ArchiveSettingsPage() {
       <PageHead
         eyebrow="DATA / ARCHIVE"
         title="归档管理"
-        description="本地归档只隐藏任务并保留 JSON；runtime 归档保存任务快照。两者都不改 claim、EA、门禁或签署状态。"
+        description="本地归档可以恢复到会话列表。运行服务归档单独保存任务快照。"
       />
       <Card title="可归档任务" description="归档会从任务列表隐藏；可在下方本地归档中恢复。">
         <div className="archive-list">
@@ -831,9 +798,14 @@ export function ArchiveSettingsPage() {
                   <div className="archive-actions">
                     <button type="button" className="settings-btn" onClick={() => actions.restoreTask(task.id)}>恢复</button>
                     <button type="button" className="settings-btn" onClick={() => download(task.id)}>下载</button>
-                    <button type="button" className="settings-btn" onClick={() => sync(task.id)} disabled={busy === task.id}>
-                      {busy === task.id ? "归档中…" : "归档到 runtime"}
-                    </button>
+                    {runtimeAvailable && <button
+                      type="button"
+                      className="settings-btn"
+                      onClick={() => void sync(task.id)}
+                      disabled={Boolean(busy) || loading || !remote}
+                    >
+                      {busy === task.id ? "同步中…" : "归档到运行服务"}
+                    </button>}
                   </div>
                 </div>
               ))}
@@ -842,8 +814,15 @@ export function ArchiveSettingsPage() {
             <p className="settings-empty">还没有本地归档。上方列表可以归档一个任务。</p>
           )}
         </Card>
-        <Card title={`Runtime 归档 · ${remote?.count ?? 0}`} description="任务 JSON 快照；拒绝 secret 字段。">
-          {remote ? (
+        <Card title={remote ? `运行服务归档 · ${remote.count}` : "运行服务归档"} description="每条记录保存一个任务的 JSON 快照。">
+          {runtimeAvailable && <div className="settings-actions">
+            <button type="button" className="settings-btn" onClick={() => setRefresh((value) => value + 1)} disabled={loading || Boolean(busy)}>
+              刷新服务端归档
+            </button>
+          </div>}
+          {loading ? <p className="settings-empty" role="status">正在读取运行服务归档…</p>
+            : remoteError ? <p className="settings-empty" role="alert">{remoteError}</p>
+            : remote ? (
             remote.items.length ? (
               <div className="archive-list">
                 {remote.items.map((item) => (
@@ -853,23 +832,32 @@ export function ArchiveSettingsPage() {
                       <small>{item.task_id} · {item.bytes} bytes · {shortTime(item.created_at)}</small>
                       {item.note && <small>{item.note}</small>}
                     </div>
-                    <button type="button" className="icon-button" onClick={() => removeRemote(item.id)} aria-label="删除 runtime 归档">
+                    <button type="button" className="icon-button" onClick={() => setPendingDelete(item)}
+                      disabled={Boolean(busy)} aria-label={`删除运行服务归档 ${item.title}`}>
                       <Icon name="trash" size={12} />
                     </button>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="settings-empty">runtime 归档为空。</p>
+              <p className="settings-empty">运行服务还没有归档快照。</p>
             )
           ) : (
             <div className="settings-boundary">
               <Icon name="shield" size={14} />
-              <span>未连接本地 runtime。{remoteError && ` ${remoteError}`}</span>
+              <span>连接本地工作台的运行服务后，可查看服务端归档。</span>
             </div>
           )}
         </Card>
       </div>
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="删除运行服务中的归档？"
+        body={pendingDelete ? `将删除「${pendingDelete.title}」的服务端快照。本地会话及其归档记录会保留。` : ""}
+        confirmLabel="删除快照"
+        onConfirm={() => void removeRemote()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }

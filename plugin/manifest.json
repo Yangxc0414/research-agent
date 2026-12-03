@@ -28,7 +28,7 @@
       "import": "python -m research_agent handoff import --outbox <dir>"
     }
   },
-  "tools": 46,
+  "tools": 55,
   "tool_names": [
     "research_project_init",
     "research_bootstrap",
@@ -63,6 +63,11 @@
     "research_closure_status",
     "research_evolution_status",
     "research_lineage_status",
+    "research_kernel_audit",
+    "research_evidence_graph",
+    "research_blueprint",
+    "research_security_plan",
+    "research_security_validate_evidence",
     "research_support_panel",
     "research_support_items",
     "research_support_verdicts",
@@ -75,9 +80,13 @@
     "research_skill_packs",
     "research_mandate_status",
     "research_number_provenance",
-    "research_study_baseline"
+    "research_study_baseline",
+    "research_frontier_search",
+    "research_frontier_plan",
+    "research_frontier_fetch",
+    "research_frontier_distill"
   ],
-  "cli_commands": 219,
+  "cli_commands": 257,
   "prompts": [
     "start-research",
     "review-draft",

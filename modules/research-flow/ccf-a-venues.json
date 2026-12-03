@@ -1,0 +1,25 @@
+{
+  "coverage": "selected venues in artificial intelligence and software engineering",
+  "sources": {
+    "ai": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+    "se": "https://www.ccf.org.cn/Academic_Evaluation/TCSE_SS_PDL/"
+  },
+  "venues": [
+    {"kind":"journal-article","source":"ai","name":"Artificial Intelligence"},
+    {"kind":"journal-article","source":"ai","name":"IEEE Transactions on Pattern Analysis and Machine Intelligence"},
+    {"kind":"journal-article","source":"ai","name":"International Journal of Computer Vision"},
+    {"kind":"journal-article","source":"ai","name":"Journal of Machine Learning Research"},
+    {"kind":"journal-article","source":"se","name":"IEEE Transactions on Software Engineering"},
+    {"kind":"journal-article","source":"se","name":"ACM Transactions on Software Engineering and Methodology"},
+    {"kind":"proceedings-article","source":"ai","name":"AAAI Conference on Artificial Intelligence","aliases":["AAAI"]},
+    {"kind":"proceedings-article","source":"ai","name":"Conference on Neural Information Processing Systems","aliases":["NeurIPS","NIPS"]},
+    {"kind":"proceedings-article","source":"ai","name":"Annual Meeting of the Association for Computational Linguistics","aliases":["ACL"]},
+    {"kind":"proceedings-article","source":"ai","name":"Conference on Computer Vision and Pattern Recognition","aliases":["CVPR","IEEE/CVF Conference on Computer Vision and Pattern Recognition"]},
+    {"kind":"proceedings-article","source":"ai","name":"International Conference on Computer Vision","aliases":["ICCV","IEEE/CVF International Conference on Computer Vision"]},
+    {"kind":"proceedings-article","source":"ai","name":"International Conference on Machine Learning","aliases":["ICML"]},
+    {"kind":"proceedings-article","source":"ai","name":"International Joint Conference on Artificial Intelligence","aliases":["IJCAI"]},
+    {"kind":"proceedings-article","source":"se","name":"International Conference on Software Engineering","aliases":["ICSE","IEEE/ACM International Conference on Software Engineering"]},
+    {"kind":"proceedings-article","source":"se","name":"International Conference on Automated Software Engineering","aliases":["ASE","IEEE/ACM International Conference on Automated Software Engineering"]},
+    {"kind":"proceedings-article","source":"se","name":"ACM International Conference on the Foundations of Software Engineering","aliases":["FSE","ESEC/FSE","Foundations of Software Engineering"]}
+  ]
+}

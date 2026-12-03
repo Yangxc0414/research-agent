@@ -2,7 +2,7 @@
 id: literature
 name: 文献调研
 stage: S1
-version: 0.12.0
+version: 0.17.2
 status: pilot
 owner: research-agent
 inputs:
@@ -24,6 +24,7 @@ outputs:
   - SourceManifest
   - DownloadedPDF
   - ConferenceCorpus
+  - HarvestReceipt
   - SynthesisMatrix
 tools:
   - retriever.search
@@ -32,7 +33,9 @@ tools:
   - retriever.local_pdf
   - retriever.arxiv_fetch
   - retriever.arxiv_conference
+  - query.expand
   - literature.fetch
+  - literature.harvest
   - literature.conference_fetch
   - literature.synthesis
   - model.glm-5.3-flash
@@ -50,6 +53,8 @@ invariants:
   - arXiv fetch 只在用户显式 opt-in 时联网；只下载 arXiv 公开 PDF，不绕过付费墙；记录 arXiv id/URL/SHA256/license-note；下载后仍走 local PDF 解析与 Q0
   - arXiv fetch 不把摘要当全文；下载失败/非 PDF/超限必须显式报错或记 skipped，不静默伪造来源
   - 顶会 fetch 只下载 arXiv 公开 PDF；venue 来自 arXiv comment，未独立核验；过滤 workshop/symposium/preprint/findings 与非 agent 标题；不是完整 proceedings 抓取
+  - 查询扩展只做确定性同义词/短语改写（数据化词表），不联网、不调模型；只扩展检索串，不改 question/Claim/证据边界；展开串必须显式列出，用户可禁用
+  - 一键 harvest 只在显式 opt-in 时联网，按「扩展查询 → arXiv 检索 → 候选去重/预筛 → 下载公开 PDF → local PDF 解析 → S1 span」顺序编排；下载的 PDF 必须经 LocalDocumentRetriever 解析才成为 Span，摘要与候选标题始终 clue-only；harvest 不创建 Claim/EA/gate，不绕过 Q0；扩写词表、每路命中、下载与 skipped 必须在回执里可核对
   - 综合矩阵每个主题至少覆盖 2 篇不同来源；未使用来源必须显式列出；不得把单篇结论写成领域共识
   - GLM-5.3-Flash 仅生成检索子查询：key 走环境变量，无 key/调用失败回退规则模板；输出只是查询串，不创建 Claim、不改证据边界
   - 覆盖不足必须显式进入 gap / brief.saturation；不能用摘要-only 或重复来源伪造“足够覆盖”
@@ -66,7 +71,11 @@ invariants:
 
 S1 输入 question → 输出 SourceHit/Span/CoverageReceipt/Gap/LiteratureBrief；fixtures 显式 fixture:true。S1b：synthesize_literature（模型驱动，需 DEEPSEEK_API_KEY 或注入 model port，产出 literature-synthesis-0.1）；synthesize_sources_deterministic（确定性词法共现，schema literature-synthesis-deterministic-0.1，每主题≥2 全文来源、span 级 evidence、stance 恒为 mixed、无全文 span 的来源进 excluded_sources 并 warning）。两者都只投影，不创建 Claim/EA/gate；主题不是语义综合，模型路径才是质量路径。
 
+- 可选 `method_context`：pipeline 注入阶段×方法的任务、证据/推论约束与 `context_sha256`；query planner 输入、`QueryPlan.filters.method_context` 与 warnings 保留绑定。它只约束检索计划，不把摘要升级为 Span，不改变 Q0。
+
 **候选论文发现（信息源层）**：`research_agent/adapters/paper_discovery.py` 汇聚三路信号 —— arXiv 关键词搜索（复用 `ArxivFetcher`）、Hugging Face Daily Papers、HF Trending（同一 `/api/daily_papers` 端点的 `sort=publishedAt` 与 `sort=trending`）。输出统一的候选清单，按归一化的 arXiv id 去重，并记录每路命中数与去重数。该层**只解决信息源**：每条候选恒标 `clue_only=true` / `span_eligible=false`，摘要与标题是线索不是证据，绝不生成 span、SourceHit、Claim/EA/gate，也不改变 Q0 判定。`allow_network` 默认 false，未授权时必须返回 `blocked` 而不是空清单或假装抓到；端点形态以 HF 官方文档为准，本环境未实测联网的部分必须如实标注。报告必须附「下载全文 → `literature run --source local --corpus-dir` 解析成 span」的可照抄后续链路，不得把「抓到多少篇」写成「证据够多少篇」。
+
+**一键 arXiv 证据链（harvest）**：`research_agent/arxiv_harvest.py` 编排「查询扩展 → arXiv 检索 → 候选去重 → 公开 PDF 下载 → local PDF 解析 → S1 span」，把过去必须手工三步（`literature discover` / `fetch` / `run --source local`）串成一步。查询扩展由 `research_agent/query_expansion.py` 用数据化词表（`modules/literature/query_synonyms.json`）做确定性同义词/短语改写，默认开启、可 `--no-expand` 关闭；它只产检索串与展开日志，不改 question、不产 span/Claim。harvest 输出 `HarvestReceipt`（schema `literature-harvest-0.1`）：原问题、展开后的查询串、每路候选数、下载数、skipped（带 reason）、`LiteratureResult` 的 span 与 evidence_breadth、以及 `fixture_mode=false` 与 boundary 声明。边界：`--allow-network` 显式 opt-in（未授权返回 blocked 且零请求，不得空清单冒充）；只下载 arXiv 公开 PDF，不绕过付费墙；下载必须经 local PDF 解析才成为 Span，摘要/标题恒 clue-only；不创建 Claim/EA/gate、不改 Q0、不把"抓到 N 篇"写成"证据够 N 篇"。该能力只编排既有 adapter，不复制其业务逻辑。
 
 **Stage1 候选预筛与评分（低成本过滤层）**：`research_agent/prescreen.py` 位于信息源层与证据层之间，对 `paper_discovery` 的 clue-only 候选做确定性两阶段处理：Stage1 按结构完整性与「标题 + 可选摘要」的 query 词法命中做硬过滤，每条拒绝必须带可核对的 `reason`（`missing_title` / `no_query_term` / `excluded_term`）；Stage2 用可解释的多信号加权分**只做排序**，不改变 kept 集合。摘要是**过滤输入**：由调用方以独立 `abstracts` 映射传入，只在内存里参与词法匹配，预筛输出**不得回显摘要文本**、不得落盘、不得生成 span / SourceHit / Claim / EA / gate。分数恒标 `ranking_signal_only=true`，不得充当 novelty / 研究质量 / 门禁判据（`innovation_review` 的模型 1–10 自评分在 `single_author` 下不是独立证据，不能作为先例）。预筛不联网、不用模型、不改 Q0、不改 S1 默认行为；报告给出 before→after 压缩比与 `next_commands`（下载全文 → `--source local` 解析）。被预筛保留仍只是**更值得下载**，不是「已具备证据资格」。
 
@@ -77,9 +86,11 @@ S1 必须在 `LiteratureResult.warnings` 中输出一条结构化的证据广度
 
 - `research_agent/literature_synthesis.py`：多篇来源 → 主题×来源矩阵；模型提议主题，确定性校验每主题 ≥2 篇、引用真实来源、附证据 span；未使用来源显式记录；CLI `literature synthesize`、MCP `research_literature_synthesis`；
 
+- `research_agent/query_expansion.py` + `modules/literature/query_synonyms.json`：确定性查询扩展，词表数据化（同义词组 + 短语模板），无网络/无模型；`expand_query(question, max_variants=...)` 返回展开串与逐条展开日志；未知领域原样保留、不臆造术语；
+- `research_agent/arxiv_harvest.py`：`harvest(...)` 编排扩展→检索→去重→下载→解析→span 的一步链；复用 `ArxivFetcher.search/download`、`LocalDocumentRetriever`、`LiteratureAgent`；`allow_network` 默认 false；输出 `HarvestReceipt`；CLI `literature harvest`、HTTP `POST /api/literature/harvest`；前端 `/harvest` 命令接同一入口；
 - `research_agent/adapters/arxiv_fetcher.py`：arXiv Atom API 搜索 + PDF 下载；用户显式 `--allow-network`；记录 `inputs/arxiv-sources.json`、PDF SHA256、arXiv URL 与 license note；不绕过付费墙；下载后使用 local PDF 解析；
 - CLI `literature fetch`；MCP `research_literature_fetch`；只负责获取来源，不生成 span/claim；
-- `research_agent/adapters/conference_fetcher.py`：按 venue/year 查询 arXiv comment，过滤 workshop/symposium/preprint/findings/非 agent 标题后下载公开 PDF；写 `inputs/conference-corpus.json|md` 与逐文件 SHA-256；CLI `conference fetch`、MCP `research_conference_fetch`；下载后仍须 `source=local` 解析成 span；
+- `research_agent/adapters/conference_fetcher.py`：按 venue/year 查询 arXiv comment，过滤 workshop/symposium/preprint/findings/非 agent 标题后下载公开 PDF；写 `inputs/conference-corpus.json|md` 与逐文件 SHA-256；CLI `conference fetch`、MCP `research_conference_fetch`；下载后仍须 `source=local` 解析成 span；领域词表数据化：`fetch_top_conference_corpus(..., topic_profile=...)` 接受可选四键 profile（topic_query/title_terms/topic_terms/strong_terms），缺省=原硬编码 LLM-agent 词表（默认行为逐字节不变），`resolve_topic_profile` 对未知键/空词表 fail-closed（design/192 增量 1，服务 signal-distill 开放领域采集）；
 
 - `research_agent/modules/literature.py`：`LiteratureAgent`（可选 `query_planner`：给定 question 返回子查询列表，模型失败回退规则模板）；可选 `followup_plan` 在剩余预算内做一次 gap 驱动补检索并写 QueryPlan.followup_*；
 - `research_agent/modules/literature.py`：`LiteratureAgent`（可选 `query_planner`：给定 question 返回子查询列表，模型失败回退规则模板）；
@@ -114,6 +125,13 @@ S1 必须在 `LiteratureResult.warnings` 中输出一条结构化的证据广度
 
 ## Changelog
 
+- 2026-11-30 · v0.17.2 · status=pilot · arXiv 查询构造修正（检索质量根因）。用户实测「找热点/检索不管用」：`all:` 前缀在 arXiv 只绑定紧随的一个词，`all:web application firewall security assessment` 实际只把 `web` 限定到全字段，其余词被宽松解析，召回量子物理论文并当作 WAF 命中。新增 `build_all_query()`：每个词独立加 `all:` 并用显式 `AND` 连接，过滤停用词、保留引号短语、最多 8 词；已是字段查询（含 `ti:`/`cat:`/`AND`/`OR`）的串原样返回，`search_query` 的高级用法不受影响。`ArxivFetcher.search()` 与 harvest 均改用该构造；`conference_fetcher` 自建字段查询不受影响。实测同一 WAF 问题由「SOAP/浏览器扩展」变为「Rethinking WAF / ADL-WAF / GAF / WAF-A-MoLE」。边界不变：仍只检索公开 arXiv、仍未授权时零请求、仍不产 span/Claim。
+- 2026-11-30 · v0.17.1 · status=pilot · harvest 检索排序修正为「相关优先 + 热点优先」。用户实测反馈「找热点效果不好」：v0.17.0 的 harvest 复用 `ArxivFetcher.search()`（内部 `sort_by=relevance`），把 2013 年老论文排到 2025 新论文之前，下载预算被老论文占满。改为调用 `search_query(..., sort_by=submittedDate, sortOrder=descending)` 取最新候选，候选保留 `published`/`year`；再按复合键 `(标题命中查询词, 年份)` 降序排序——相关论文优先、组内最新优先，避免纯时间排序把离题最新论文（如量子传感器）挤进下载预算。相关性词表由 `prescreen.query_terms` 从**原问题**确定性提取（展开变体只用于 arXiv 召回、不用于相关性打分，避免 `large language model` 拆出的泛词把离题论文误判为相关）；摘要仅在内存参与匹配、不回显不落盘（同 prescreen 边界）；候选附 `matched_terms` 可核对。排序只影响候选顺序与下载选择，不改证据边界：标题/摘要仍 clue-only、下载仍须 local 解析才成 Span、不创建 Claim/EA/gate、不改 Q0。`sort_by` 经 CLI `--sort-by`、HTTP payload 透传（默认 submittedDate，可选 relevance）。新增离线测试断言相关且最新者先下载、离题最新者排末。
+- 2026-11-30 · v0.17.0 · status=pilot · 一键 arXiv 证据链 + 查询扩展。用户反馈「检索要手工从固定地方取数、联网检索/找热点效果不好」：仓库已有 ArxivFetcher/OpenAlex/paper_discovery/conference_fetcher，但 S1 默认仍是 3 条 fixture，且 discover→fetch→run 需手工三步。新增 query_expansion（数据化同义词表，确定性、无网络/模型，只扩展检索串不改证据边界）与 arxiv_harvest（编排扩展→arXiv 搜索→去重→下载公开 PDF→local PDF 解析→S1 span 一步链）；新增 CLI `literature harvest`、runtime `POST /api/literature/harvest` 与前端 `/harvest` 命令。边界：allow_network 显式 opt-in（未授权 blocked 且零请求）、只下载 arXiv 公开 PDF、下载必须经 local 解析才成 Span、摘要/标题恒 clue-only、不创建 Claim/EA/gate、不改 Q0、fixture_mode=false。测试全离线注入 transport，不真实联网。
+- 2026-11-29 · v0.16.0 · status=pilot · conference_fetcher 领域词表数据化：可选 topic_profile 四键（topic_query/title_terms/topic_terms/strong_terms）+ resolve_topic_profile fail-closed 校验；缺省行为逐字节不变（design/192 增量 1：signal-distill 开放领域采集的采集端）。manifest 增 topic_profile 溯源（defaulted 标记）。
+- 2026-11-24 · v0.15.0 · status=pilot · 方法执行上下文：LiteratureRequest.method_context 进入 query planner 输入、QueryPlan.filters 与 warnings；绑定 method/stage/context_sha256，不改变 span-only/Q0 语义。
+- 2026-11-18 · v0.14.0 · status=pilot · 覆盖率饱和改为相对请求：source_target=max(TARGET_SOURCES,max_sources)，请求大于语料时报 partial 并给出 below_requested_sources:x/y；避免小语料被误判为 saturated
+- 2026-11-18 · v0.13.0 · status=pilot · synthesize 支持 --profile 并统一模型解析：先显式 profile，再 literature gateway binding，最后 DEEPSEEK_API_KEY；此前 S1b 在只有网关配置时会直接失败
 - 2026-11-08 · v0.12.0 · status=pilot · Stage1 低成本候选预筛与可解释排序（信息源层与证据层之间）：用户参考「标题与摘要级 Stage1 预筛压缩候选集合，再做候选评分」后复核，现有 conference_fetcher._topic_score 已有标题+摘要词法命中的先例、fixture/local retriever 有检索排序，但没有独立 Stage1 层；上一轮 paper_discovery 故意不存摘要（摘要不能当证据），因此预筛必须用「摘要只作内存过滤输入、输出不回显不落盘」的方式接。新增 research_agent/prescreen.py 纯函数：Stage1 结构完整性 + query 词法命中硬过滤，每条拒绝带可核对 reason；Stage2 可解释多信号加权分只做排序、不改变 kept 集合；报告给压缩比、score_range 与后续下载→--source local 链路。CLI literature prescreen。边界：不联网、不用模型、不改 Q0、不改 S1 默认行为、不生成 span/SourceHit/Claim/EA/gate；分数恒标 ranking_signal_only，不得充当 novelty 或质量判据（innovation_review 的模型 1-10 自评分不是独立证据）。通过预筛只表示更值得下载，不代表具备证据资格。新增 tests/test_prescreen.py 全离线用例。
 - 2026-11-07 · v0.11.0 · status=pilot · 信息源层：多源候选论文发现（clue-only，不产 span）。用户参考「arXiv 关键词 + HF Daily Papers + Trending 抓取候选论文」后复核：现有已有 ArxivFetcher 关键词搜索与 literature fetch 下载、conference_fetcher 按 venue/year 抓 arXiv、OpenAlex 只给摘要；缺的是三路汇聚成统一候选清单并按 arXiv id 去重，且全库无 HF 相关代码。核实 HF 端点事实：Daily Papers 与 Trending 是同一 GET /api/daily_papers 的 sort=publishedAt / sort=trending 两种取值（官方文档），另有 /api/papers/{id} 取结构化元数据；本环境 curl 该端点 6 秒超时，故按文档实现、测试全部离线注入 transport，如实标注未实测联网。新增 adapters/paper_discovery.py 与 CLI literature discover；候选恒标 clue_only=true / span_eligible=false，allow_network 默认 false 且未授权返回 blocked 而非空清单；报告附可照抄的下载与 --source local 解析链路。边界：不生成 span/SourceHit/Claim/EA/gate、不改 Q0、不改 S1 默认行为；「抓到多少篇」不等于「证据够多少篇」。新增 tests/test_paper_discovery.py 全离线用例。
 - 2026-11-06 · v0.10.0 · status=pilot · 证据广度回执（只改披露，不动门禁）：实测默认 fixture 把 max_sources 从 3 调到 50，来源数恒为 3、span 恒为 5、coverage_score 恒为 0.454、saturation 恒为 partial、Q0 恒为 pass；而用本地 7 篇 CC-BY 正文语料配 max_sources=12 可得 7 来源 / 56 span / 1.0 / saturated，Q0 仍是同一个 pass 理由。也就是说 Q0 的输出无法区分 3 篇演练语料与综述级语料，且两层 SPEC 都未规定最小来源数。Contract 新增 evidence_breadth 条款：S1 必须显式声明独立来源/全文/span/覆盖度/saturation/review_grade，未达综述级时附可照抄的扩语料命令。不改 status、不改 q0_decision、不阻断 S2、不写 Claim/EA/gate；Q0 加来源数下限属门禁语义变化，仍需人工确认，本轮未做。新增 tests/test_literature.py 三条用例钉住 3 篇判 no、7 篇判 yes、以及回执不改变 Q0 状态。

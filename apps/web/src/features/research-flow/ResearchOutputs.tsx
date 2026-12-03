@@ -1,0 +1,155 @@
+import type { ReactNode } from "react";
+import { useFlowDraft } from "./drafts";
+import type { StageArtifacts, WorkingPaper } from "../../adapters/researchFlowApi";
+import type { Act } from "./ProblemAndPlan";
+import { splitList, statusLabel } from "./presentation";
+const kindLabels = { overall: "总体效果", diagnostic: "机制诊断", ablation: "消融" };
+
+export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act }: { artifact: StageArtifacts["experiment"]; sessionId: string; disabled: boolean; reviewOnly: boolean; act: Act }) {
+  const { matrix, plan_config: config } = artifact;
+  const key = `${sessionId}:experiment`;
+  const [selected, setSelected] = useFlowDraft(`${key}:selected`, () => matrix.dimensions.filter((row) => row.selected).map((row) => row.id));
+  const [methods, setMethods] = useFlowDraft(`${key}:methods`, config.methods.join(", "));
+  const [datasets, setDatasets] = useFlowDraft(`${key}:datasets`, config.datasets.join(", "));
+  const [metrics, setMetrics] = useFlowDraft(`${key}:metrics`, config.metrics);
+  const [seeds, setSeeds] = useFlowDraft(`${key}:seeds`, config.seeds.join(", "));
+  const [budget, setBudget] = useFlowDraft(`${key}:budget`, config.budget_seconds);
+  const [language, setLanguage] = useFlowDraft(`${key}:language`, "zh");
+  const kindsReady = Object.keys(kindLabels).every((kind) => matrix.dimensions.some((row) => row.kind === kind && selected.includes(row.id)));
+  const seedValues = splitList(seeds).map(Number);
+  const validSeeds = seedValues.length > 0 && seedValues.every(Number.isSafeInteger);
+  const staleSelection = selected.some((id) => !matrix.dimensions.some((row) => row.id === id));
+  const incompleteDesign = matrix.dimensions.some((row) => selected.includes(row.id) && row.design_status === "needs_design");
+  return <form onSubmit={(event) => { event.preventDefault(); if (!validSeeds || reviewOnly) return; void act("confirm_rqs", {
+    selected_ids: selected, config: { methods: splitList(methods), datasets: splitList(datasets), metrics, seeds: seedValues, budget_seconds: budget },
+    layout: { language, target_pages: 6 }
+  }); }}><fieldset disabled={disabled} className="rf-fields"><legend>{reviewOnly ? "RQ 频次与设计依据" : "确认 RQ 频次表与实验安排"}</legend>
+    <p className="rf-muted">{reviewOnly ? "下表保留生成时的频次与建议。实际实验范围见已确认的实验计划。" : "总体效果、机制诊断、消融至少各选一项。频次按可判定的论文统计。"}</p>
+    <div className="rf-table-scroll" tabIndex={0} aria-label="RQ 论文频次表"><table><thead><tr><th>{reviewOnly ? "研究问题" : "选择 / 研究问题"}</th><th>类型</th><th>篇数 / 分母</th><th>频次</th><th>论文与证据</th><th>实验设计</th></tr></thead><tbody>
+      {matrix.dimensions.map((row) => <tr key={row.id} className={!reviewOnly && selected.includes(row.id) ? "is-selected" : ""}>
+        <td>{reviewOnly ? <b>{row.question}</b> : <label className="rf-check"><input type="checkbox" checked={selected.includes(row.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} />{row.question}</label>}<small>{row.reason}</small></td>
+        <td>{kindLabels[row.kind]}</td><td>{row.count} / {row.denominator}</td><td>{Number.isFinite(row.frequency) ? `${(row.frequency * 100).toFixed(1)}%` : "未知"}</td>
+        <td><details><summary>{row.paper_ids.length} 篇论文</summary>{row.paper_ids.join(" · ")}<small>{row.evidence_refs.join(" · ")}</small></details></td>
+        <td>{row.design && <details><summary>查看对照与测量</summary>
+          <small>方法：{row.design.methods.join("、")}</small><small>数据集：{row.design.datasets.join("、")}</small>
+          <small>条件：{row.design.conditions.join("、")}</small>
+          <small>指标：{row.design.metrics.map((metric) => `${metric.id} (${metric.unit})`).join("、")}</small>
+          <small>{row.design.rationale}</small>
+        </details>}
+          {row.design_status === "needs_design" && <ul>{row.design_gaps?.map((gap, index) => <li key={`${gap.code}-${index}`}>{gap.detail}</li>)}</ul>}
+        </td>
+      </tr>)}
+    </tbody></table></div>
+    {!reviewOnly && <>
+    <details className="rf-confirmation rf-inline-settings" onInvalid={(event) => { event.currentTarget.open = true; }}>
+      <summary>调整实验参数与论文语言 <small>{config.seeds.length ? `${seedValues.length} 个种子 · ${budget} 秒` : ""} · {language === "zh" ? "中文" : "English"}</small></summary>
+      <div className="rf-fields">
+    <div className="rf-columns"><label>比较方法（逗号分隔）<input required value={methods} onChange={(event) => setMethods(event.target.value)} /></label>
+      <label>数据集（逗号分隔）<input required value={datasets} onChange={(event) => setDatasets(event.target.value)} /></label></div>
+    <div className="rf-fields"><b>指标与单位</b>{metrics.map((metric, index) => <div className="rf-metric" key={index}>
+      <label>指标 {index + 1}<input required value={metric.id} onChange={(event) => setMetrics((items) => items.map((item, i) => i === index ? { ...item, id: event.target.value } : item))} /></label>
+      <label>单位 {index + 1}<input required value={metric.unit} onChange={(event) => setMetrics((items) => items.map((item, i) => i === index ? { ...item, unit: event.target.value } : item))} /></label>
+      <button type="button" disabled={metrics.length <= 1} onClick={() => setMetrics((items) => items.filter((_, i) => i !== index))} aria-label={`删除指标 ${index + 1}`}>删除</button>
+    </div>)}<button type="button" onClick={() => setMetrics((items) => [...items, { id: "", unit: "" }])}>添加指标</button></div>
+    <div className="rf-columns"><label>随机种子（逗号分隔）<input required value={seeds} onChange={(event) => setSeeds(event.target.value)} aria-invalid={!validSeeds} /></label>
+      <label>正式实验预算（秒）<input type="number" required min={10} max={3600} value={budget} onChange={(event) => setBudget(Number(event.target.value))} /></label>
+      <label>论文语言<select value={language} onChange={(event) => setLanguage(event.target.value)}><option value="zh">中文</option><option value="en">English</option></select></label></div>
+    </div></details>
+    {!kindsReady && <p className="rf-notice">请至少选择总体效果、机制诊断、消融各一项。</p>}
+    {incompleteDesign && <p className="rf-notice">所选 RQ 有待补齐的实验设计。可改选有可执行设计的 RQ，或返回方法验证补齐 Harness。</p>}
+    {staleSelection && <div className="rf-notice">草稿包含当前版本已移除的 RQ，其他编辑已保留。<button type="button" onClick={() => setSelected((current) => current.filter((id) => matrix.dimensions.some((row) => row.id === id)))}>移除已失效的选择</button></div>}
+    <button className="rf-primary" type="submit" disabled={staleSelection || incompleteDesign || !kindsReady || !validSeeds || !splitList(methods).length || !splitList(datasets).length}>确认 RQ 与安排，生成全篇占位稿</button>
+    </>}
+  </fieldset></form>;
+}
+
+const display = (value: unknown) => value === undefined || value === null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value);
+
+export function PaperLayoutEditor({ paper, disabled, act }: { paper: WorkingPaper; disabled: boolean; act: Act }) {
+  return <details className="rf-confirmation">
+    <summary>调整篇幅预算</summary>
+    <form className="rf-fields" onSubmit={(event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const sectionBudgets: Record<string, { min: number; max: number }> = {};
+      for (const section of paper.sections) {
+        const min = fields.get(`${section.id}-min`);
+        const max = fields.get(`${section.id}-max`);
+        if (min || max) sectionBudgets[section.id] = {
+          min: min ? Number(min) : section.budget_min, max: max ? Number(max) : section.budget_max
+        };
+      }
+      void act("revise", { from_stage: "paper", layout: {
+        target_pages: Number(fields.get("pages")),
+        profile_id: "meeting_6p",
+        section_budgets: sectionBudgets
+      } });
+    }}>
+      <fieldset disabled={disabled} className="rf-fields">
+        <label>目标总页数<input name="pages" type="number" min={3} max={30} required defaultValue={Number(paper.layout.target_pages) || 6} /></label>
+        <p className="rf-muted">章节留空时按默认比例重新分配。单独修改上限或下限时，另一项沿用本稿预算。</p>
+        {paper.sections.map((section) => <div className="rf-columns" key={section.id}>
+          <label>{section.title}最低字词数<input name={`${section.id}-min`} type="number" min={30} max={30000} placeholder={String(section.budget_min)} /></label>
+          <label>{section.title}最高字词数<input name={`${section.id}-max`} type="number" min={30} max={30000} placeholder={String(section.budget_max)} /></label>
+        </div>)}
+        <button type="submit">按新预算重新生成占位稿</button>
+      </fieldset>
+    </form>
+  </details>;
+}
+
+export function PaperPreview({ paper, downloads, canConfirm = false }: {
+  paper: WorkingPaper; downloads?: ReactNode; canConfirm?: boolean;
+}) {
+  const filled = paper.status === "filled_unpublished";
+  return <div className="rf-paper">
+    <div className="rf-paper-heading"><h3>{filled ? "已填表，未发表" : "全篇预实验稿"}</h3><span className="rf-status" data-status={paper.status} title={paper.status}>{statusLabel(paper.status)}</span></div>
+    <nav className="rf-paper-index" aria-label="稿件内导航">
+      {filled && <a href="#rf-paper-tables">查看结果表</a>}
+      <a href="#rf-paper-body">阅读全文</a>
+      {!filled && <a href="#rf-paper-tables">检查表格与占位</a>}
+      <a href="#rf-paper-budget">查看篇幅</a>
+      {canConfirm && <a href="#rf-paper-confirm">前往确认区</a>}
+    </nav>
+    {downloads && <div className="rf-actions">{downloads}</div>}
+    <p className="rf-muted">{filled ? "数字来自经校验的执行回执，正式科学主张与发布检查仍在高级工具中进行。" : "结果槽位等待正式实验数据；本稿不预先声称效果。"}</p>
+    <div id="rf-paper-budget" className="rf-table-scroll" tabIndex={0} aria-label="章节篇幅预算"><table><thead><tr><th>章节</th><th>实际字词数</th><th>预算区间</th></tr></thead><tbody>{paper.sections.map((section) => <tr key={section.id}><td>{section.title}</td><td>{section.word_count}</td><td>{section.budget_min}–{section.budget_max}</td></tr>)}</tbody></table></div>
+    <details><summary>篇幅与审计详情 · {paper.audit?.ok ? "通过" : "未通过"}</summary><pre>{JSON.stringify({ layout: paper.layout, audit: paper.audit }, null, 2)}</pre></details>
+    <article id="rf-paper-body" tabIndex={-1} aria-label="整稿预览" className="rf-manuscript">{paper.sections.map((section) => <section key={section.id}>
+      <h3>{section.title}</h3>
+      {section.id === "related_work" && !!paper.comparison_rows?.length && <div className="rf-table-scroll" tabIndex={0} aria-label="相关工作对比">
+        <table><thead><tr><th>工作</th><th>方法</th><th>动机</th></tr></thead>
+          <tbody>{paper.comparison_rows.map((row) => <tr key={row.reference_id || "this-work"}>
+            <td>{row.reference_id || "本文"}</td><td>{row.approach}</td><td>{row.gap}</td>
+          </tr>)}</tbody></table>
+      </div>}
+      <p>{section.text}</p>
+      {paper.result_notes?.[section.id] && <p>{paper.result_notes[section.id]}</p>}
+      {section.id === "introduction" && !!paper.contributions?.length && <ol aria-label="贡献">
+        {paper.contributions.map((contribution, i) => <li key={i}>{contribution}</li>)}
+      </ol>}
+    </section>)}</article>
+    <h3 id="rf-paper-tables" tabIndex={-1}>{filled ? "实验结果表" : "表格与结果槽位"}</h3>
+    {paper.tables?.map((table, index) => {
+      const rq = typeof table.rq_id === "string" ? table.rq_id : "";
+      const detail = paper.rq_details?.[rq];
+      return <details key={index}><summary>{detail ? rq + " " + detail.question : display(table.table_id ?? table.title ?? `表 ${index + 1}`)}</summary>
+        {detail && <p>{detail.rationale}</p>}
+        <pre>{display(table.markdown ?? table)}</pre>
+        {paper.result_notes?.[rq] && <p>{paper.result_notes[rq]}</p>}
+      </details>;
+    })}
+    <div className="rf-table-scroll" tabIndex={0} aria-label={filled ? "真实回填结果表" : "登记结果槽位表"}><table><thead><tr><th>RQ / 槽位</th><th>方法 / 数据集</th><th>条件</th><th>指标 / 单位</th><th>结果</th></tr></thead><tbody>
+      {paper.slots?.map((slot) => <tr key={slot.slot_id}><td>{display(slot.rq_id)}<small>{slot.slot_id}</small></td><td>{display(slot.method)} / {display(slot.dataset)}</td><td>{display(slot.condition)}</td><td>{slot.metric} / {display(slot.unit)}</td><td><code>{display(slot.display ?? slot.token)}</code></td></tr>)}
+    </tbody></table></div>
+    {paper.figures?.map((figure) => <figure key={figure.figure_id}>
+      {figure.svg ? <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(figure.svg)}`} alt={figure.caption || figure.figure_id} /> : <div className="rf-figure-placeholder">结果图槽位 · 等待绑定数据</div>}
+      <figcaption>{figure.caption} · {figure.kind}</figcaption>
+    </figure>)}
+    {!!paper.references?.length && <section><h3>参考文献</h3><ul>{paper.references.map((reference) => <li key={reference.reference_id}>[{reference.reference_id}] {reference.title}<small>{reference.paper_id}</small></li>)}</ul></section>}
+    {!!paper.bindings && <details open><summary>结果绑定摘要</summary><pre>{JSON.stringify(paper.bindings, null, 2)}</pre></details>}
+    <details><summary>完整 Markdown（纯文本，不执行 HTML）</summary><pre>{paper.markdown}</pre></details>
+    {paper.latex && <details><summary>LaTeX 源稿（可在输出区下载）</summary><pre>{paper.latex}</pre></details>}
+    <p className="rf-hash">稿件 SHA-256：{paper.paper_sha256}</p>
+  </div>;
+}

@@ -7,10 +7,6 @@ import {
   thinkingLabel
 } from "../domain/catalog";
 import type { ModelSettings, ModelStop } from "../domain/types";
-import {
-  loadRuntimeModelSnapshot,
-  type RuntimeModelSnapshot
-} from "../adapters/modelRuntime";
 import { useAllModelProfiles } from "../state/modelStore";
 import { Icon } from "./Icon";
 
@@ -40,7 +36,6 @@ export function ModelPicker({
   onAdvanced?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [runtime, setRuntime] = useState<RuntimeModelSnapshot | null>(null);
   const profiles = useAllModelProfiles();
   const rootRef = useRef<HTMLDivElement>(null);
   const current = settings ?? modelSettingsForProfile(value);
@@ -62,21 +57,6 @@ export function ModelPicker({
   const progress = allowedStops.length > 1
     ? (stopIndex / (allowedStops.length - 1)) * 100
     : 0;
-
-  useEffect(() => {
-    if (!open || runtime) return;
-    let cancelled = false;
-    loadRuntimeModelSnapshot()
-      .then((snapshot) => {
-        if (!cancelled) setRuntime(snapshot);
-      })
-      .catch(() => {
-        /* runtime offline: keep the local model catalog */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, runtime]);
 
   useEffect(() => {
     if (!open) return;
@@ -103,7 +83,7 @@ export function ModelPicker({
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={__STATIC_ONLY__}
-        title={__STATIC_ONLY__ ? "静态演示模式：模型不可运行，选择器已禁用" : `${profile.name} · ${thinking}`}
+        title={__STATIC_ONLY__ ? "公开演示的模型配置" : `会话模型偏好 · ${profile.name} · ${thinking}`}
       >
         <span className="model-trigger-dot" />
         <span className="model-trigger-name">{profile.short}</span>
@@ -116,30 +96,12 @@ export function ModelPicker({
       {open && (
         <div className="model-menu" role="menu" aria-label="选择模型与思考强度">
           <div className="model-menu-head">
-            <span>MODEL</span>
-            <em>能力来自 Profile</em>
+            <span>会话模型偏好</span>
           </div>
           <p className="model-menu-note">
             <Icon name="info" size={11} />
-            此处仅影响本地模拟；真实 runtime 绑定与 key 在“设置 → 模型设置”。
+            这里保存会话偏好。研究运行使用「设置 → 模型设置」中的阶段绑定。
           </p>
-          {runtime && (
-            <div className="model-runtime-note">
-              <span>RUNTIME BINDINGS</span>
-              <b>
-                {runtime.readiness?.production_ready
-                  ? "production ready"
-                  : "test / fallback"}
-              </b>
-              <em>
-                {Object.entries(runtime.readiness?.modules ?? {})
-                  .slice(0, 5)
-                  .map(([id, item]) => `${id}:${item.bound_profile || "fallback"}`)
-                  .join(" · ")}
-              </em>
-              <small>选择上面的模型不会改变这些绑定。</small>
-            </div>
-          )}
           {profiles.map((item) => (
             <button
               key={item.id}

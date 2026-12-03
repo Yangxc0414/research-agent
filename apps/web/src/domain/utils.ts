@@ -6,7 +6,7 @@ export function uid(prefix: string): string {
 }
 
 export function clockTime(): string {
-  return new Date().toISOString().slice(11, 19);
+  return new Date().toLocaleTimeString("zh-CN", { hour12: false });
 }
 
 export function isoNow(): string {
@@ -40,7 +40,9 @@ export function formatDate(value: string): string {
 }
 
 export function relativeTime(value: string): string {
-  const date = new Date(value);
+  // Older workspace timestamps came from toISOString() with the offset removed.
+  const legacyUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value);
+  const date = new Date(legacyUtc ? `${value}Z` : value);
   if (Number.isNaN(date.getTime())) return value;
   const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
   if (minutes < 1) return "刚刚";

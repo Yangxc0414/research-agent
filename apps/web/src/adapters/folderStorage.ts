@@ -1,4 +1,5 @@
 import type { PersistedWorkspace } from "../domain/types";
+import { isSnapshot, normalizeWorkspaceSnapshot } from "./staticAdapter";
 
 const DB_NAME = "researchAgent.fs";
 const DB_STORE = "handles";
@@ -12,6 +13,7 @@ export interface FolderStorageStatus {
   folderName: string;
   lastSavedAt: string | null;
   needsPermission: boolean;
+  restoreRequired: boolean;
   error: string;
 }
 
@@ -102,8 +104,13 @@ async function writeJson(
 ): Promise<void> {
   const file = await handle.getFileHandle(name, { create: true });
   const writable = await file.createWritable();
-  await writable.write(JSON.stringify(value, null, 2));
-  await writable.close();
+  try {
+    await writable.write(JSON.stringify(value, null, 2));
+    await writable.close();
+  } catch (error) {
+    await writable.abort().catch(() => undefined);
+    throw error;
+  }
 }
 
 async function writeSnapshot(
@@ -124,13 +131,25 @@ async function writeSnapshot(
 
 async function readSnapshot(
   handle: FileSystemDirectoryHandle
-): Promise<PersistedWorkspace | null> {
+): Promise<unknown> {
   try {
     const fileHandle = await handle.getFileHandle(WORKSPACE_FILE);
     const text = await (await fileHandle.getFile()).text();
-    return JSON.parse(text) as PersistedWorkspace;
+    const snapshot: unknown = JSON.parse(text);
+    if (snapshot === null) throw new SyntaxError("workspace.json is null");
+    return snapshot;
   } catch (error) {
     if (error instanceof DOMException && error.name === "NotFoundError") return null;
+    throw error;
+  }
+}
+
+async function hasSnapshot(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    await handle.getFileHandle(WORKSPACE_FILE);
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "NotFoundError") return false;
     throw error;
   }
 }
@@ -142,14 +161,17 @@ class FolderStorageController {
     folderName: "",
     lastSavedAt: null,
     needsPermission: false,
+    restoreRequired: false,
     error: ""
   };
 
   private handle: FileSystemDirectoryHandle | null = null;
   private lastSnapshot: PersistedWorkspace | null = null;
   private timer: number | null = null;
+  private pendingWrite: Promise<string | null> = Promise.resolve(null);
   private listeners = new Set<Listener>();
-  private initPromise: Promise<PersistedWorkspace | null> | null = null;
+  private initPromise: Promise<void> | null = null;
+  private connection = 0;
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -165,40 +187,52 @@ class FolderStorageController {
     this.lastSnapshot = snapshot;
   }
 
-  async init(): Promise<PersistedWorkspace | null> {
+  private clearTimer(): void {
+    if (this.timer === null) return;
+    window.clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  async init(): Promise<void> {
     if (this.initPromise) return this.initPromise;
     this.initPromise = this._init();
     return this.initPromise;
   }
 
-  private async _init(): Promise<PersistedWorkspace | null> {
+  private async _init(): Promise<void> {
     if (!this.status.supported) {
       this.emit({ supported: false });
-      return null;
+      return;
     }
+    const connection = this.connection;
     try {
       const handle = await idbGet();
-      if (!handle) return null;
+      if (!handle || connection !== this.connection) return;
+      const permitted = await permissionState(handle, false);
+      if (connection !== this.connection) return;
       this.handle = handle;
-      this.emit({ folderName: handle.name, needsPermission: true });
-      if (!(await permissionState(handle, false))) {
-        this.emit({ needsPermission: true });
-        return null;
-      }
-      this.emit({ active: true, needsPermission: false, error: "" });
+      this.emit({ folderName: handle.name, needsPermission: !permitted, restoreRequired: true });
+      if (!permitted) return;
       try {
-        return await readSnapshot(handle);
+        const snapshot = await readSnapshot(handle);
+        if (connection !== this.connection) return;
+        let matches = false;
+        if (this.lastSnapshot && isSnapshot(snapshot)) {
+          const current = this.lastSnapshot;
+          const saved = normalizeWorkspaceSnapshot(snapshot);
+          matches = (Object.keys(current) as Array<keyof PersistedWorkspace>)
+            .every((key) => JSON.stringify(current[key]) === JSON.stringify(saved[key]));
+        }
+        this.emit({ active: matches, restoreRequired: !matches, error: "" });
       } catch {
-        this.emit({ error: "无法读取所选文件夹中的 workspace.json" });
-        return null;
+        if (connection === this.connection) this.emit({ error: "无法读取所选文件夹中的 workspace.json" });
       }
     } catch {
-      this.emit({ error: "无法恢复文件夹句柄；请重新选择目录" });
-      return null;
+      if (connection === this.connection) this.emit({ error: "无法恢复文件夹权限，请重新选择目录" });
     }
   }
 
-  async choose(): Promise<string | null> {
+  async choose(): Promise<"existing" | "saved"> {
     const picker = window.showDirectoryPicker;
     if (!picker) throw new Error("当前浏览器不支持文件夹存储");
     const handle = await picker({
@@ -207,63 +241,81 @@ class FolderStorageController {
       startIn: "documents"
     });
     if (!(await permissionState(handle, true))) throw new Error("未获得文件夹读写权限");
-    this.handle = handle;
-    this.emit({ active: true, folderName: handle.name, needsPermission: false, error: "" });
+    this.connection += 1;
+    this.clearTimer();
+    await this.pendingWrite;
+    const existing = await hasSnapshot(handle);
     await idbSet(handle);
-    return this.saveNow();
+    this.handle = handle;
+    this.emit({ active: !existing, folderName: handle.name, lastSavedAt: null, needsPermission: false, restoreRequired: existing, error: "" });
+    if (existing) return "existing";
+    if (!(await this.saveNow())) throw new Error(this.status.error || "本地备份尚未写入");
+    return "saved";
   }
 
-  async restore(): Promise<PersistedWorkspace | null> {
+  async restore(): Promise<unknown> {
     const handle = this.handle ?? (await idbGet());
     if (!handle) throw new Error("尚未选择文件夹");
     if (!(await permissionState(handle, true))) throw new Error("未获得文件夹读写权限");
+    this.clearTimer();
     this.handle = handle;
-    const snapshot = await readSnapshot(handle);
-    this.emit({ active: true, folderName: handle.name, needsPermission: false, error: "" });
-    return snapshot;
+    this.emit({ active: false, folderName: handle.name, needsPermission: false, restoreRequired: true, error: "" });
+    await this.pendingWrite;
+    return readSnapshot(handle);
+  }
+
+  resumeAfterRestore(): void {
+    if (this.handle) this.emit({ active: true, restoreRequired: false, needsPermission: false, error: "" });
   }
 
   async saveNow(): Promise<string | null> {
-    if (!this.handle || !this.status.active) return null;
-    if (!this.lastSnapshot) return null;
-    try {
-      if (!(await permissionState(this.handle, false))) {
-        this.emit({ needsPermission: true, error: "文件夹权限已失效；请重新连接" });
+    const handle = this.handle;
+    const connection = this.connection;
+    const write = this.pendingWrite.then(async () => {
+      if (!handle || handle !== this.handle || connection !== this.connection || !this.status.active || !this.lastSnapshot) return null;
+      try {
+        const permitted = await permissionState(handle, false);
+        if (handle !== this.handle || connection !== this.connection || !this.status.active) return null;
+        if (!permitted) {
+          this.emit({ active: false, needsPermission: true, restoreRequired: true, error: "文件夹权限已失效，请重新连接" });
+          return null;
+        }
+        const savedAt = await writeSnapshot(handle, this.lastSnapshot);
+        if (handle === this.handle && connection === this.connection) this.emit({ lastSavedAt: savedAt, error: "" });
+        return savedAt;
+      } catch {
+        if (handle === this.handle && connection === this.connection) this.emit({ error: "写入本地文件夹失败，请检查权限与可用空间" });
         return null;
       }
-      const savedAt = await writeSnapshot(this.handle, this.lastSnapshot);
-      this.emit({ lastSavedAt: savedAt, error: "" });
-      return savedAt;
-    } catch {
-      this.emit({ error: "写入本地文件夹失败；请检查权限" });
-      return null;
-    }
+    });
+    this.pendingWrite = write;
+    return write;
   }
 
   async disconnect(): Promise<void> {
-    if (this.timer !== null) {
-      window.clearTimeout(this.timer);
-      this.timer = null;
-    }
+    this.connection += 1;
+    this.clearTimer();
     this.handle = null;
-    try {
-      await idbDelete();
-    } catch {
-      /* the on-disk file is never deleted by disconnect */
-    }
     this.emit({
       active: false,
       folderName: "",
       lastSavedAt: null,
       needsPermission: false,
+      restoreRequired: false,
       error: ""
     });
+    await this.pendingWrite;
+    try {
+      await idbDelete();
+    } catch {
+      this.emit({ error: "自动备份已暂停。浏览器未能清除目录权限，下次打开时可重新检查。" });
+    }
   }
 
   queue(snapshot: PersistedWorkspace): void {
     this.lastSnapshot = snapshot;
     if (!this.status.active || !this.handle) return;
-    if (this.timer !== null) window.clearTimeout(this.timer);
+    this.clearTimer();
     this.timer = window.setTimeout(() => {
       this.timer = null;
       void this.saveNow();

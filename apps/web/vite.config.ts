@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { workbenchSite } from "./src/adapters/devSite.mjs";
 
 // Read through globalThis so the config keeps typechecking without @types/node.
 const nodeEnv = (
@@ -11,7 +12,7 @@ export default defineConfig(({ mode }) => ({
   define: {
     __STATIC_ONLY__: JSON.stringify(mode === "static")
   },
-  plugins: [react()],
+  plugins: [react(), workbenchSite()],
   server: {
     proxy: {
       "/api": {

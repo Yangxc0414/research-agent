@@ -1,0 +1,226 @@
+{
+  "schema": "ese-research-process-0.1",
+  "boundary": "过程模型是活动与依赖的数据源，不是门禁；方法规则改变组合，证据状态决定补活动、复用、循环与终止。",
+  "basis": [
+    "modules/method-registry/registry.json: elements / compositions / stage_roles",
+    "ARCHITECTURE.md: Kernel 稳定，Capabilities 与流程可插拔",
+    "会议纪要：研究本质要素、模型驱动、变与不变、动态活动编排"
+  ],
+  "activities": [
+    {
+      "id": "frame_question",
+      "stage": "S0",
+      "label": "框定研究问题",
+      "requires": [],
+      "produces": ["research_question"],
+      "human": false,
+      "gate": "",
+      "loop": null,
+      "validation": "question_non_empty"
+    },
+    {
+      "id": "retrieve_sources",
+      "stage": "S1",
+      "label": "检索与全文阅读",
+      "requires": ["research_question"],
+      "produces": ["source_corpus"],
+      "human": false,
+      "gate": "Q0",
+      "loop": {"kind": "coverage", "max_cycles": 3},
+      "validation": "source_corpus_present"
+    },
+    {
+      "id": "synthesize_sources",
+      "stage": "S1b",
+      "label": "跨来源综合",
+      "requires": ["source_corpus"],
+      "produces": ["evidence_map"],
+      "human": false,
+      "gate": "",
+      "loop": null,
+      "validation": "evidence_map_present"
+    },
+    {
+      "id": "frame_hypothesis",
+      "stage": "S2-S3",
+      "label": "生成可判别假设",
+      "requires": ["research_question"],
+      "produces": ["candidate_hypotheses"],
+      "human": false,
+      "gate": "",
+      "loop": {"kind": "candidate_quality", "max_cycles": 2},
+      "validation": "candidate_hypotheses_present"
+    },
+    {
+      "id": "select_hypothesis",
+      "stage": "S2-S3",
+      "label": "人工选择假设",
+      "requires": ["candidate_hypotheses"],
+      "produces": ["selected_hypothesis"],
+      "human": true,
+      "gate": "G1",
+      "loop": null,
+      "validation": "selected_hypothesis_present"
+    },
+    {
+      "id": "design_study",
+      "stage": "S4",
+      "label": "生成研究设计",
+      "requires": ["research_question"],
+      "produces": ["protocol_draft"],
+      "human": false,
+      "gate": "",
+      "loop": {"kind": "design_quality", "max_cycles": 2},
+      "validation": "protocol_draft_present"
+    },
+    {
+      "id": "freeze_protocol",
+      "stage": "S4",
+      "label": "人工冻结协议",
+      "requires": ["protocol_draft"],
+      "produces": ["study_protocol"],
+      "human": true,
+      "gate": "G2",
+      "loop": null,
+      "validation": "study_protocol_present"
+    },
+    {
+      "id": "collect_evidence",
+      "stage": "S5",
+      "label": "执行并封存证据",
+      "requires": ["study_protocol"],
+      "produces": ["run_evidence"],
+      "human": false,
+      "gate": "",
+      "loop": {"kind": "retry_on_invalid", "max_cycles": 2},
+      "validation": "run_evidence_present"
+    },
+    {
+      "id": "draft_claim",
+      "stage": "S5b",
+      "label": "生成 Claim 草稿",
+      "requires": ["run_evidence"],
+      "produces": ["claim_draft"],
+      "human": false,
+      "gate": "",
+      "loop": null,
+      "validation": "claim_draft_present"
+    },
+    {
+      "id": "sign_claim",
+      "stage": "S5b",
+      "label": "人工签署 Claim",
+      "requires": ["claim_draft"],
+      "produces": ["claim_record"],
+      "human": true,
+      "gate": "S5b",
+      "loop": null,
+      "validation": "claim_record_present"
+    },
+    {
+      "id": "render_figure",
+      "stage": "S6",
+      "label": "生成结果图",
+      "requires": ["run_evidence"],
+      "produces": ["figure_manifest"],
+      "human": false,
+      "gate": "",
+      "loop": null,
+      "validation": "figure_manifest_present"
+    },
+    {
+      "id": "draft_manuscript",
+      "stage": "S8-S12",
+      "label": "生成稿件",
+      "requires": [],
+      "produces": ["manuscript_draft"],
+      "human": false,
+      "gate": "",
+      "loop": {"kind": "audit", "max_cycles": 2},
+      "validation": "manuscript_draft_present"
+    },
+    {
+      "id": "audit_manuscript",
+      "stage": "S8-S12",
+      "label": "审计稿件",
+      "requires": ["manuscript_draft"],
+      "produces": ["manuscript_binding"],
+      "human": false,
+      "gate": "",
+      "loop": null,
+      "validation": "manuscript_binding_present"
+    },
+    {
+      "id": "close_export",
+      "stage": "S13-S16",
+      "label": "闭包与导出签核",
+      "requires": ["claim_record", "run_evidence", "manuscript_binding"],
+      "produces": ["closure_export"],
+      "human": true,
+      "gate": "G5",
+      "loop": null,
+      "validation": "closure_export_present"
+    },
+    {
+      "id": "learn_feedback",
+      "stage": "META",
+      "label": "沉淀任务反馈",
+      "requires": ["closure_export"],
+      "produces": ["task_feedback"],
+      "human": true,
+      "gate": "",
+      "loop": null,
+      "validation": "task_feedback_present"
+    }
+  ],
+  "method_rules": {
+    "confirmatory": {
+      "frame_hypothesis": {"requires": ["research_question", "evidence_map"]},
+      "design_study": {"requires": ["research_question", "selected_hypothesis"]},
+      "draft_claim": {"requires": ["run_evidence", "selected_hypothesis"]}
+    },
+    "exploratory": {
+      "frame_hypothesis": {
+        "requires": ["research_question", "run_evidence"],
+        "facts": {"post_hoc_hypothesis": true}
+      },
+      "draft_manuscript": {"requires": ["run_evidence"]},
+      "draft_claim": {"requires": ["run_evidence"]}
+    }
+  },
+  "method_profiles": {
+    "systematic-literature-review": {"composition": "confirmatory", "manuscript_inputs": ["evidence_map"], "empirical_closure": false},
+    "repository-mining": {"composition": "exploratory", "manuscript_inputs": ["run_evidence"], "empirical_closure": true},
+    "controlled-experiment": {"composition": "confirmatory", "manuscript_inputs": ["claim_record"], "empirical_closure": true},
+    "quasi-experiment": {"composition": "confirmatory", "manuscript_inputs": ["claim_record"], "empirical_closure": true},
+    "benchmark-evaluation": {"composition": "confirmatory", "manuscript_inputs": ["claim_record"], "empirical_closure": true},
+    "case-study": {"composition": "exploratory", "manuscript_inputs": ["run_evidence"], "empirical_closure": true},
+    "survey": {"composition": "confirmatory", "manuscript_inputs": ["run_evidence"], "empirical_closure": true},
+    "design-science": {"composition": "exploratory", "manuscript_inputs": ["run_evidence"], "empirical_closure": true},
+    "action-research": {"composition": "exploratory", "manuscript_inputs": ["run_evidence"], "empirical_closure": true},
+    "ml-iterative-experiment": {"composition": "exploratory", "manuscript_inputs": ["claim_record"], "empirical_closure": true}
+  },
+  "prerequisite_rules": [
+    {"port": "research_question", "activities": ["frame_question"], "reason": "missing research question"},
+    {"port": "evidence_map", "activities": ["retrieve_sources", "synthesize_sources"], "reason": "confirmatory hypothesis needs cross-source evidence"},
+    {"port": "candidate_hypotheses", "activities": ["frame_hypothesis"], "reason": "hypothesis selection needs candidates"},
+    {"port": "selected_hypothesis", "activities": ["frame_hypothesis", "select_hypothesis"], "reason": "confirmatory design needs a human-selected hypothesis"},
+    {"port": "protocol_draft", "activities": ["design_study"], "reason": "protocol freeze needs a design draft"},
+    {"port": "study_protocol", "activities": ["design_study", "freeze_protocol"], "reason": "evidence collection needs a frozen protocol"},
+    {"port": "run_evidence", "activities": ["design_study", "freeze_protocol", "collect_evidence"], "reason": "empirical downstream needs verified run evidence", "requires_empirical_closure": true},
+    {"port": "claim_record", "activities": ["draft_claim", "sign_claim"], "reason": "empirical manuscript needs a signed claim", "requires_empirical_closure": true}
+  ],
+  "termination": [
+    "all_included_activities_completed",
+    "human_gate_pending",
+    "required_port_unsupported",
+    "handler_failed",
+    "budget_exhausted",
+    "cycle_limit_reached"
+  ],
+  "parallel": {
+    "enabled": true,
+    "max_workers": 4,
+    "rule": "same topological wave and no port dependency"
+  }
+}

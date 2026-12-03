@@ -1,6 +1,7 @@
-import type { AutomationPlan, EvidencePackage, MemoryKind } from "../domain/types";
+import type { AutomationPlan, EvidencePackage, FrontierReviewReceipt, FrontierSelectionReceipt, MemoryKind } from "../domain/types";
 import type { AutopilotSnapshot, ClosureInventory, ProjectExperimentInventory, ProjectSummary } from "../domain/types";
 
+import { requireRuntime } from "../domain/capabilities";
 import { authHeaders, describeAuthRefusal } from "./runtimeAuth";
 
 const runtimeBase = (import.meta.env.VITE_RUNTIME_URL ?? "").replace(/\/$/, "");
@@ -20,6 +21,9 @@ export interface RunCreateInput {
   mailto?: string;
   planner?: string;
   run_dataset?: "" | "iris" | "breast_cancer" | "chemlab";
+  security_domain?: "" | "waf" | "ai-security" | "software-security";
+  security_input?: string;
+  security_authorization?: string;
   run_seeds?: number;
   flow_mode?: "" | "review" | "strict";
   g1_decision_file?: string;
@@ -27,6 +31,28 @@ export interface RunCreateInput {
   claim_file?: string;
   bibliography_file?: string;
   run_dir?: string;
+  method?: string;
+  dynamic_workflow?: boolean;
+  workflow_state_file?: string;
+  workflow_max_cycles?: number;
+  workflow_max_workers?: number;
+  /** 0 disables the automatic DOCX/PDF export; the runtime default is 6 pages. */
+  article_pages?: number;
+  frontier_candidate?: { candidate_id: string; plan_sha256: string; ledger: Record<string, unknown>; blueprint?: Record<string, unknown> };
+}
+
+export interface ArticleExportReceipt {
+  status: "on_target" | "under" | "over" | "estimated" | "skipped" | "disabled" | "error";
+  target_pages?: number;
+  pages?: number | null;
+  page_estimate?: number;
+  word_count?: number;
+  appendix_passes?: number;
+  docx?: string;
+  pdf?: string;
+  warnings?: string[];
+  reason?: string;
+  error?: string;
 }
 
 export interface RunJob {
@@ -34,7 +60,7 @@ export interface RunJob {
   status: string;
   created_at: string;
   updated_at: string;
-  request: RunCreateInput;
+  request: RunCreateInput & { frontier_selection?: FrontierSelectionReceipt };
   events_count: number;
   error: string;
   events_url?: string;
@@ -59,6 +85,7 @@ export interface RunJob {
     error?: string;
   };
   result?: {
+    frontier_review?: FrontierReviewReceipt;
     run_id?: string;
     task_id?: string;
     job_dir?: string;
@@ -86,6 +113,7 @@ export interface RunJob {
     run_seeds?: number;
     requested_run_seeds?: number;
     observation_id?: string;
+    article?: ArticleExportReceipt;
     active_policy?: { policy_id?: string; patch?: Record<string, unknown> } | null;
     active_s5_lease?: { lease_id?: string; seeds?: number; scope?: string } | null;
     error?: string;
@@ -121,6 +149,7 @@ export interface RunArtifact {
   path: string;
   size: number;
   kind: string;
+  sha256?: string;
   url: string;
 }
 
@@ -143,6 +172,7 @@ export interface RuntimeHealth {
   mode: string;
   research_mode?: "test" | "production";
   production_ready?: boolean;
+  frontier_selection?: boolean;
   model_readiness?: {
     required_modules: string[];
     modules: Record<string, {
@@ -658,8 +688,8 @@ export interface SnapshotResult<T> {
   source: "runtime" | "snapshot";
 }
 
-async function request<T>(path: string, init?: RequestInit, timeoutMs = 2600): Promise<T> {
-  if (__STATIC_ONLY__) throw new Error("runtime disabled in static build");
+export async function request<T>(path: string, init?: RequestInit, timeoutMs = 2600): Promise<T> {
+  requireRuntime(path);
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -883,7 +913,260 @@ export function runtimeUrl(path: string): string {
   return `${runtimeBase}${path}`;
 }
 
+export interface EseRun {
+  study_id: string;
+  commits?: number | null;
+  rate?: number | null;
+  adjusted_difference?: number | null;
+  status?: string;
+  capsule?: string;
+}
+
+export interface EseRunsSnapshot {
+  schema?: string;
+  count?: number;
+  runs?: EseRun[];
+  boundary?: string;
+}
+
+export function fetchEseRuns(): Promise<EseRunsSnapshot> {
+  return request<EseRunsSnapshot>("/api/ese/runs");
+}
+
+export interface FrontierTechnicalCombination {
+  proposal_id: string;
+  problem_id: string;
+  problem_ref: string;
+  mechanism: string;
+  expected_observation: string;
+  components: Array<{ concept: string; signal_ref: string; input: string; output: string; handoff?: string }>;
+  baselines: string[];
+  nearest_work: Array<{ solution_id: string; relation: "adjacent" | "covers"; difference: string; evidence_refs: string[] }>;
+}
+
+export interface FrontierPlan {
+  status: "composed" | "refused";
+  plan_sha256: string;
+  fixture_mode: boolean;
+  review?: {
+    signals: Array<{ id: string; title: string; source_type: string; evidence_ref: string; fixture: boolean }>;
+    problems: Array<{ id: string; statement: string; evidence_refs: string[] }>;
+    technical_combinations: Array<{ status: string; proposal: FrontierTechnicalCombination }>;
+  };
+  assessments: Array<{
+    concept: string;
+    status: string;
+    independent_sources: number;
+    heat_score: number;
+    reasons: string[];
+  }>;
+  candidates: Array<{
+    candidate_id: string;
+    concept: string;
+    problem_id: string;
+    problem_statement: string;
+    method_id: string;
+    claim_strength: string;
+    score: number;
+    composition_link: {
+      mechanism: string;
+      expected_observation: string;
+      signal_ref: string;
+      problem_ref: string;
+    };
+    required_evidence: {
+      canonical_evidence_form: string;
+      independence_key: string;
+      min_independent_sources: number;
+      required_provenance: string[];
+      flip_test: { step: string; evidence_form: string; rule: string; condition: string };
+      terminal_mode: string;
+      scope_reason: string;
+      contract_sha256: string;
+    };
+    technical_combination?: FrontierTechnicalCombination;
+  }>;
+  refusal: { reason: string; detail: string } | null;
+}
+
+export interface FrontierSearchLedger extends Record<string, unknown> {
+  year: number;
+  keywords: string[];
+  coverage: Array<{ publisher: string; url: string; status: "ok" | "error"; error?: string;
+    entries: number; matched: number; earliest: string | null; latest: string | null }>;
+  signals: Array<{ id: string; title: string; evidence_ref: string; concepts: string[];
+    metadata: { published: string } }>;
+}
+
+export async function searchFrontierSignals(year: number, keywords: string[]): Promise<FrontierSearchLedger> {
+  const response = await request<{ result: FrontierSearchLedger }>("/api/research/tools/research_frontier_search", {
+    method: "POST",
+    body: JSON.stringify({ year, keywords, allow_network: true })
+  }, 30000);
+  return response.result;
+}
+
+export async function requestFrontierPlan(payload: Record<string, unknown>): Promise<FrontierPlan> {
+  const response = await request<{ result: FrontierPlan }>("/api/research/tools/research_frontier_plan", {
+    method: "POST",
+    body: JSON.stringify({ payload })
+  }, 8000);
+  return response.result;
+}
+
+export interface EvidenceGraphNode {
+  node_id: string;
+  kind: string;
+  label: string;
+  business_id: string;
+  sha256: string;
+  content_sha256?: string;
+  path?: string;
+  run_id: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface EvidenceGraphEdge {
+  relation_id: string;
+  source: string;
+  target: string;
+  relation: string;
+  origin: "explicit" | "derived";
+  rule: string;
+  evidence_path?: string;
+  note?: string;
+}
+
+export interface EvidenceGraph {
+  schema_version: string;
+  generated_at: string;
+  source_fingerprint: string;
+  read_only: boolean;
+  base: { project: string; run_id: string };
+  provenance: Record<string, string>;
+  boundary: string;
+  graph_sha256: string;
+  nodes: EvidenceGraphNode[];
+  edges: EvidenceGraphEdge[];
+  unresolved_refs: Array<Record<string, string>>;
+  issues: Array<Record<string, string>>;
+}
+
+export interface EvidenceGraphAudit {
+  schema_version: string;
+  generated_at: string;
+  source_fingerprint: string;
+  read_only: boolean;
+  base: { project: string; run_id: string };
+  provenance: Record<string, string>;
+  boundary: string;
+  status: "clean" | "needs_review" | "blocked";
+  graph_sha256: string;
+  summary: {
+    nodes: number;
+    edges: number;
+    unsupported_claims: number;
+    unresolved_refs: number;
+    counterevidence: number;
+    issues: number;
+  };
+  unsupported_claims: Array<Record<string, string>>;
+  unresolved_refs: Array<Record<string, string>>;
+  counterevidence: EvidenceGraphEdge[];
+  issues: Array<Record<string, string>>;
+}
+
+export async function requestEvidenceGraph(
+  projectDir: string,
+  runId: string,
+  action: "build" | "audit"
+): Promise<EvidenceGraph | EvidenceGraphAudit> {
+  const response = await request<{ result: EvidenceGraph | EvidenceGraphAudit }>(
+    "/api/research/tools/research_evidence_graph",
+    {
+      method: "POST",
+      body: JSON.stringify({ project_dir: projectDir, run_id: runId, action })
+    },
+    15000
+  );
+  return response.result;
+}
+
+export interface ResearchBlueprintEvidenceStep {
+  step_id: string;
+  authorized: boolean;
+  estimated_cost: number;
+  acquisition_mode: string;
+  collector: string;
+  raw_outputs: string[];
+  api_assistance: Array<{
+    stage: string;
+    module: string;
+    purpose: string;
+    input_refs: string[];
+    output_schema: string;
+    evidence_eligible: false;
+    validation: string[];
+  }>;
+  required_provenance: string[];
+  evidence_eligible: false;
+  promotion_rule: string;
+}
+
+export interface ResearchBlueprint {
+  schema_version: string;
+  status: "ready_for_g1" | "needs_evidence" | "refused";
+  blueprint_id?: string;
+  blueprint_sha256?: string;
+  candidate_id: string;
+  method_id: string;
+  claim_strength: string;
+  domain: string;
+  question: string;
+  candidate: Record<string, unknown>;
+  method_contract: Record<string, unknown>;
+  efficacy_plan: Record<string, unknown>;
+  orchestration_plan: Record<string, unknown>;
+  workflow_plan: Record<string, unknown>;
+  evidence_generation_plan: {
+    schema_version: string;
+    status: string;
+    method_id: string;
+    steps: ResearchBlueprintEvidenceStep[];
+    unplanned_steps: string[];
+    authorized_steps: string[];
+    estimated_cost: number;
+    api_policy: Record<string, string>;
+    boundary: string;
+  };
+  evidence_requirements: Record<string, unknown>;
+  writing_contract: Record<string, unknown>;
+  review_scope: Record<string, unknown>;
+  gaps: Array<{ code: string; detail: string }>;
+  provenance: Record<string, string>;
+  composition_search_space: Record<string, unknown>;
+  boundary: string;
+}
+
+export async function requestResearchBlueprint(
+  payload: Record<string, unknown>,
+  action: "compile" | "validate" = "compile"
+): Promise<ResearchBlueprint> {
+  const response = await request<{ result: ResearchBlueprint }>(
+    "/api/research/tools/research_blueprint",
+    {
+      method: "POST",
+      body: JSON.stringify({ payload, action })
+    },
+    15000
+  );
+  return response.result;
+}
+
 export async function createRun(input: RunCreateInput): Promise<RunJob> {
+  if (input.frontier_candidate && (await probeRuntime()).frontier_selection !== true) {
+    throw new Error("当前运行服务还不能接收选题回执。请更新并重启本地运行服务。");
+  }
   return request<RunJob>("/api/runs", {
     method: "POST",
     body: JSON.stringify(input)
@@ -929,6 +1212,7 @@ export async function loadExecStats(): Promise<ExecStats> {
 
 export interface EvolutionObservation {
   observation_id?: string;
+  run_id?: string;
   topic?: string;
   status?: string;
   q0_status?: string;
@@ -1023,6 +1307,204 @@ export async function loadModelCalls(): Promise<ModelCallRecord[]> {  const body
   return body.calls;
 }
 
+export interface HarvestReceiptView {
+  schema_version: string;
+  status: "blocked" | "ok" | "empty" | "error";
+  question: string;
+  allow_network: boolean;
+  sort_by?: string;
+  network_used: boolean;
+  expansion: {
+    original?: string;
+    variants?: string[];
+    applied?: Array<{ variant?: string; replacements?: Array<{ group: string; matched: string; replaced_with: string }> }>;
+  };
+  candidates: Array<{ arxiv_id: string; title: string; url: string; year: number | null; published?: string; clue_only: boolean; span_eligible: boolean }>;
+  candidate_count: number;
+  downloaded: Array<{ arxiv_id: string; title: string; sha256: string | null; pdf: string | null }>;
+  downloaded_count: number;
+  skipped: Array<{ arxiv_id: string; reason: string }>;
+  literature: Record<string, unknown> | null;
+  errors: string[];
+  boundary: string;
+  fixture_mode: boolean;
+  receipt_path?: string;
+}
+
+export async function harvestFromArxiv(input: {
+  question: string;
+  target_dir?: string;
+  allow_network: boolean;
+  max_sources?: number;
+  max_results_per_query?: number;
+  max_variants?: number;
+  expand?: boolean;
+  sort_by?: "submittedDate" | "relevance";
+}): Promise<HarvestReceiptView> {
+  return request<HarvestReceiptView>(
+    "/api/literature/harvest",
+    { method: "POST", body: JSON.stringify(input) },
+    120000
+  );
+}
+
+export interface FrameSourcePool {
+  role: string;
+  query: string;
+  source_count: number;
+  span_count: number;
+  sources: Array<{ source_id: string; title: string; year?: number | null; sections?: string[] }>;
+}
+
+export interface FrameSourceJob {
+  job_id: string;
+  topic: string;
+  source_count: number;
+  span_count: number;
+  fixture_mode: boolean;
+  source_kind: string;
+  literature_sha256?: string;
+}
+
+export interface ResearchFrame {
+  schema_version: string;
+  status: string;
+  frame_sha256?: string;
+  problem_literature_sha256?: string;
+  question?: string;
+  domain?: string;
+  boundary?: string;
+  fixture_mode?: boolean;
+  source_mode?: string;
+  warnings?: string[];
+  selected_candidate_id?: string;
+  selected_idea_id?: string;
+  signal_space?: {
+    year?: number | null;
+    keywords?: string[];
+    signals?: Array<{ id: string; title: string; year?: number | null; venue?: string; evidence_ref?: string }>;
+  };
+  problem_space?: {
+    source?: string;
+    problems?: Array<{ id: string; statement: string; problem_stage?: string; source?: string; evidence_refs?: string[] }>;
+    coverage_gaps?: Array<string | { code?: string; message?: string; detail?: string }>;
+  };
+  source_pools?: { problem: FrameSourcePool };
+  solution_space?: { source?: string; technical_combinations?: Array<{
+    proposal_id: string; components: string[]; mechanism: string;
+    expected_observation?: string; baselines?: string[]; status?: string;
+  }> };
+  idea_candidates?: Array<{
+    idea_id: string; candidate_id: string; problem_id: string; title: string;
+    hypothesis: string; falsification: string; baselines?: string[]; novelty_status?: string;
+  }>;
+}
+
+export interface SolutionSpaceResult {
+  schema_version: "research-solution-space-0.1";
+  status: string;
+  problem_id: string;
+  problem_stage: string;
+  problem_frame_sha256: string;
+  technology_job_id: string;
+  technology_literature_sha256: string;
+  source_pools: {
+    problem: FrameSourcePool;
+    technology: FrameSourcePool;
+    overlap_source_ids: string[];
+  };
+  technical_combinations: Array<{
+    proposal_id: string;
+    components: string[];
+    mechanism: string;
+    expected_observation: string;
+    baselines: string[];
+    adaptation: string;
+    implementation_steps: string[];
+    problem_evidence_refs: string[];
+    technology_evidence_refs: string[];
+  }>;
+  warnings: string[];
+  fixture_mode: boolean;
+  requires_human_g1: true;
+  boundary: string;
+}
+
+export interface FrameHostPending {
+  status: "pending_host_turn";
+  turn_id: string;
+  boundary?: string;
+}
+
+export async function loadFrameSourceJobs(): Promise<{ sources: FrameSourceJob[] }> {
+  return request<{ sources: FrameSourceJob[] }>("/api/research/frame/source-jobs", undefined, 8000);
+}
+
+export async function generateFrameProblems(jobId: string): Promise<ResearchFrame | FrameHostPending> {
+  return request<ResearchFrame | FrameHostPending>("/api/research/frame/problems", {
+    method: "POST", body: JSON.stringify({ job_id: jobId })
+  }, 120000);
+}
+
+export async function generateFrameSolutions(input: {
+  job_id: string;
+  technology_job_id: string;
+  problem_id: string;
+  problem_stage: string;
+  expected_frame_sha256: string;
+}): Promise<SolutionSpaceResult | FrameHostPending> {
+  return request<SolutionSpaceResult | FrameHostPending>("/api/research/frame/solutions", {
+    method: "POST", body: JSON.stringify(input)
+  }, 120000);
+}
+
+export interface FrameComponent {
+  component_id: string;
+  label: string;
+  independent_sources: number;
+  source_titles?: string[];
+  evidence_ref?: string;
+  combinable?: boolean;
+}
+
+export interface UserCombinationResult {
+  schema_version: string;
+  run_id: string;
+  frame_sha256: string;
+  selection: { component_ids: string[]; labels: string[]; rationale: string };
+  combination: {
+    proposal_id: string;
+    components: string[];
+    mechanism: string;
+    expected_observation: string;
+    baselines: string[];
+    status: string;
+    origin: string;
+  };
+  idea: {
+    idea_id: string;
+    title: string;
+    hypothesis: string;
+    falsification: string;
+    baselines: string[];
+  };
+  boundary: string;
+  path?: string;
+}
+
+export async function combineFrameComponents(input: {
+  job_id: string;
+  component_a: string;
+  component_b: string;
+  rationale?: string;
+}): Promise<UserCombinationResult> {
+  return request<UserCombinationResult>(
+    "/api/research/frame/combine",
+    { method: "POST", body: JSON.stringify(input) },
+    30000
+  );
+}
+
 export async function loadRunEvents(jobId: string, after = 0): Promise<RunEvents> {
   return request<RunEvents>(
     `/api/runs/${encodeURIComponent(jobId)}/events?after=${encodeURIComponent(String(after))}`,
@@ -1032,9 +1514,7 @@ export async function loadRunEvents(jobId: string, after = 0): Promise<RunEvents
 }
 
 export async function loadRunArtifactJson<T>(artifactUrl: string): Promise<T> {
-  const response = await fetch(runtimeUrl(artifactUrl), { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(`artifact ${response.status}`);
-  return (await response.json()) as T;
+  return request<T>(artifactUrl, undefined, 15000);
 }
 
 export interface RsiEvalStory {

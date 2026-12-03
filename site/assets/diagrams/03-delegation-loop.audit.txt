@@ -1,0 +1,1 @@
+LAYOUT OK: 03-delegation-loop.svg — box labels centred, font >= 14.0, arrow endpoints on box borders

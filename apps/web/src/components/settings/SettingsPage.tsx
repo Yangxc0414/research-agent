@@ -1,9 +1,12 @@
 import { useEffect, useRef } from "react";
-import { APP_VERSION, BUILD_DATE } from "../../domain/catalog";
+import { APP_VERSION } from "../../domain/catalog";
 import type { SettingsSection } from "../../domain/types";
 import { usePreviewStore } from "../../state/previewStore";
 import { useWorkspaceStore } from "../../state/workspaceStore";
+import { canUseTeachingControls, CAPABILITY_META, runtimeAvailable } from "../../domain/capabilities";
+import type { CapabilityLevel } from "../../domain/capabilities";
 import { Icon } from "../Icon";
+import { useDialogFocus } from "../useDialogFocus";
 import type { IconName } from "../Icon";
 import { LineagePage } from "./LineagePage";
 import { ShortcutSettingsPage } from "./ShortcutSettings";
@@ -23,6 +26,7 @@ import {
   EvolutionSettingsPage,
   GeneralSettings,
   GuideSettingsPage,
+  MethodModelSettingsPage,
   ModelSettingsPage,
   PluginsSettingsPage
 } from "./SettingsSections";
@@ -55,7 +59,8 @@ const NAV_GROUPS: Array<{
     items: [
       { id: "runtime", label: "执行环境", icon: "globe" },
       { id: "usage", label: "使用统计", icon: "chart" },
-      { id: "lineage", label: "证据沿袭", icon: "branch" }
+      { id: "lineage", label: "证据沿袭", icon: "branch" },
+      { id: "methodModel", label: "方法模型", icon: "compass" }
     ]
   },
   {
@@ -74,6 +79,31 @@ const NAV_GROUPS: Array<{
   }
 ];
 
+/**
+ * What each settings surface can actually do here, per the design/128 audit.
+ * Declared once so the header can label it instead of making the user read the
+ * whole page to find out whether a toggle is real, demo-only, or needs the CLI.
+ */
+const SECTION_CAPABILITY: Record<SettingsSection, CapabilityLevel> = {
+  general: "real",
+  appearance: "real",
+  shortcuts: "real",
+  commands: "demo",
+  model: "real",
+  memory: "real",
+  agents: "demo",
+  plugins: "real",
+  evolution: "runtime",
+  runtime: "runtime",
+  usage: "real",
+  lineage: "demo",
+  methodModel: "real",
+  archive: "real",
+  data: "real",
+  guide: "real",
+  about: "real",
+};
+
 const SECTION_META: Record<SettingsSection, { group: string; label: string }> = NAV_GROUPS.reduce(
   (meta, group) => {
     for (const item of group.items) meta[item.id] = { group: group.label, label: item.label };
@@ -82,9 +112,7 @@ const SECTION_META: Record<SettingsSection, { group: string; label: string }> = 
   {} as Record<SettingsSection, { group: string; label: string }>
 );
 
-const TASK_SECTIONS = new Set<SettingsSection>(["plugins", "evolution"]);
-
-function SectionContent({ section }: { section: SettingsSection }) {
+function SectionContent({ section, lineageJobId }: { section: SettingsSection; lineageJobId?: string }) {
   switch (section) {
     case "general":
       return <GeneralSettings />;
@@ -114,7 +142,9 @@ function SectionContent({ section }: { section: SettingsSection }) {
     case "usage":
       return <UsageStats />;
     case "lineage":
-      return <LineagePage />;
+      return <LineagePage jobId={lineageJobId} />;
+    case "methodModel":
+      return <MethodModelSettingsPage />;
     case "archive":
       return <ArchiveSettingsPage />;
     case "data":
@@ -127,14 +157,20 @@ function SectionContent({ section }: { section: SettingsSection }) {
 }
 
 export function SettingsPage() {
-  const section = useWorkspaceStore((state) => state.ui.settingsSection);
-  const welcomeOpen = useWorkspaceStore((state) => state.ui.welcomeOpen);
+  const activeSection = useWorkspaceStore((state) => state.ui.settingsSection);
   const origin = useWorkspaceStore((state) => state.ui.settingsOrigin);
+  const teaching = useWorkspaceStore((state) => {
+    const source = state.ui.settingsOrigin;
+    return source.kind === "task" && canUseTeachingControls(state.tasks.find((task) => task.id === source.taskId));
+  });
   const actions = useWorkspaceStore((state) => state.actions);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
-  const activeSection = welcomeOpen && TASK_SECTIONS.has(section) ? "general" : section;
   const meta = SECTION_META[activeSection];
+  const capability = teaching && (activeSection === "plugins" || activeSection === "evolution")
+    ? "demo" : SECTION_CAPABILITY[activeSection];
   const backLabel = origin.kind === "welcome" ? "返回欢迎页" : `返回任务 · ${origin.label}`;
 
   useEffect(() => {
@@ -147,9 +183,10 @@ export function SettingsPage() {
   useEffect(() => {
     usePreviewStore.getState().close();
   }, []);
+  useDialogFocus(dialogRef, closeRef);
 
   return (
-    <div className="settings-page" role="dialog" aria-modal="true" aria-label="设置">
+    <div ref={dialogRef} className="settings-page" role="dialog" aria-modal="true" aria-label="设置">
       <header className="settings-titlebar">
         <button
           type="button"
@@ -164,8 +201,13 @@ export function SettingsPage() {
           <em>SETTINGS</em>
         </button>
         <div className="settings-titlebar-actions">
-          <span className="settings-badge">LOCAL · WORKSPACE</span>
+          {/* The global StaticModeNotice is mounted behind this full-screen modal,
+              so the settings surface has to disclose the static build itself. */}
+          <span className={`settings-badge${__STATIC_ONLY__ ? " is-static" : ""}`}>
+            {__STATIC_ONLY__ ? "STATIC · DEMO" : "LOCAL · WORKSPACE"}
+          </span>
           <button
+            ref={closeRef}
             type="button"
             className="icon-button settings-close"
             onClick={actions.closeSettings}
@@ -183,16 +225,11 @@ export function SettingsPage() {
             <span className="settings-back-label">{backLabel}</span>
           </button>
           <nav className="settings-nav-scroll" ref={navRef}>
-            {NAV_GROUPS.map((group) => {
-              const items = welcomeOpen
-                ? group.items.filter((item) => !TASK_SECTIONS.has(item.id))
-                : group.items;
-              if (!items.length) return null;
-              return (
+            {NAV_GROUPS.map((group) => (
                 <div className="settings-nav-group" key={group.label}>
                   <span className="settings-nav-label">{group.label}</span>
                   <div className="settings-nav-items">
-                    {items.map((item) => (
+                    {group.items.map((item) => (
                       <button
                         key={item.id}
                         type="button"
@@ -206,14 +243,11 @@ export function SettingsPage() {
                     ))}
                   </div>
                 </div>
-              );
-            })}
+            ))}
           </nav>
           <div className="settings-nav-foot">
-            <span>LOCAL WORKSPACE</span>
+            <span>{runtimeAvailable ? "本地工作台" : "公开演示"}</span>
             <b>v{APP_VERSION}</b>
-            <small>{BUILD_DATE} · STATIC ADAPTER</small>
-            {welcomeOpen && <small>模型 / 插件 / 自进化将在会话内开放</small>}
           </div>
         </aside>
 
@@ -224,8 +258,11 @@ export function SettingsPage() {
                 <span>{meta.group}</span>
                 <i>/</i>
                 <span>{meta.label}</span>
+                <span className={`settings-cap is-${capability}`} title={CAPABILITY_META[capability].hint}>
+                  {CAPABILITY_META[capability].label}
+                </span>
               </div>
-              <SectionContent section={activeSection} />
+              <SectionContent section={activeSection} lineageJobId={origin.kind === "task" ? origin.lineageJobId : undefined} />
             </div>
           </div>
         </main>

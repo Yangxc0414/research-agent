@@ -2,7 +2,7 @@
 id: experiment
 name: 实验设计
 stage: S4
-version: 0.9.0
+version: 0.12.0
 status: pilot
 owner: research-agent
 inputs:
@@ -86,7 +86,8 @@ invariants:
 
 ## Contract
 
-- 输入：question / hypothesis / baseline / primary_metric / controls / seeds / budget / evidence / language / idea_id；
+- 输入：question / hypothesis / baseline / primary_metric / controls / seeds / budget / evidence / language / idea_id / 可选 method_context；
+- `method_context` 进入 designer payload 与 warnings；其 `iteration_rule.detail` 作为方法停止规则来源，后接统一的人工冻结约束。pipeline 的 `method-check.json` 是 advisory，不改变 `ready_for_g2` 或 G2；
 - 输出：`DesignCard` + 预注册检查项；
 - 缺少 hypothesis/baseline/metric/budget/control → `needs_human`；
 - 完整 → `ready_for_g2`，仍必须人工签 G2；
@@ -133,6 +134,10 @@ invariants:
 
 ## Changelog
 
+- 2026-12-01 · v0.12.0 · status=pilot · 设计锚定实验先例（用户要求"实验让 agent 参考参考文章的实验来设计"）：新增确定性提取器 `research_agent/experiment_precedent.py`（无网络/无模型），按 metric/dataset/protocol 三类词表从检索全文里选出实验设置句（每类 ≤3、共 ≤10，主题词命中优先排序，prescreen 词表驱动），`ExperimentRequest.precedents` 以 `payload_view`（kind/ref/quote）注入 designer payload 的 `experiment_precedents`。EXPERIMENT_SYSTEM 升级：baseline/controls 优先采用先例句中的方法名、primary_metric 必须是标准标识符（f1/precision/recall/accuracy/auc/fpr/error_rate/detection_rate/mutation_score）、budget 必须含数字、采纳先例须以 span 引用标注、无合适先例须留空不得编造。pipeline 侧 evidence 也改为先例 span 优先、语序 prose 只补位。两类确定性兜底应对模型输出抖动（两次真实 run 一次给出 fpr、一次复读旧值）：① `_apply_model_draft` 允许替换"上游已有但不可执行"的字段（metric 描述句/无数字 budget），`normalise_metric_identifier()` 把描述句词法归一为标识符；② 归一化仍失败时 budget 回退到确定性的 `N seeds x M arms`（N=本次 seeds、M=arms 数，都是真实配置值，不含编造）。每次替换/归一/回退都写 warning 并保持 needs_human；零先例时写 warning 要求 G2 额外人工审查；precedents 是 advisory grounding，不是 evidence、不产数字、不改变 G2 人工门与"no run, no metric, no Claim"边界。
+- 2026-11-24 · v0.11.0 · status=pilot · 方法执行上下文：ExperimentRequest.method_context 进入 designer payload；iteration_rule.detail 作为停止规则来源；pipeline 另落 advisory method-check，不改变 G2。
+- 2026-11-18 · v0.10.0 · status=pilot · S4 设计可附带 ESE 方法完整性检查：pipeline --ese-method 生成 ese-method.json（advisory，不改变设计字段/状态/门禁）
+- 2026-11-18 · v0.9.1 · status=pilot · 设计草稿增加字段形状警告：primary_metric 若是句子而非指标标识、budget 无可测数字时各记一条 warning；不改变 status 与门禁
 - 2026-11-10 · v0.9.0 · status=pilot · 模块(3)实验执行从"仅生成包"升级为可执行用户指定本地命令（类 Codex）：新增 `research_agent/local_exec.py` 与 CLI `experiment local-init/local-approve/local-run/local-ingest`，落实 ARCHITECTURE §4 目标契约（command argv + env_prefix + cwd + expected_outputs + timeout）。治理不变：仅 CLI、需 approve+--allow-execute、不用 shell（argv 直跑，防注入）、env allowlist、不装依赖；approve 绑定 spec 哈希，批准后改 spec 即拒绝；记录 command/env_prefix/git commit/platform/stdout/stderr/产物哈希；local-ingest 校验哈希产 local-evidence（claim_eligible=false，需人签才成结果），失败/超时/缺产物保留 incomplete。MCP/HTTP 不暴露 local-run。新增 tests/test_local_exec.py。
 - 2026-11-01 · v0.8.2 · status=pilot · empirical 预检不再只回一句按顺序解决：每条 blocker 生成确切 CLI（literature run 取 run-context 的 goal、synthesize、innovation review、scaffold、ingest、claim），输出新增 blocker_actions 与 ordering；实验包不存在时记为 blocker 而不是抛异常。新增 tests/test_empirical_commands.py 2 项。
 - 2026-10-30 · v0.8.1 · status=pilot · 0.8.1（2026-10-30）：freeze_design/freeze 不再假设 seeds 是 int。pipeline 在部分路径把 seeds 写成实际种子列表，导致按文档命令 protocol freeze-design --design <run>/experiment.json 直接 TypeError 崩溃（严格模式的门后路径因此完全走不通）。改为统一调用 contracts.seed_count()：列表取长度、数字原样、字符串数字可接受、布尔与其它形状给出清晰错误。tests.test_pipeline 20 项 OK。

@@ -11,8 +11,28 @@
 (function () {
   "use strict";
 
-  var MODE_TEXT =
+  var MODE_TEXT_SIM =
     "静态演示模式：本页数值来自快照 / fixture（固定演示样本），不是实时检索或真实实验；真实运行、人工签核与导出只在本地 CLI 可用。";
+
+  var MODE_TEXT_REPLAY =
+    "真实运行回放（只读）：本页展示一次已发生运行的输入与产物，fixture_mode: false；页面不会重新执行或改动任何数据，人工签署与导出仍只在本地 CLI 完成。";
+
+  // Some Pages subpages replay a real run (fixture_mode: false) while others are
+  // fixtures. Detecting the page's own declaration avoids slapping a "SIM / 演示
+  // 数据" banner onto a page that explicitly says it is a real run — a direct
+  // contradiction a reader cannot reconcile.
+  function isRealReplay() {
+    var replay = document.querySelector("[data-replay-fixture]");
+    if (replay) return replay.getAttribute("data-replay-fixture") === "false";
+    var text = (document.body.textContent || "").slice(0, 4000);
+    return /fixture_mode:\s*false/.test(text) || /非\s*SIM/.test(text) ||
+      /REAL ESE STUDY/.test(text) ||
+      !!document.querySelector("[data-demo-chain], [data-demo-study]");
+  }
+
+  function modeText() {
+    return isRealReplay() ? MODE_TEXT_REPLAY : MODE_TEXT_SIM;
+  }
 
   var TERMS = {
     "SPEC": { zh: "模块规格", desc: "每个能力先写「合同」再写代码；改行为必须先改规格，代码不能偷偷越权。" },
@@ -80,7 +100,11 @@
     "NO-API": { zh: "无 API", desc: "静态预览不调用后端，状态只存在浏览器本地。" },
     "scored-verdict": { zh: "评分判定", desc: "按固定口径给候选打的判定分，用于演示度量，不是研究结论。" },
     "FailureRecord": { zh: "失败记录", desc: "一次失败运行的过程留痕；负结果会保留，不改成绿灯叙事。" },
-    "manifest": { zh: "导出清单", desc: "允许导出的产物列表；上游失效或人签缺失时会被锁住。" }
+    "manifest": { zh: "导出清单", desc: "允许导出的产物列表；上游失效或人签缺失时会被锁住。" },
+    "MethodExecutionContext": { zh: "方法执行上下文", desc: "把阶段任务、协议字段、检查项、证据/推论规则和阶段角色绑定成一个可哈希对象。" },
+    "context_sha256": { zh: "上下文指纹", desc: "方法执行上下文的内容哈希；任一任务或约束变化都会产生新指纹。" },
+    "advisory": { zh: "只作提示", desc: "供人和 agent 核对的检查回执；不会自动通过门禁、签署 claim 或替代研究判断。" },
+    "inference_rule": { zh: "推论规则", desc: "规定一类证据能支持什么结论，例如统计推论、模式匹配或主题综合。" }
   };
 
   var PAGES = {
@@ -142,12 +166,29 @@
         { tone: "warn", label: "标注「仅说明」或「（SIM）」的按钮不会改变数据；可用指令见下方清单" }
       ]
     },
+    method: {
+      summary: "阶段 × 方法工作台：研究内容先映射到方法，再由元模型端口推导覆盖与顺序；每个阶段绑定带 SHA-256 的执行上下文。这里预览的是计划与方法约束，不是某次真实 run 的回执。",
+      terms: ["MethodExecutionContext", "context_sha256", "inference_rule", "advisory", "gate", "artifact", "RunCapsule", "EA", "claim", "fixture", "SIM"],
+      legend: [
+        { tone: "info", label: "实线 = 要素/证据依赖；青色 = 已实现机制；黄色 = 人工门；灰色 = 跳过或 roadmap" },
+        { tone: "warn", label: "方法检查与证据支撑回执均为 advisory；不能自动通过 G1/G2/S5b/G5" }
+      ]
+    },
+    docs: {
+      summary: "设计文档索引：主页、运行回放、方法编排、创新演示与自进化页面都遵循同一套证据门和图示语法。文档是设计依据，不是运行结果。",
+      terms: ["SPEC", "artifact", "gate", "EA", "claim", "closure", "provenance", "advisory", "fixture", "SIM"],
+      legend: [
+        { tone: "info", label: "实线 = 前向流程；虚线 = 已实现反馈；灰色虚线 = roadmap；红 = 人工门" },
+        { tone: "warn", label: "文档中的目标或方案不等于当前已实现能力" }
+      ]
+    },
     demo: {
-      summary: "研究运行控制台（SIM）：用固定样本回放证据链与导出闸门。所有数值是演示数据，负结果与失败判定会原样保留。",
+      summary: "真实本地运行的静态快照：按阶段展示输入、命令与产物，以及证据链与导出闸门。负结果与失败判定原样保留；本页不重新执行任何步骤。",
       terms: ["SIM", "fixture", "stale", "EA", "claim", "closure", "span", "scored-verdict", "FailureRecord", "manifest", "bound_claim", "gate"],
       legend: [
-        { tone: "warn", label: "标注「仅说明」的按钮点击后只显示一条说明，不会改变数据或执行操作" },
-        { tone: "info", label: "红 = 人工门 / 阻断；青 = 自动门；虚线 = 反馈回指" }
+        { tone: "ok", label: "绿 = 阶段完成 / 产物已生成" },
+        { tone: "warn", label: "黄 = 待人工 / 需复核；红 = 阻断或失效" },
+        { tone: "info", label: "状态色不表示在线执行；真实运行静态快照 ≠ Pages 正在跑科研" }
       ]
     }
   };
@@ -160,17 +201,20 @@
   }
 
   function buildGuide(cfg) {
-    var section = make("section", "dl-guide");
+    var section = make("details", "dl-guide");
     section.setAttribute("aria-label", "本页阅读说明");
 
-    var head = make("div", "dl-guide-head");
-    head.appendChild(make("span", "dl-tag", "静态演示 · STATIC / SIM"));
+    var head = make("summary", "dl-guide-head");
+    head.appendChild(make("span", "dl-tag", isRealReplay() ? "真实运行回放 · 只读" : "静态演示 · STATIC / SIM"));
+    // The chain/study pages already carry their own source pill; avoid a second
+    // mode sentence when the guide is expanded on those pages.
+
     head.appendChild(make("b", "", "这一页在讲什么"));
     head.appendChild(make("span", "dl-readonly", "只读预览 · 不执行操作"));
     section.appendChild(head);
 
     section.appendChild(make("p", "dl-summary", cfg.summary));
-    section.appendChild(make("p", "dl-mode", MODE_TEXT));
+    section.appendChild(make("p", "dl-mode", modeText()));
 
     var details = make("details", "dl-glossary");
     details.appendChild(make("summary", "", "本页术语（点击展开中文解释）· " + cfg.terms.length + " 条"));
@@ -202,7 +246,9 @@
     var pres = document.querySelectorAll("pre:not([data-dl-cli-done])");
     Array.prototype.forEach.call(pres, function (pre) {
       var text = pre.textContent || "";
-      if (!/python -m research_agent|research_agent\.cli/.test(text)) return;
+      // Match both `python -m research_agent` and a quoted interpreter path
+      // like `"D:/Program Files/Python38/python.exe" -m research_agent`.
+      if (!/(-m\s+research_agent|research_agent\.cli|python\s+-m\s+research_agent)/.test(text)) return;
       pre.setAttribute("data-dl-cli-done", "1");
       var note = make("div", "dl-cli-note");
       note.appendChild(make("span", "", "本地 CLI 命令 · 网页不会执行它 · <尖括号> 占位符需替换为实际路径 / ID"));
@@ -234,15 +280,55 @@
     });
   }
 
+  function mountSharedNavigation() {
+    var bar = document.querySelector(".sp-top");
+    if (!bar || bar.getAttribute("data-shell-ready") === "1") return;
+    var home = bar.querySelector(".sp-home");
+    var prefix = home ? (home.getAttribute("href") || "../") : "../";
+    var chip = bar.querySelector(".sp-chip");
+    var chipText = chip ? chip.textContent : "静态演示 · 只读";
+    bar.textContent = "";
+
+    var brand = make("a", "sp-brand", "Research Agent");
+    brand.setAttribute("href", prefix);
+    brand.appendChild(make("small", "", "受治理科研工作台"));
+    bar.appendChild(brand);
+    bar.appendChild(make("span", "sp-chip", chipText));
+
+    var nav = make("nav", "sp-sib");
+    nav.setAttribute("aria-label", "站点导航");
+    var routes = [
+      ["", "主页"], ["app/", "工作台"], ["demo/", "运行回放"], ["method/", "方法编排"],
+      ["innovation/", "创新演示"], ["rsi/", "自进化"], ["qoder/", "接入"], ["docs/", "文档"]
+    ];
+    var current = window.location.pathname.replace(/index\.html$/, "");
+    routes.forEach(function (route) {
+      var link = make("a", "", route[1]);
+      link.setAttribute("href", prefix + route[0]);
+      var target = new URL(prefix + route[0], window.location.href).pathname.replace(/index\.html$/, "");
+      var active = route[0] === "demo/" ? current.indexOf(target) === 0 : current === target;
+      if (active) link.setAttribute("aria-current", "page");
+      nav.appendChild(link);
+    });
+    bar.appendChild(nav);
+    bar.setAttribute("data-shell-ready", "1");
+  }
+
   function mount() {
+    mountSharedNavigation();
     if (document.body.getAttribute("data-dl-mounted") === "1") return;
-    var page = document.body.getAttribute("data-dl-page") || "";
+    // The page marker lives on <main>, not <body> — reading only body meant the
+    // guide never mounted on any Pages subpage. Read from either.
+    var main = document.querySelector("main") || document.body;
+    var page = (main.getAttribute("data-dl-page") || document.body.getAttribute("data-dl-page") || "");
     var cfg = PAGES[page];
     if (!cfg) return;
     document.body.setAttribute("data-dl-mounted", "1");
 
-    var main = document.querySelector("main") || document.body;
-    main.insertBefore(buildGuide(cfg), main.firstChild);
+    var guide = buildGuide(cfg);
+    var guideSlot = main.querySelector("[data-dl-guide-slot]");
+    if (guideSlot) guideSlot.appendChild(guide);
+    else main.insertBefore(guide, main.firstChild);
     markCliBlocks();
     markInfoOnlyButtons();
 

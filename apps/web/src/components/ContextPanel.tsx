@@ -5,25 +5,45 @@ import { writingCard } from "../domain/seed";
 import type { AutopilotSnapshot, AutoStage, Card, ClosureInventory, ContextTab, EvidenceItem, EvidencePackage, GateStatus, ProjectExperimentInventory, ProjectSummary, ResearchTask, RuntimeFlowMode, RuntimeSource, RuntimeTaskType } from "../domain/types";
 import { selectCurrentTask, useWorkspaceStore } from "../state/workspaceStore";
 import { claimSignCommand, closureSignCommand, experimentApproveCommands, protocolFreezeCommand } from "../domain/gateCommands";
-import { claimSignatureLabel } from "../domain/claimSignature";
+import { claimSignatureIsVerified, claimSignatureLabel } from "../domain/claimSignature";
+import { overallVerdict } from "../domain/researchVerdict";
+import { frontierReferenceKey } from "../domain/frontierReferences";
+import { canUseTeachingControls, describeRuntimeError, runtimeAvailable } from "../domain/capabilities";
+import { RUNTIME_MODEL_STAGES } from "../domain/runtimeModelStages";
 import { hypothesisConvergence, literatureCoverage } from "../domain/researchBrief";
-import { defaultRuntimeSource, runtimeRunState, runtimeSourceLabel } from "../domain/runtimeSnapshot";
+import { defaultRuntimeSource, draftResearchBrief, RUNTIME_TOPIC_LIMIT, runtimeRunState, runtimeSourceLabel } from "../domain/runtimeSnapshot";
 import type { ResearchCheck } from "../domain/researchBrief";
-import { probeRuntime, loadAutopilotStatus, loadEvolutionActive, loadEvolutionObservations, loadProjectClosures, loadProjects, loadProjectExperiments } from "../adapters/runtimeApi";
-import type { EvolutionActive, EvolutionObservations, RuntimeHealth } from "../adapters/runtimeApi";
+import { probeRuntime, loadAutopilotStatus, loadProjectClosures, loadProjects, loadProjectExperiments, runtimeUrl } from "../adapters/runtimeApi";
+import type { RuntimeHealth } from "../adapters/runtimeApi";
+import { EmptyState } from "./EmptyState";
 import { GateCommandItem, HumanGateCommand } from "./HumanGateCommand";
+import { gateIdForCard } from "../domain/gateContracts";
+import { buildLiteratureLedger, hasLiteratureLayer } from "../domain/literatureLedger";
+import { humanTurns } from "../domain/humanTurns";
+import { stageLabel } from "../domain/demoPlayer";
 import { Icon } from "./Icon";
 import { GovernancePanel } from "./GovernancePanel";
 import { RsiStoryPanel } from "./RsiStoryPanel";
 import { HostModelPanel } from "./HostModelPanel";
+import { EvolutionRuntimeContext } from "./EvolutionRuntimeContext";
+import { EvidenceGraphPanel } from "./EvidenceGraphPanel";
+import { EseRunsPanel } from "./EseRunsPanel";
+import { ResearchFramePanel } from "./ResearchFramePanel";
+import { LocalBrokerPanel } from "./LocalBrokerPanel";
+import { FlowDemo } from "./FlowDemo";
+import { EVIDENCE_PROFILES, loadMethodRegistry, type MethodRegistryData } from "../domain/methodModel";
 
 const TABS: Array<{ id: ContextTab; label: string }> = [
-  { id: "brief", label: "BRIEF" },
-  { id: "run", label: "RUN" },
-  { id: "evidence", label: "EVIDENCE" },
-  { id: "projects", label: "PROJECTS" },
-  { id: "evolution", label: "EVOLUTION" },
-  { id: "eval", label: "EVAL" }
+  { id: "brief", label: "任务简报" },
+  { id: "run", label: "运行" },
+  { id: "frame", label: "研究框架" },
+  { id: "evidence", label: "证据" },
+  { id: "projects", label: "项目" },
+  { id: "flow", label: "演示流程" },
+  { id: "evolution", label: "演化" },
+  { id: "eval", label: "评估" },
+  { id: "ese", label: "ESE 运行" },
+  { id: "local", label: "本地" }
 ];
 
 const GATE_NAMES: Record<string, string> = {
@@ -32,6 +52,27 @@ const GATE_NAMES: Record<string, string> = {
   G2: "Protocol",
   S5: "EA sealed",
   G5: "Closure"
+};
+
+// Authorized, synthetic acceptance inputs shipped in the repository. Prefilling
+// them removes a step that otherwise blocks every first run; the operator can
+// still replace both paths with their own authorized files.
+const SECURITY_EXAMPLE_INPUTS: Record<
+  "waf" | "ai-security" | "software-security",
+  { input: string; authorization: string }
+> = {
+  waf: {
+    input: "modules/security-assessment/examples/waf-cases.json",
+    authorization: "modules/security-assessment/examples/waf-authorization.json"
+  },
+  "ai-security": {
+    input: "modules/security-assessment/examples/ai-cases.json",
+    authorization: "modules/security-assessment/examples/ai-authorization.json"
+  },
+  "software-security": {
+    input: "modules/security-assessment/examples/software-security",
+    authorization: "modules/security-assessment/examples/software-authorization.json"
+  }
 };
 
 function statusTone(status: GateStatus): string {
@@ -50,16 +91,39 @@ function runtimeGateTone(status: string): string {
 
 type RuntimeCard = Extract<Card, { type: "runtime-run" }>;
 
+const RUN_STATUS_LABELS: Record<string, string> = {
+  WAITING: "会话草稿",
+  QUEUED: "正在排队",
+  RUNNING: "正在运行",
+  FAILED: "运行失败",
+  BLOCKED: "运行已阻断",
+  "NEEDS EVIDENCE": "需要补证据",
+  "NEEDS HUMAN": "待人工处理",
+  COMPLETED: "运行记录已就绪"
+};
+
+const RUN_STOP_LABELS: Record<string, string> = {
+  Q0: "Q0 文献覆盖",
+  G1: "G1 假设选择",
+  G2: "G2 协议冻结",
+  S5b: "S5b 实验主张",
+  G5: "G5 证据闭合",
+  evidence_binding: "证据绑定",
+  workflow: "活动依赖"
+};
+
 function StageAction({
   children,
   onClick,
   disabled = false,
-  primary = false
+  primary = false,
+  title
 }: {
   children: ReactNode;
   onClick: () => void;
   disabled?: boolean;
   primary?: boolean;
+  title?: string;
 }) {
   return (
     <button
@@ -67,6 +131,7 @@ function StageAction({
       className={`stage-action${primary ? " primary" : ""}`}
       onClick={onClick}
       disabled={disabled}
+      title={title}
     >
       {children}
     </button>
@@ -97,8 +162,8 @@ function StageDetailBody({ task, stage, index }: { task: ResearchTask; stage: Au
   const [gateRevealed, setGateRevealed] = useState(false);
   const autoBusy = task.auto.running;
   const claim = task.evidence.find((item) => item.kind === "claim");
-  const claimSigned = claim?.status === "signed";
   const claimLabel = claimSignatureLabel(claim);
+  const claimSigned = claimSignatureIsVerified(claim);
   const hypotheses = task.evidence.filter((item) => item.kind === "hypothesis");
   const g5 = task.gates.find((gate) => gate.id === "G5");
   const coverage = literatureCoverage(task);
@@ -272,6 +337,15 @@ function StageDetailBody({ task, stage, index }: { task: ResearchTask; stage: Au
           <StageAction
             onClick={actions.runExperiment}
             disabled={!task.protocolFrozen || autoBusy || task.evaluation.hiddenAccessCount > 0}
+            title={
+              !task.protocolFrozen
+                ? "G2 是人工门：协议须在终端冻结，网页不冻结。演示请用「全自动推进」或「完整闭环」会话。"
+                : autoBusy
+                  ? "全自动运行中，先暂停"
+                  : task.evaluation.hiddenAccessCount > 0
+                    ? "held-out 已消耗，不能重跑"
+                    : undefined
+            }
           >
             运行 3 seeds
           </StageAction>
@@ -290,7 +364,14 @@ function StageDetailBody({ task, stage, index }: { task: ResearchTask; stage: Au
           <span>EA<b>{task.run?.ea ?? "NOT SEALED"}</b></span>
         </div>
         <div className="stage-detail-actions">
-          <StageAction primary onClick={actions.signClaim}>
+          <StageAction
+            primary
+            onClick={
+              claimLabel.state === "unsigned" || claimLabel.state === "missing"
+                ? actions.signClaim
+                : actions.openClaimGate
+            }
+          >
             {claimLabel.state === "unsigned" || claimLabel.state === "missing"
               ? "签署 claim · 人工门"
               : "查看 claim 签署来源"}
@@ -378,9 +459,10 @@ function StageDetailBody({ task, stage, index }: { task: ResearchTask; stage: Au
 function useRuntimeHealth() {
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
   const [offline, setOffline] = useState(false);
+  const settingsOpen = useWorkspaceStore((state) => state.ui.settingsOpen);
 
   useEffect(() => {
-    if (__STATIC_ONLY__) return;
+    if (__STATIC_ONLY__ || settingsOpen) return;
     let cancelled = false;
     let timer = 0;
     const load = () => {
@@ -400,7 +482,7 @@ function useRuntimeHealth() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [settingsOpen]);
 
   return { health, offline };
 }
@@ -428,41 +510,62 @@ function RuntimePreflight({
   }
   if (!health) return null;
   const blocking = health.model_readiness?.blocking ?? [];
-  if (health.research_mode === "production" && !health.production_ready) {
-    return (
-      <div className="run-preflight is-warn">
-        <Icon name="shield" size={13} />
-        <div>
-          <b>生产模式未就绪</b>
-          <small>{blocking.slice(0, 3).join(" · ") || "required 模块尚未全部绑定并配置 key"}</small>
-          <button type="button" onClick={() => actions.openSettings("model")}>
-            打开模型设置
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const production = health.research_mode === "production";
+  const ready = Boolean(health.production_ready);
+  const modules = health.model_readiness?.modules;
   return (
-    <div className={`run-preflight ${health.production_ready ? "is-ok" : "is-test"}`}>
-      <Icon name={health.production_ready ? "check" : "shield"} size={13} />
+    <div className={`run-preflight ${production && !ready ? "is-warn" : ready ? "is-ok" : "is-test"}`}>
+      <Icon name={ready ? "check" : "shield"} size={13} />
       <div>
-        <b>{health.production_ready ? "runtime · production ready" : "runtime · test 模式"}</b>
+        <b>{production ? "生产模式" : health.research_mode === "test" ? "测试模式" : "运行服务"}
+          {" · "}{ready ? "模型配置齐备" : production ? "模型配置未就绪" : "按阶段检查模型配置"}</b>
         <small>
-          {health.production_ready
-            ? "required 模块已绑定并配置 key；claim/closure/导出仍需人工。"
-            : "缺模型 key 时会回退规则/模板，仅用于流程验证；正式结果需配置 API key 与模块绑定。"}
+          {production && !ready
+            ? blocking.slice(0, 2).join(" · ") || "请检查必需阶段的模型绑定和密钥。"
+            : "运行按实际进入的研究阶段读取绑定。"}
         </small>
+        {modules && <details className="run-model-bindings">
+          <summary>查看运行服务的模型绑定</summary>
+          <dl>
+            {RUNTIME_MODEL_STAGES.map((stage) => {
+              const binding = modules[stage.id];
+              const description = !binding ? "未报告"
+                : !binding.wired ? "阶段尚未接入"
+                : !binding.bound_profile ? "未绑定"
+                : `${binding.bound_profile} · ${binding.key_configured ? "密钥已配置" : "缺少可用密钥"}`;
+              return <div key={stage.id}><dt>{stage.label}</dt><dd>{description}</dd></div>;
+            })}
+          </dl>
+        </details>}
+        <button type="button" onClick={() => actions.openSettings("model")}>打开模型设置</button>
       </div>
     </div>
   );
 }
 
-function RunContext({ task }: { task: ResearchTask }) {
+function RunContext({
+  task,
+  methodId,
+  onMethodChange
+}: {
+  task: ResearchTask;
+  methodId: string;
+  onMethodChange: (methodId: string) => void;
+}) {
   const actions = useWorkspaceStore((state) => state.actions);
   const { health, offline } = useRuntimeHealth();
-  const [runtimeSource, setRuntimeSource] = useState<RuntimeSource>(() => defaultRuntimeSource(task));
+  const [runtimeSource, setRuntimeSource] = useState<RuntimeSource | "">(
+    () => task.conversationDraft && !task.runtime ? "" : defaultRuntimeSource(task)
+  );
+  const [submitting, setSubmitting] = useState(false);
   const [runtimeTaskType, setRuntimeTaskType] = useState<RuntimeTaskType>("auto");
+  // Review mode still stops at every human gate after the stages run, but unlike
+  // strict it does not halt before S5 when no G1 decision / frozen protocol file
+  // was supplied. It is the only mode where a first-time operator can see the
+  // whole chain (literature -> idea -> design -> run -> paper) and the gate report.
   const [runtimeFlowMode, setRuntimeFlowMode] = useState<RuntimeFlowMode>("review");
+  const [dynamicWorkflow, setDynamicWorkflow] = useState(false);
+  const [workflowStateFile, setWorkflowStateFile] = useState("");
   const [runtimeDataset, setRuntimeDataset] = useState<"" | "iris" | "breast_cancer" | "chemlab">(() => {
     const value = (task.run?.dataset ?? "").toLowerCase();
     if (value.includes("chemlab")) return "chemlab";
@@ -471,15 +574,40 @@ function RunContext({ task }: { task: ResearchTask }) {
     return "";
   });
   const [runtimeSeeds, setRuntimeSeeds] = useState(() => task.protocol?.seeds ?? task.run?.seeds ?? 3);
+  const [securityDomain, setSecurityDomain] = useState<"" | "waf" | "ai-security" | "software-security">("");
+  const [securityInput, setSecurityInput] = useState("");
+  const [securityAuthorization, setSecurityAuthorization] = useState("");
   const [g1DecisionFile, setG1DecisionFile] = useState("");
   const [protocolFile, setProtocolFile] = useState("");
   const [claimFile, setClaimFile] = useState("");
   const [bibliographyFile, setBibliographyFile] = useState("");
   const [runDir, setRunDir] = useState("");
+  const [frontierKey, setFrontierKey] = useState("");
+  const [methodRegistry, setMethodRegistry] = useState<MethodRegistryData | null>(null);
+  useEffect(() => {
+    if (!runtimeAvailable) return;
+    let cancelled = false;
+    void loadMethodRegistry().then((registry) => {
+      if (!cancelled) setMethodRegistry(registry);
+    });
+    return () => { cancelled = true; };
+  }, []);
   const runtimeCard = [...task.messages]
     .reverse()
     .find((entry) => entry.card?.type === "runtime-run")?.card as RuntimeCard | undefined;
   const runtimeBacked = Boolean(task.runtime ?? runtimeCard);
+  const draftOnly = task.conversationDraft && !runtimeBacked;
+  const candidates = (task.frontierReferences ?? []).filter((reference) => reference.planInput);
+  const selectedCandidate = candidates.find((reference) => frontierReferenceKey(reference) === frontierKey);
+  const method = selectedCandidate?.method ?? methodId;
+  const methodOptions = methodRegistry?.methods.map((entry) => ({ id: entry.id, label: entry.name_zh }))
+    ?? Object.keys(EVIDENCE_PROFILES).map((id) => ({ id, label: id }));
+  const methodLabel = methodOptions.find((entry) => entry.id === method)?.label ?? method;
+  const incompatibleSource = Boolean(selectedCandidate?.fixture && runtimeSource && runtimeSource !== "fixture");
+  const frontierUnsupported = Boolean(selectedCandidate && health && !health.frontier_selection);
+  const brief = draftOnly ? draftResearchBrief(task) : "";
+  const briefLength = brief.trim().length;
+  const invalidBrief = draftOnly && (briefLength < 2 || briefLength > RUNTIME_TOPIC_LIMIT);
   const sourceUnavailable = Boolean(
     health
     && ((runtimeSource === "local" && !health.local_corpus)
@@ -498,20 +626,37 @@ function RunContext({ task }: { task: ResearchTask }) {
       setRuntimeFlowMode("strict");
     }
   }, [runtimeTaskType, runtimeDataset]);
+
+  // Security assessment reads authorized input files, not the literature arm;
+  // but Q0 still needs locatable full-text spans, which only the local corpus
+  // can supply. Fixture/real-corpus silently block at Q0, so switch to local
+  // (when configured) and prefill the shipped synthetic acceptance files.
+  useEffect(() => {
+    if (!securityDomain) return;
+    if (health?.local_corpus) {
+      setRuntimeSource((current) => (current === "local" ? current : "local"));
+    }
+    const example = SECURITY_EXAMPLE_INPUTS[securityDomain];
+    if (example) {
+      setSecurityInput((current) => current.trim() || example.input);
+      setSecurityAuthorization((current) => current.trim() || example.authorization);
+    }
+  }, [securityDomain, health?.local_corpus]);
   const autoExpand = useWorkspaceStore((state) => state.preferences.autoExpandRunning);
   const claim = task.evidence.find((item) => item.kind === "claim");
-  const claimSigned = task.evidence.some((item) => item.kind === "claim" && item.status === "signed");
   const claimLabel = claimSignatureLabel(claim);
+  const claimSigned = claimSignatureIsVerified(claim);
   const done = task.autoStages.filter((stage) => stage.status === "done").length;
   const skipped = task.autoStages.filter((stage) => stage.status === "skipped").length;
-  const progress = runtimeBacked
-    ? Math.round((task.completedStages.length / task.autoStages.length) * 100)
-    : Math.round((done / task.autoStages.length) * 100);
+  const runnableStages = task.autoStages.filter((stage) => stage.status !== "skipped").length;
+  const progress = runnableStages
+    ? Math.round((done / runnableStages) * 100)
+    : 0;
   const runtimeLabel = runtimeRunState(runtimeCard);
   const runtimeLive = runtimeCard?.status === "queued" || runtimeCard?.status === "running";
   const pausedAtGate = task.auto.running && task.auto.paused && task.auto.gate === "claim";
   const stateLabel = !task.auto.running
-    ? done === task.autoStages.length && done > 0
+    ? runnableStages > 0 && done === runnableStages
       ? "待人工闭合"
       : "IDLE"
     : pausedAtGate
@@ -629,11 +774,21 @@ function RunContext({ task }: { task: ResearchTask }) {
               </p>
             )}
           </>
+        ) : draftOnly ? (
+          <div className="card-label"><span>运行设置</span></div>
         ) : (
           <>
             <div className="card-label">
               <span>GOVERNED AUTO</span>
-              <em>{task.auto.cycle ? `CYCLE ${task.auto.cycle}` : "演示数据"}</em>
+              <em title={task.replay?.source ?? undefined}>
+                {task.auto.cycle
+                  ? `CYCLE ${task.auto.cycle}`
+                  : task.replay?.basis === "real"
+                    ? "真实回放"
+                    : task.replay?.basis === "fixture"
+                      ? "FIXTURE · 真实执行"
+                      : "演示数据"}
+              </em>
             </div>
             <div className="run-state-row">
               <span className={`run-state${task.auto.running && !task.auto.paused ? " is-live" : ""}`}>
@@ -681,8 +836,57 @@ function RunContext({ task }: { task: ResearchTask }) {
             </span>
           </div>
         )}
+        {draftOnly && (
+          <div className="run-research-brief">
+            <label htmlFor="draft-research-brief">准备提交的研究说明</label>
+            <textarea
+              id="draft-research-brief"
+              rows={5}
+              value={brief}
+              readOnly={submitting}
+              aria-describedby="draft-research-brief-limit"
+              aria-invalid={invalidBrief}
+              onChange={(event) => actions.setDraftResearchBrief(event.target.value)}
+            />
+            <small id="draft-research-brief-limit">{invalidBrief
+              ? `请将说明调整到 2–${RUNTIME_TOPIC_LIMIT} 字符（当前 ${briefLength}）`
+              : `${briefLength}/${RUNTIME_TOPIC_LIMIT} 字符 · 将用作本次运行的问题`}</small>
+          </div>
+        )}
+        {runtimeAvailable && candidates.length > 0 && (
+          <div className="run-research-brief">
+            <label htmlFor="frontier-run-candidate">本次运行采用的选题</label>
+            <select id="frontier-run-candidate" className="control" value={selectedCandidate ? frontierKey : ""}
+              aria-describedby={selectedCandidate ? "frontier-run-selection-note" : undefined}
+              disabled={submitting || runtimeLive} onChange={(event) => setFrontierKey(event.target.value)}>
+              <option value="">按研究说明运行</option>
+              {candidates.map((reference) => <option key={frontierReferenceKey(reference)} value={frontierReferenceKey(reference)}>
+                {reference.title} · {reference.planSha256.slice(0, 8)}{reference.blueprintStatus ? ` · 蓝图 ${reference.blueprintStatus === "ready_for_g1" ? "待人工 G1" : "待补证据"}` : ""}{reference.fixture ? " · 固定样本" : ""}
+              </option>)}
+            </select>
+            {selectedCandidate && <small id="frontier-run-selection-note">{incompatibleSource
+              ? "固定样本候选须选择示例语料。"
+              : frontierUnsupported ? "更新并重启本地运行服务后，才能随运行保存选题回执。"
+              : `本次运行采用 ${methodLabel}，并使用所选语料做一次候选查新。`}</small>}
+          </div>
+        )}
+        {runtimeAvailable && !selectedCandidate && (
+          <div className="run-research-brief">
+            <label htmlFor="run-research-method">选择研究方法</label>
+            <select id="run-research-method" className="control" value={method}
+              onChange={(event) => onMethodChange(event.target.value)}
+              disabled={task.auto.running || claimSigned || submitting || runtimeLive}>
+              <option value="">{dynamicWorkflow ? "确认式默认过程" : "未声明方法"}</option>
+              {method && !methodOptions.some((item) => item.id === method) && <option value={method}>{method}</option>}
+              {methodOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            </select>
+            {draftOnly && <button type="button" className="control" onClick={() => actions.openSettings("methodModel")}>
+              查看方法与选择依据
+            </button>}
+          </div>
+        )}
         <div className="run-controls">
-          {!runtimeBacked && (
+          {!runtimeBacked && !draftOnly && (
             <>
               {!task.auto.running ? (
                 <button type="button" className="control primary" onClick={actions.startAuto}>
@@ -730,7 +934,7 @@ function RunContext({ task }: { task: ResearchTask }) {
                 title="任务路由：自动只跑必要阶段"
                 aria-label="选择任务类型"
               >
-                <option value="auto">自动路由</option>
+                <option value="auto">自动选择研究步骤</option>
                 <option value="literature_review">文献综述</option>
                 <option value="hypothesis_design">假设设计</option>
                 <option value="experiment_validation">实验验证</option>
@@ -739,57 +943,64 @@ function RunContext({ task }: { task: ResearchTask }) {
               <select
                 className="control"
                 value={runtimeSource}
-                onChange={(event) => setRuntimeSource(event.target.value as RuntimeSource)}
-                disabled={task.auto.running || claimSigned}
-                title={runtimeSourceLabel(runtimeSource)}
+                onChange={(event) => setRuntimeSource(event.target.value as RuntimeSource | "")}
+                disabled={task.auto.running || claimSigned || submitting}
+                title={runtimeSource ? runtimeSourceLabel(runtimeSource) : "请选择本次运行使用的资料"}
                 aria-label="选择证据来源"
               >
-                <option value="fixture">fixture 演示</option>
+                {draftOnly && <option value="">选择资料来源</option>}
                 <option value="real_corpus" disabled={health ? !health.real_corpus : false}>
                   CC-BY 正文{health && !health.real_corpus ? "（未配置）" : ""}
                 </option>
                 <option value="local" disabled={health ? !health.local_corpus : false}>
-                  本地全文{health && !health.local_corpus ? "（未配置）" : ""}
+                  本地全文（服务端语料）{health && !health.local_corpus ? "（未配置）" : ""}
                 </option>
                 <option value="openalex">OpenAlex 摘要</option>
+                <option value="fixture">示例语料（用于演练）</option>
               </select>
               <select
                 className="control"
                 value={runtimeFlowMode}
                 onChange={(event) => setRuntimeFlowMode(event.target.value as RuntimeFlowMode)}
                 disabled={task.auto.running || claimSigned}
-                title="review 生成完整待审包；strict 在 Q0/G1/G2 前停止"
+                title="严格流程按门禁暂停。待审预览生成工作稿与事后回执。"
                 aria-label="选择流程模式"
               >
-                <option value="review">待审包 review</option>
-                <option value="strict">门禁 strict</option>
+                <option value="strict">严格流程 · 按门禁暂停</option>
+                <option value="review">待审预览</option>
               </select>
               <button
                 type="button"
                 className="control"
-                onClick={() => void actions.startLiveRun(
-                  runtimeSource,
-                  runtimeTaskType,
-                  runtimeFlowMode,
-                  {
-                    runDataset: showRunDataset ? runtimeDataset : "",
-                    runSeeds: runtimeSeeds,
-                    g1DecisionFile,
-                    protocolFile,
-                    claimFile,
-                    bibliographyFile,
-                    runDir
+                onClick={async () => {
+                  if (!runtimeSource) return;
+                  setSubmitting(true);
+                  try {
+                    await actions.startLiveRun(runtimeSource, runtimeTaskType, runtimeFlowMode, {
+                      runDataset: showRunDataset ? runtimeDataset : "",
+                      securityDomain,
+                      securityInput,
+                      securityAuthorization,
+                      runSeeds: runtimeSeeds,
+                      method,
+                      frontier: selectedCandidate,
+                      dynamicWorkflow,
+                      workflowStateFile,
+                      g1DecisionFile,
+                      protocolFile,
+                      claimFile,
+                      bibliographyFile,
+                      runDir
+                    });
+                  } finally {
+                    setSubmitting(false);
                   }
-                )}
-                disabled={task.auto.running || claimSigned || sourceUnavailable}
-                title={
-                  sourceUnavailable
-                    ? "所选来源未配置；请先在执行环境中配置，或切换来源"
-                    : `运行本地 runtime 任务：${runtimeTaskType} · ${runtimeSourceLabel(runtimeSource)} · ${runtimeFlowMode}；不会自动签 claim`
-                }
+                }}
+                disabled={!runtimeSource || submitting || task.access === "read_only" || runtimeLive || task.auto.running || claimSigned || sourceUnavailable || invalidBrief || incompatibleSource || frontierUnsupported || Boolean(securityDomain && (!securityInput.trim() || !securityAuthorization.trim()))}
+                title={runtimeSource ? runtimeSourceLabel(runtimeSource) : "请先选择资料来源"}
               >
                 <Icon name="play" size={12} />
-                运行任务
+                {submitting ? "正在提交…" : draftOnly ? "提交本地运行" : "运行任务"}
               </button>
             </>
           )}
@@ -802,6 +1013,54 @@ function RunContext({ task }: { task: ResearchTask }) {
           <p className="run-hint">
             该任务已由本地 runtime 执行；演示自动推进已禁用，请使用“运行任务”或严格流程续跑。
           </p>
+        )}
+        {!__STATIC_ONLY__ && (
+          <div className="run-options">
+            <label>
+              <span>安全测评领域</span>
+              <select
+                className="control"
+                value={securityDomain}
+                onChange={(event) => setSecurityDomain(event.target.value as typeof securityDomain)}
+                disabled={task.auto.running || claimSigned}
+                aria-label="选择安全测评领域"
+              >
+                <option value="">普通研究任务</option>
+                <option value="waf">WAF 安全测评</option>
+                <option value="ai-security">AI 安全测评</option>
+                <option value="software-security">软件安全测评</option>
+              </select>
+            </label>
+            {securityDomain && (
+              <>
+                <label className="strict-resume-field">
+                  <span>{securityDomain === "software-security" ? "授权代码目录" : "授权评测数据"}</span>
+                  <input
+                    value={securityInput}
+                    onChange={(event) => setSecurityInput(event.target.value)}
+                    placeholder={securityDomain === "software-security" ? "project/repo" : "project/cases.json"}
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="strict-resume-field">
+                  <span>授权 JSON</span>
+                  <input
+                    value={securityAuthorization}
+                    onChange={(event) => setSecurityAuthorization(event.target.value)}
+                    placeholder="project/authorization.json"
+                    spellCheck={false}
+                  />
+                </label>
+                <p className="run-hint">
+                  安全测评的 Q0 需要可定位全文 span：
+                  {health?.local_corpus
+                    ? "已自动选择「本地全文」语料；示例语料会停在 Q0。"
+                    : "本地语料未配置，请先准备 runtime_data/corpus。"}
+                  流程模式用「待审预览」会跑完全部阶段并在事后汇报门禁；「严格流程」在缺 G1/G2 文件时提前停。
+                </p>
+              </>
+            )}
+          </div>
         )}
         {!__STATIC_ONLY__ && showRunDataset && (
           <div className="run-options">
@@ -835,21 +1094,45 @@ function RunContext({ task }: { task: ResearchTask }) {
             </label>
           </div>
         )}
+        {!__STATIC_ONLY__ && showRunDataset && (
+          <label className="run-hint">
+            <input
+              type="checkbox"
+              checked={dynamicWorkflow}
+              onChange={(event) => setDynamicWorkflow(event.target.checked)}
+              disabled={task.auto.running || claimSigned}
+            />
+            动态工作流：按证据状态补活动、并行独立任务、有界循环，并在 G1/G2/S5b 停下。
+          </label>
+        )}
+        {!__STATIC_ONLY__ && dynamicWorkflow && (
+          <label className="strict-resume-field">
+            <span>Workflow state JSON（可选，用于续跑）</span>
+            <input
+              value={workflowStateFile}
+              onChange={(event) => setWorkflowStateFile(event.target.value)}
+              placeholder="runtime_data/jobs/.../workflow-state.json"
+              spellCheck={false}
+            />
+          </label>
+        )}
+        {!__STATIC_ONLY__ && method && !selectedCandidate && (
+          <p className="run-hint">
+            已选择 {methodLabel}。运行将按方法注册表检查所需证据和结论范围。
+          </p>
+        )}
         {!__STATIC_ONLY__ && runtimeFlowMode === "review" && showRunDataset && (
           <p className="run-hint">
             review 会先执行阶段、事后报告门禁；涉及实验验证或 claim 时请切换到 strict，先过 G1/G2。
           </p>
         )}
         {!__STATIC_ONLY__ && runtimeFlowMode === "strict" && (
-          <div className="strict-resume">
-            <div className="strict-resume-head">
-              <b>严格流程续跑</b>
-              <span>可选：填入本地 G1/G2/claim 文件路径</span>
-            </div>
+          <details className="strict-resume">
+            <summary>从已有决策、协议或证据续跑</summary>
             <p>
               strict 会在 Q0 / G1 / G2 前停止。请先在终端人工确认，并用 CLI 生成
               <code>g1-decision.json</code>、<code>protocol-card.json</code>；runtime 不代签。
-              填好路径后点击“运行任务”，会按同一主题重新执行到下一停点。
+              填好路径后点击“运行任务”，会按同一主题重新执行到下一停点；这不是原 job 的状态恢复。签署 claim 后必须复用原 Run 目录，避免生成新 EA。
             </p>
             <label className="strict-resume-field">
               <span>G1 决策 JSON</span>
@@ -899,11 +1182,11 @@ function RunContext({ task }: { task: ResearchTask }) {
             <p>
               签署 claim 后必须填“复用 Run 目录”，让系统复用原 RunCapsule/EA；否则重跑 S5 会产生新 EA，已签 claim 会失效。
             </p>
-          </div>
+          </details>
         )}
         {pausedAtGate && !claimSigned && !task.runtime && (
           <HumanGateCommand
-            title="Q0 · 停在 claim 人工门"
+            title="S5b · 待作者核对实验主张"
             detail="全自动已在 claim 门暂停；浏览器不产生签名。在终端核对 EA 后运行下面命令，再回到这里续跑。"
             commands={[claimSignCommand({ runDir })]}
           />
@@ -948,7 +1231,7 @@ function RunContext({ task }: { task: ResearchTask }) {
             只展示 runtime 实际产生的事件；未出现的阶段不可假定已执行。9 阶段是完整研究目录，不表示本任务全部执行。
           </p>
         </section>
-      ) : (
+      ) : !draftOnly && (
         <section className="context-section">
           <div className="section-title">
             <span>STAGE TRACE</span>
@@ -1034,7 +1317,7 @@ function RunContext({ task }: { task: ResearchTask }) {
             </div>
           </div>
         </section>
-      ) : (
+      ) : !draftOnly && (
         <section className="context-section">
           <div className="section-title">
             <span>GATES</span>
@@ -1065,7 +1348,70 @@ function RunContext({ task }: { task: ResearchTask }) {
         </section>
       )}
 
-      {!runtimeBacked && (
+      {runtimeCard?.article && runtimeCard.article.status !== "disabled" && (
+        <section className="context-section">
+          <div className="section-title">
+            <span>成稿 · ARTICLE</span>
+            <em>
+              {runtimeCard.article.pages != null
+                ? `${runtimeCard.article.pages} / ${runtimeCard.article.target_pages ?? 6} PAGES`
+                : runtimeCard.article.status.toUpperCase()}
+            </em>
+          </div>
+          {runtimeCard.article.status === "skipped" || runtimeCard.article.status === "error" ? (
+            <p className="context-empty">
+              {runtimeCard.article.reason || runtimeCard.article.error || "本次运行没有可导出的手稿。"}
+            </p>
+          ) : (
+            <div className="brief-list">
+              <div className="brief-row">
+                <b>页数核验</b>
+                <p>
+                  {runtimeCard.article.pages != null
+                    ? `实际 ${runtimeCard.article.pages} 页（目标 ${runtimeCard.article.target_pages ?? 6}）`
+                    : `未测到 PDF 页数；按字数估算 ${runtimeCard.article.page_estimate ?? "-"} 页`}
+                  {runtimeCard.article.word_count ? ` · ${runtimeCard.article.word_count} 词` : ""}
+                  {runtimeCard.article.appendix_passes
+                    ? ` · 附录补足 ${runtimeCard.article.appendix_passes} 次`
+                    : ""}
+                </p>
+              </div>
+              {runtimeCard.jobId && (
+                <div className="brief-row">
+                  <b>下载</b>
+                  <p>
+                    {runtimeCard.article.pdf && (
+                      <a
+                        href={runtimeUrl(`/api/runs/${encodeURIComponent(runtimeCard.jobId)}/artifacts/article.pdf`)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        PDF
+                      </a>
+                    )}
+                    {runtimeCard.article.pdf && runtimeCard.article.docx ? " · " : ""}
+                    {runtimeCard.article.docx && (
+                      <a
+                        href={runtimeUrl(`/api/runs/${encodeURIComponent(runtimeCard.jobId)}/artifacts/article.docx`)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        DOCX
+                      </a>
+                    )}
+                    {!runtimeCard.article.pdf && !runtimeCard.article.docx && "尚未生成文件"}
+                  </p>
+                </div>
+              )}
+              {(runtimeCard.article.warnings ?? []).slice(0, 2).map((warning) => (
+                <div className="brief-row" key={warning}><p>{warning}</p></div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {!runtimeBacked && !draftOnly && (
         <section className="context-section">
           <div className="section-title">
             <span>GUIDANCE QUEUE</span>
@@ -1082,7 +1428,9 @@ function RunContext({ task }: { task: ResearchTask }) {
               ))}
             </div>
           ) : (
-            <p className="context-empty">运行中输入任何文本都会进入指导队列，在下一阶段边界生效，并写入 trace。</p>
+            <EmptyState tone="note" icon="command" title="还没有插入指导">
+              运行中输入文本会进入队列，在下一个阶段边界生效并写入 trace；它只改执行策略，不改 claim 与门禁。
+            </EmptyState>
           )}
         </section>
       )}
@@ -1091,8 +1439,10 @@ function RunContext({ task }: { task: ResearchTask }) {
         <Icon name="shield" size={12} />
         <span>
           {runtimeBacked
-            ? "RUNTIME worker：阶段由本地 runtime 真实执行；claim、closure 与导出仍需离线人工签署。"
-            : "静态 worker：阶段推进为本地模拟，不启动真实实验或外部调用。"}
+            ? "运行记录来自本地运行服务。主张、闭合与导出按 CLI 流程签核。"
+            : draftOnly && runtimeAvailable
+              ? "核对方法和资料来源后提交，由本地运行服务执行。"
+              : "演示阶段按固定样例推进。"}
         </span>
       </div>
     </div>
@@ -1196,7 +1546,22 @@ function ProjectExperimentInventoryPanel() {
     };
   }, [active]);
 
-  if (!projects.length && !loading && !error) return null;
+  if (!projects.length && !loading && !error) {
+    return (
+      <section className="context-section project-experiments">
+        <div className="section-title">
+          <span>PROJECT EXPERIMENTS</span>
+          <em>EMPTY</em>
+        </div>
+        <EmptyState icon="branch" title="还没有登记项目实验链">
+          这一栏读取本地 runtime 的 project-experiments 清单。
+          {runtimeAvailable
+            ? "启动 runtime 并登记项目后，实验链会出现在这里。"
+            : "当前是静态演示构建，真实清单请在本地 CLI 工作台查看。"}
+        </EmptyState>
+      </section>
+    );
+  }
 
   return (
     <section className="context-section project-experiments">
@@ -1221,7 +1586,14 @@ function ProjectExperimentInventoryPanel() {
         </div>
       )}
       {loading && <p className="run-hint">读取项目实验链…</p>}
-      {error && <p className="run-hint">项目实验链不可用：{error}</p>}
+      {error &&
+        (runtimeAvailable ? (
+          <p className="run-hint">{describeRuntimeError(error, "项目实验链不可用")}</p>
+        ) : (
+          <EmptyState icon="branch" title="静态构建不含项目实验链">
+            这一栏读取本地 runtime 的 /api/projects 清单；真实项目与实验包请在本地 CLI 工作台查看。
+          </EmptyState>
+        ))}
       {inventory && inventory.experiments.length === 0 && (
         <p className="run-hint">该 project 尚无 experiments；CLI 生成实验包后会出现在这里。</p>
       )}
@@ -1341,6 +1713,15 @@ function ProjectExperimentInventoryPanel() {
                   {study.verdict.undecidable ?? 0} 项——不可判定是结果，不是失败。
                 </small>
               )}
+              {!!(study.verdict?.comparisons ?? []).length && (() => {
+                const decision = overallVerdict(study.verdict!.comparisons);
+                return (
+                  <small className="verdict-branch" data-triad={decision.triad}>
+                    过程分支建议（advisory · 不改门禁）：{decision.label}
+                    <span> · {decision.triad}</span> — {decision.reason}
+                  </small>
+                );
+              })()}
             </article>
           ))}
           {!!(closures.replication?.power_audit?.decided_at_lower_power ?? 0) && (
@@ -1708,23 +2089,30 @@ function RuntimeLoopMap({ task }: { task: ResearchTask }) {
           ))}
         </details>
       ) : null}
-      {idea?.candidates[0] && (
-        <details className="runtime-events">
-          <summary>G1 候选详情 · {idea.candidates[0].idea_id}<span>打开查看假设与否证条件</span></summary>
-          <div className="runtime-event-row">
-            <code>{idea.candidates[0].idea_id}</code>
-            <span>hypothesis</span>
-            <em>{idea.candidates[0].hypothesis}</em>
-          </div>
-          {idea.candidates[0].falsification && (
-            <div className="runtime-event-row">
-              <code>kill</code>
-              <span>falsification</span>
-              <em>{idea.candidates[0].falsification}</em>
+      {idea?.candidates.length ? (
+        <details className="runtime-events" open={idea.candidates.length === 1}>
+          <summary>G1 候选详情 · {idea.candidates.length} 条<span>逐条核对假设、否证条件与查新状态</span></summary>
+          {idea.candidates.map((candidate) => (
+            <div className="runtime-candidate" key={candidate.idea_id}>
+              <div className="runtime-event-row">
+                <code>{candidate.idea_id}</code>
+                <span>hypothesis</span>
+                <em>{candidate.hypothesis}</em>
+              </div>
+              {candidate.falsification && <div className="runtime-event-row">
+                <code>kill</code>
+                <span>falsification</span>
+                <em>{candidate.falsification}</em>
+              </div>}
+              <div className="runtime-event-row">
+                <code>scope</code>
+                <span>prior / novelty</span>
+                <em>{candidate.prior_art_scope || "none"} · {candidate.novelty_status || "unverified"}</em>
+              </div>
             </div>
-          )}
+          ))}
         </details>
-      )}
+      ) : null}
       {idea?.ranked?.length ? (
         <details className="runtime-events" open>
           <summary>
@@ -1762,6 +2150,7 @@ function RuntimeLoopMap({ task }: { task: ResearchTask }) {
 function EvidenceContext({ task }: { task: ResearchTask }) {
   const actions = useWorkspaceStore((state) => state.actions);
   const claim = task.evidence.find((item) => item.kind === "claim");
+  const claimLabel = claimSignatureLabel(claim);
   const closure = task.gates.find((gate) => gate.id === "G5");
   const packages = task.evidencePackages ?? [];
   const packageReady = packages.filter((item) => item.status === "ready").length;
@@ -1771,12 +2160,16 @@ function EvidenceContext({ task }: { task: ResearchTask }) {
   const packageMissing = packages.filter((item) =>
     ["missing", "blocked", "not_run"].includes(item.status)
   ).length;
+  // One canonical six-stage chain, shared with the guide below and with
+  // FlowDemo's CHAIN. Order is the real workflow: a claim is signed *after* the
+  // EA is sealed, so "断言" must follow "证据制品", not precede it.
   const nodes = [
-    { label: "SOURCE HIT", value: `${task.coverage.sources} sources`, state: task.coverage.sources ? "ok" : "idle" },
-    { label: "SPAN", value: `${task.coverage.spans} located`, state: task.coverage.spans ? "ok" : "idle" },
-    { label: "CLAIM", value: claim ? (claim.status === "signed" ? "signed" : "unsigned") : "none", state: claim?.status === "signed" ? "ok" : claim ? "warn" : "idle" },
-    { label: "EA", value: task.run ? task.run.ea : "not sealed", state: task.run ? "ok" : "idle" },
-    { label: "CLOSURE", value: closure?.status === "pass" ? "pass" : task.run ? "locked" : "n/a", state: closure?.status === "pass" ? "ok" : task.run ? "warn" : "idle" }
+    { label: "来源", title: "SOURCE HIT：检索到的文献/仓库，只是线索，不是证据", value: `${task.coverage.sources} sources`, state: task.coverage.sources ? "ok" : "idle" },
+    { label: "片段", title: "SPAN：能指回原文的具体句子；摘要-only 不算证据", value: `${task.coverage.spans} located`, state: task.coverage.spans ? "ok" : "idle" },
+    { label: "运行记录", title: "CAPSULE：数据、代码版本、协议哈希与种子", value: task.run ? "1 capsule" : "not run", state: task.run ? "ok" : "idle" },
+    { label: "证据制品", title: "EA：结果文件被哈希钉住；改动会被发现", value: task.run?.ea ?? "not sealed", state: task.run ? "ok" : "idle" },
+    { label: "断言", title: "CLAIM：一句可检验的话 + 数值断言；必须由人签署", value: claim ? claimLabel.short : "none", state: claimSignatureIsVerified(claim) ? "ok" : claim ? "warn" : "idle" },
+    { label: "闭合", title: "CLOSURE：核对四件产物一致；不一致就 blocked", value: closure?.status === "pass" ? "pass" : task.run ? "locked" : "n/a", state: closure?.status === "pass" ? "ok" : task.run ? "warn" : "idle" }
   ];
 
   const kindLabel: Record<EvidenceItem["kind"], string> = {
@@ -1784,6 +2177,10 @@ function EvidenceContext({ task }: { task: ResearchTask }) {
     hypothesis: "HYPOTHESIS",
     claim: "CLAIM"
   };
+  // S1 literature ledger: a read-only projection of coverage counts, six-facet
+  // audit, gap registry and the query plan. Only rendered for tasks that have a
+  // literature layer at all (repo-mining runs on RUN-CAPSULE evidence).
+  const ledger = hasLiteratureLayer(task) ? buildLiteratureLedger(task) : null;
 
   return (
     <div className="context-stack">
@@ -1791,24 +2188,145 @@ function EvidenceContext({ task }: { task: ResearchTask }) {
       <section className="context-card">
         <div className="card-label">
           <span>EVIDENCE CHAIN</span>
-          <em>SPAN-ONLY</em>
+          {/* The discipline label must match the evidence basis. Repository mining
+              produces a run capsule + EA, not literature spans, so claiming
+              SPAN-ONLY there would describe a chain the task never built. */}
+          <em>{task.coverage.spans > 0 ? "SPAN-ONLY" : task.run ? "RUN-CAPSULE" : "SPAN-ONLY"}</em>
         </div>
         <div className="chain">
           {nodes.map((node, index) => (
             <div className={`chain-node ${node.state}`} key={node.label}>
-              <span>{node.label}</span>
+              <span title={node.title}>{node.label}</span>
               <b>{node.value}</b>
               {index < nodes.length - 1 && <i className="chain-link" />}
             </div>
           ))}
         </div>
+        <div className="chain-legend" aria-label="证据链状态图例">
+          <span className="ok">已就绪</span>
+          <span className="warn">待人工</span>
+          <span className="idle">未产出</span>
+          <em>箭头方向 = 证据依赖，从左到右</em>
+        </div>
+        {/* What the claim is ABOUT, right under the 断言 node: a bare
+            "待签/signed" badge never says what the claim asserts or where it
+            holds (design/147). */}
+        {claim && (
+          <div className="chain-claim">
+            <b>断言 {claim.id} · {claimLabel.badge}</b>
+            <p>{claim.text}</p>
+            <small>范围：{claim.scope}</small>
+          </div>
+        )}
+        <details className="chain-guide">
+          <summary>六段的含义与人工签署时点</summary>
+          <div className="chain-guide-body">
+            <p>证据链从可定位的来源走到人签的结论，六段各管一件事：</p>
+            <ul>
+              <li><b>来源</b>：检索到的文献或仓库，只是线索。</li>
+              <li><b>片段</b>：能指回原文的具体句子；摘要-only 不算证据。</li>
+              <li><b>运行记录</b>：这次实验的数据、代码、协议哈希与种子。</li>
+              <li><b>证据制品</b>：结果文件被哈希钉住，改动会被发现。</li>
+              <li><b>断言</b>：一句可检验的话 + 数值断言；必须由人签署。</li>
+              <li><b>闭合</b>：核对来源、片段、运行记录、断言四件产物一致；不一致即 blocked。</li>
+            </ul>
+            <p><b>待签 = 证据齐了，但你还没确认。</b> 典型情况：运行完成、EA 已封装、断言能重算，但 statement 与 human_reason 还没由人定稿。签核只能在本地 CLI 完成，网页不会代签。</p>
+          </div>
+        </details>
         <div className="coverage-grid">
           <div><b>{task.coverage.spans}</b><span>SPANS</span></div>
           <div><b>{task.coverage.gaps}</b><span>GAPS</span></div>
           <div><b>{task.coverage.abstractOnly}</b><span>ABSTRACT-ONLY</span></div>
-          <div><b>{claim?.status === "signed" ? 1 : 0}</b><span>SIGNED CLAIMS</span></div>
+          <div><b>{claimSignatureIsVerified(claim) ? 1 : 0}</b><span>SIGNED CLAIMS</span></div>
         </div>
       </section>
+
+      {task.runtime && <EvidenceGraphPanel key={task.id} task={task} />}
+
+      {ledger && (
+        <section className="context-card literature-ledger">
+          <div className="card-label">
+            <span>LITERATURE LEDGER · S1</span>
+            <em>{ledger.facetBasis === "registered" ? "六面向已登记" : "六面向未登记"}</em>
+          </div>
+
+          <div className="ledger-composition">
+            <div><b>{ledger.composition.total}</b><span>来源</span></div>
+            <div><b>{ledger.composition.fullText}</b><span>全文</span></div>
+            <div className={ledger.composition.abstractOnly ? "is-warn" : ""}>
+              <b>{ledger.composition.abstractOnly}</b><span>摘要-only</span>
+            </div>
+            <div><b>{ledger.composition.spans}</b><span>可定位 span</span></div>
+            <div><b>{ledger.composition.gapCount}</b><span>coverage gap</span></div>
+          </div>
+          <p className="ledger-rule">
+            摘要-only 只作 SourceHit 线索，不生成 span、不进入 claim；gap 单独登记（modules/literature 契约）。
+          </p>
+
+          <div className="ledger-block">
+            <b>六面向覆盖核对</b>
+            <div className="ledger-facets">
+              {ledger.facets.map((facet) => (
+                <div className={`ledger-facet is-${facet.state}`} key={facet.id}>
+                  <span>{facet.label}</span>
+                  <i>{facet.state === "covered" ? "✓ 已覆盖" : facet.state === "missing" ? "✗ 未覆盖" : "— 未登记"}</i>
+                </div>
+              ))}
+            </div>
+            <small>
+              {ledger.facetBasis === "registered"
+                ? `面向状态转录自：${ledger.facetSource ?? "该会话产物"}；覆盖不足时由 literature-brief 技能显式提示补检索。`
+                : "该会话未登记面向覆盖（未登记 ≠ 未覆盖）；面向核对由 literature-brief 技能按此六项执行。"}
+            </small>
+          </div>
+
+          {ledger.plan && (
+            <details className="ledger-plan">
+              <summary>检索计划（plan 卡）· {ledger.plan.queries.length} 个子查询</summary>
+              <div className="ledger-plan-body">
+                <ol>
+                  {ledger.plan.queries.map((query) => <li key={query}>{query}</li>)}
+                </ol>
+                <p>范围：{ledger.plan.scope}</p>
+                <p>{ledger.plan.note}</p>
+              </div>
+            </details>
+          )}
+
+          <div className="ledger-block">
+            <b>gap 登记（{ledger.gaps.length}）</b>
+            {ledger.gaps.length ? (
+              <div className="ledger-gap-list">
+                {ledger.gaps.map((gap) => (
+                  <div className="ledger-gap" key={gap.id}>
+                    <span className="ledger-gap-id">{gap.id}</span>
+                    <div>
+                      <p>{gap.text}</p>
+                      {gap.note && <small>{gap.note}</small>}
+                      {gap.refs.length > 0 && (
+                        <div className="ledger-gap-refs">
+                          {gap.refs.map((ref) => <code key={ref}>{ref}</code>)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : ledger.composition.gapCount > 0 ? (
+              <small className="ledger-gap-empty">
+                coverage 登记 {ledger.composition.gapCount} 个 gap，但该会话没有逐条的 gap 证据行；逐条清单在 CLI 产物
+                literature.json 的 coverage.gaps（e2e 会话的 4 个 gap 即四个未覆盖面向）。
+              </small>
+            ) : (
+              <small className="ledger-gap-empty">没有登记的 gap；coverage gap 由检索审计单独登记，不与 span 混算。</small>
+            )}
+          </div>
+
+          <p className="ledger-boundary">
+            台账是任务状态的只读投影，不创建新的证据；真实检索台账在 <code>literature.json / literature-ledger.json</code>。
+          </p>
+        </section>
+      )}
 
       <section className="context-section evidence-package-section">
         <div className="section-title">
@@ -1844,10 +2362,10 @@ function EvidenceContext({ task }: { task: ResearchTask }) {
             </div>
           </>
         ) : (
-          <p className="context-empty">
-            运行本地 runtime 任务后，这里会显示 S1–S13 每个证据包的状态（就绪 / 待人工 / 待签署 / 缺失）。
+          <EmptyState icon="evidence" title="还没有证据包">
+            运行本地 runtime 任务后，这里会按 S1–S13 显示每个证据包的状态（就绪 / 待人工 / 待签署 / 缺失）。
             静态预览不产生真实证据包。
-          </p>
+          </EmptyState>
         )}
       </section>
 
@@ -1876,7 +2394,11 @@ function EvidenceContext({ task }: { task: ResearchTask }) {
               </article>
             ))
           ) : (
-            <p className="context-empty">还没有 span 或 gap。先运行一次检索；摘要-only 来源不会进入这里。</p>
+            <p className="context-empty">
+              {task.run
+                ? "这条任务的证据是运行记录 + EA，没有登记文献 span / gap。链上前两段为空是正常的，可复核的是 capsule 与 EA。"
+                : "还没有 span 或 gap。先运行一次检索；摘要-only 来源不会进入这里。"}
+            </p>
           )}
         </div>
       </section>
@@ -1884,17 +2406,31 @@ function EvidenceContext({ task }: { task: ResearchTask }) {
       <section className="context-section">
         <div className="section-title">
           <span>ADMISSION</span>
-          <em>HUMAN GATES</em>
+          <em>{task.gates.filter((gate) => gate.status === "pass").length}/{task.gates.length} PASS</em>
         </div>
+        {/* RUN already lists every gate with its command. Here we only surface
+            the ones that are not through, so the same list is not printed twice. */}
         <div className="gate-list">
-          {task.gates.map((gate) => (
-            <div className="gate-row" key={gate.id}>
-              <span className={`gate-dot ${statusTone(gate.status)}`} />
-              <span className="gate-name"><b>{gate.id}</b><small>{gate.reason}</small></span>
-              <span className={`badge ${statusTone(gate.status)}`}>{gate.status.replace("_", " ")}</span>
-            </div>
-          ))}
+          {task.gates.filter((gate) => gate.status !== "pass").length ? (
+            task.gates
+              .filter((gate) => gate.status !== "pass")
+              .map((gate) => (
+                <div className="gate-row" key={gate.id}>
+                  <span className={`gate-dot ${statusTone(gate.status)}`} />
+                  <span className="gate-name"><b>{gate.id}</b><small>{gate.reason}</small></span>
+                  <span className={`badge ${statusTone(gate.status)}`}>{gate.status.replace("_", " ")}</span>
+                </div>
+              ))
+          ) : task.gates.length > 0 ? (
+            <EmptyState tone="note" icon="check" title="全部人工门已通过">
+              仍需在本地 CLI 完成 claim 签署与 closure 核对，导出才会解锁。
+            </EmptyState>
+          ) : <p className="context-empty">当前会话还没有人工门记录。</p>}
         </div>
+        <button type="button" className="context-link" onClick={() => actions.setContextTab("run")}>
+          在 RUN 面板查看全部 {task.gates.length} 道门与命令
+          <Icon name="arrow" size={12} />
+        </button>
       </section>
 
       <div className="context-footnote">
@@ -1902,7 +2438,7 @@ function EvidenceContext({ task }: { task: ResearchTask }) {
         <span>claim 不进入检索层；没有全文时只保留 SourceHit 线索，不生成 span。</span>
       </div>
       <button type="button" className="context-link" onClick={() => actions.openSettings("lineage")}>
-        查看沿袭与变更影响
+        {runtimeAvailable ? "核对当前会话的证据沿袭" : "查看教学沿袭与变更推演"}
         <Icon name="branch" size={12} />
       </button>
       <button type="button" className="context-link" onClick={() => actions.setContextTab("run")}>
@@ -1922,6 +2458,8 @@ function EvaluationContext({ task }: { task: ResearchTask }) {
   const domainPercent = total ? Math.round((domain / total) * 100) : 0;
   const hiddenUsed = evaluation.hiddenAccessCount > 0;
   const auditTone = evaluation.audit === "pass" ? "ok" : evaluation.audit === "flagged" ? "bad" : "warn";
+  // An all-dash baseline grid reads as broken. Say why the numbers are absent.
+  const hasBaseline = evaluation.baselinePaper !== null || evaluation.baselineReproduced !== null;
   const baselineDelta =
     evaluation.baselinePaper && evaluation.baselineReproduced
       ? ((evaluation.baselineReproduced - evaluation.baselinePaper) / evaluation.baselinePaper) * 100
@@ -1998,7 +2536,11 @@ function EvaluationContext({ task }: { task: ResearchTask }) {
           <div><span>REPRODUCED</span><b>{evaluation.baselineReproduced ?? "—"}</b></div>
           <div><span>Δ REPRO</span><b>{baselineDelta === null ? "—" : `${baselineDelta.toFixed(1)}%`}</b></div>
         </div>
-        <p className="context-empty">改进只与复现基线比较；复现差异不隐藏，也不冒充论文原数字。</p>
+        <p className="context-empty">
+          {hasBaseline
+            ? "改进只与复现基线比较；复现差异不隐藏，也不冒充论文原数字。"
+            : "这条任务还没有登记论文基线，所以 PAPER / REPRODUCED / Δ REPRO 都是空的。改进必须先复现基线，再谈相对提升。"}
+        </p>
       </section>
 
       <section className="context-section">
@@ -2063,82 +2605,10 @@ function EvaluationContext({ task }: { task: ResearchTask }) {
   );
 }
 
-function EvolutionRuntimeContext() {
-  const [observations, setObservations] = useState<EvolutionObservations | null>(null);
-  const [active, setActive] = useState<EvolutionActive | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let alive = true;
-    Promise.all([loadEvolutionObservations(8), loadEvolutionActive()])
-      .then(([observationBody, activeBody]) => {
-        if (!alive) return;
-        setObservations(observationBody);
-        setActive(activeBody);
-      })
-      .catch((reason) => {
-        if (alive) setError(reason instanceof Error ? reason.message : String(reason));
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-  const summary = observations?.summary;
-  const activePolicy = active?.active;
-  return (
-    <section className="context-card evolution-overview">
-      <div className="card-label">
-        <span>RUNTIME EVOLUTION</span>
-        <em>READ ONLY</em>
-      </div>
-      <div className="run-numbers">
-        <span>OBSERVATIONS <b>{summary?.count ?? 0}</b></span>
-        <span>FIXTURE <b>{summary?.fixture_count ?? 0}</b></span>
-      </div>
-      <div className="run-numbers">
-        <span>ACTIVE <b>{activePolicy?.policy_id ?? "none"}</b></span>
-        <span>TARGET <b>{activePolicy?.target ?? "—"}</b></span>
-        <span>LEASE <b>{activePolicy?.lease_state ?? "—"}</b></span>
-        <span>AUTO-DEMOTE <b>{active?.auto_deactivations ?? 0}</b></span>
-      </div>
-      {activePolicy && activePolicy.lease_state && activePolicy.lease_state !== "active" && (
-        <p className="run-hint">
-          源租约在消费时复查为 {activePolicy.lease_state}；该参数已自动停用并回到 incumbent。
-          降级可自动，升级仍需人工签署。
-        </p>
-      )}
-      {active?.expired && <p className="run-hint">active policy 已过期；下次 runtime job 不会应用它。</p>}
-      {activePolicy && (
-        <p className="run-hint">
-          patch={JSON.stringify(activePolicy.patch ?? {})} · expires={activePolicy.expires_at ?? "unknown"}
-        </p>
-      )}
-      {observations?.observations.length ? (
-        <div className="runtime-events">
-          {observations.observations.slice(0, 4).map((item) => (
-            <div className="runtime-event-row" key={item.observation_id ?? item.created_at ?? item.topic}>
-              <code>{item.observation_id ?? "OBS"}</code>
-              <span>{item.q0_status ?? item.status ?? "unknown"}</span>
-              <em>
-                {item.topic ?? "—"} · max_sources={item.max_sources ?? "—"} · {item.fixture_mode ? "fixture" : "non-fixture"}
-              </em>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="context-empty">
-          {error ? `runtime 不可达：${error}` : "还没有 runtime observation；跑完一次 job 后自动写入，但不会成为证据。"}
-        </p>
-      )}
-      <p className="run-hint">
-        闭环命令（CLI 人审）：<code>rsi observations suggest</code> → real-trial → admit → <code>rsi active activate</code>。
-        浏览器只读；MCP/runtime 不提供激活或签核。
-      </p>
-    </section>
-  );
-}
-
 function EvolutionContext({ task }: { task: ResearchTask }) {
   const actions = useWorkspaceStore((state) => state.actions);
+  const teaching = canUseTeachingControls(task);
+  const canEdit = teaching && task.access !== "read_only";
   const candidate = task.evolution.candidate;
   const status = candidate?.status;
   const steps = [
@@ -2155,7 +2625,8 @@ function EvolutionContext({ task }: { task: ResearchTask }) {
       <RsiStoryPanel />
       <GovernancePanel />
       <HostModelPanel />
-      <EvolutionRuntimeContext />
+      {!teaching && <EvolutionRuntimeContext />}
+      {teaching && <>
       <section className="context-card evolution-overview">
         <div className="card-label">
           <span>LOCAL DEMO CANDIDATE</span>
@@ -2168,7 +2639,7 @@ function EvolutionContext({ task }: { task: ResearchTask }) {
           <span>{candidate ? candidate.id : "NO CANDIDATE"}</span>
         </div>
         <p className="evolution-copy">
-          上方是真实 RSI 账本；这里是当前任务的本地演示候选。改进只在策略层提案；claim、evidence、gate、rubric、export、signature 是不可写面。准入必须经过 dry-run、public/hidden 与人工。
+          这是当前教学会话的演练记录。实际策略准入需要试运行、独立评估和人工决定。
         </p>
         <div className="evolution-steps">
           {steps.map((step) => (
@@ -2204,14 +2675,14 @@ function EvolutionContext({ task }: { task: ResearchTask }) {
               <dd>{candidate.lease}</dd>
             </dl>
             <div className="candidate-actions">
-              {status === "pending" && (
+              {canEdit && status === "pending" && (
                 <>
-                  <button type="button" className="action-button primary" onClick={actions.approveCandidate}>批准</button>
-                  <button type="button" className="action-button danger" onClick={actions.rejectCandidate}>拒绝</button>
+                  <button type="button" className="action-button primary" onClick={actions.approveCandidate}>演练批准</button>
+                  <button type="button" className="action-button danger" onClick={actions.rejectCandidate}>演练拒绝</button>
                 </>
               )}
-              {status === "active" && (
-                <button type="button" className="action-button danger" onClick={actions.rollbackHarness}>撤销租约</button>
+              {canEdit && status === "active" && (
+                <button type="button" className="action-button danger" onClick={actions.rollbackHarness}>演练撤销租约</button>
               )}
             </div>
           </article>
@@ -2225,9 +2696,9 @@ function EvolutionContext({ task }: { task: ResearchTask }) {
           <div className="context-empty-card">
             <Icon name="evolution" size={22} />
             <p>运行全自动到 META 阶段会生成一个受治理候选；也可以直接生成静态候选查看流程。</p>
-            <button type="button" className="action-button" onClick={actions.previewCandidate}>
+            {canEdit && <button type="button" className="action-button" onClick={actions.previewCandidate}>
               模拟生成候选
-            </button>
+            </button>}
           </div>
         </section>
       )}
@@ -2263,6 +2734,7 @@ function EvolutionContext({ task }: { task: ResearchTask }) {
         )}
       </section>
 
+      </>}
       <div className="context-footnote">
         <Icon name="shield" size={12} />
         <span>RSI 只能提案；能力增益必须绑定 public/hidden/regression 证据与人工租约。</span>
@@ -2274,35 +2746,87 @@ function EvolutionContext({ task }: { task: ResearchTask }) {
 function briefStage(task: ResearchTask): AutoStage | null {
   const running = task.autoStages.find((stage) => stage.status === "running");
   if (running) return running;
+  // A blocked task's `stage` points at where it would go next (META for the
+  // full-chain seeds), so reading it directly claims a stage that was never
+  // cleared. Show the last stage it actually passed instead.
+  if (task.status === "blocked") {
+    const cleared = [...task.completedStages].sort((a, b) => b - a)[0];
+    if (typeof cleared === "number" && task.autoStages[cleared]) return task.autoStages[cleared];
+  }
   return task.autoStages[Math.min(task.stage, Math.max(0, task.autoStages.length - 1))] ?? null;
 }
 
+/**
+ * The single most actionable line in BRIEF, so it has to match the task's real
+ * state rather than assume every task is still doing literature review. It used
+ * to check only `claim.status` and `coverage.spans`, which told a repository
+ * study that already ran 5132 commits to "先跑文献调研", treated an autopilot
+ * delegation as a signed claim, and sent a writing task back to retrieval.
+ */
 function briefNext(task: ResearchTask): string {
   const closure = task.gates.find((gate) => gate.id === "G5");
   const claim = task.evidence.find((item) => item.kind === "claim");
+  const label = claimSignatureLabel(claim);
   if (task.status === "done") return "任务已完成；复核证据链后再进入导出。";
   if (task.auto.running && task.auto.paused) {
     return task.auto.gate === "claim"
       ? "全自动停在 claim 人工门；请作者签核，或回到证据链补证据。"
       : "全自动已暂停；检查当前阶段后继续。";
   }
-  if (!claim || claim.status !== "signed") {
-    return task.coverage.spans > 0
-      ? "证据已到 span 层；下一步是 G1 收敛与 claim 人工签署。"
-      : "先跑文献调研，至少拿到可定位的 span，再进入假设收敛。";
+  // 1. A human/CLI signature exists — closure is the next gate.
+  if (claimSignatureIsVerified(claim)) {
+    return closure?.status === "pass"
+      ? "claim 已签、closure 已通过；复核签名与导出清单。"
+      : "claim 已签；下一步运行 closure，修复未绑定槽位后再导出。";
   }
-  if (!closure || closure.status !== "pass") {
-    return "claim 已签；下一步运行 closure，修复未绑定槽位后再导出。";
+  // 2. A signature record exists but is not a human one — say which.
+  if (label.state === "signed-delegated") {
+    return "盘上是 autopilot 委托签，不是人签；下一步由作者在本地 CLI 签核 claim → closure → signature。";
+  }
+  // 3. A run exists — the next human step is the claim, not more retrieval.
+  if (task.run) {
+    if (task.replay?.basis === "demo") {
+      return "教学演示已走到证据判定。回到同一会话查看示例签核停点。";
+    }
+    return "RunCapsule 与 EA 已就位；下一步在本地 CLI 执行 run claim 生成待签 claim（网页不代签）。";
+  }
+  // 4. Writing without a claim cannot fill the slots.
+  if (task.mode === "writing") {
+    return "写作槽位 locked：先拿到已签 claim 与 EA，再填 Results / Abstract。";
+  }
+  // 5. G1 still open — converge candidates before freezing a design.
+  if (task.gates.some((gate) => gate.id === "G1" && gate.status === "needs_human")) {
+    const hasCandidates = task.evidence.some((item) => item.kind === "hypothesis");
+    return hasCandidates
+      ? "已有候选方向；下一步是 G1 人工收敛，收敛后才冻结设计。"
+      : task.coverage.spans > 0
+        ? "证据已到 span 层；下一步是 G1 人工收敛候选，收敛后才冻结设计。"
+        : "还没有可定位的 span；先跑一轮检索，再把候选收敛到 G1。";
   }
   const next = task.autoStages.find((stage) => stage.status === "pending");
-  return next ? `继续 ${next.label}。` : "证据已闭合；复核签名与导出清单。";
+  return next ? `继续 ${next.label}。` : "复核证据链与门禁状态。";
+}
+
+/**
+ * Gates plus non-gate blockers. A blocked run contract (E2E: min_delta is not
+ * verifiable) is a real reason a numeric claim cannot be made, but it is not a
+ * gate, so the gate-only list hid it from BRIEF.
+ */
+function briefBlockers(task: ResearchTask): Array<{ id: string; waiting: boolean; reason: string }> {
+  const rows = task.gates
+    .filter((gate) => gate.status === "needs_human" || gate.status === "blocked")
+    .map((gate) => ({ id: gate.id, waiting: gate.status === "needs_human", reason: gate.reason }));
+  if (task.run && /blocked/i.test(task.run.status)) {
+    rows.push({ id: "RUN CONTRACT", waiting: false, reason: task.run.note ?? task.run.status });
+  }
+  return rows;
 }
 
 function briefMarkdown(task: ResearchTask): string {
   const stage = briefStage(task);
   const claim = task.evidence.find((item) => item.kind === "claim");
   const closure = task.gates.find((gate) => gate.id === "G5");
-  const blockers = task.gates.filter((gate) => gate.status === "needs_human" || gate.status === "blocked");
+  const blockers = briefBlockers(task);
   const reviews = task.reviewPack;
   return [
     `# ${task.name}`,
@@ -2314,11 +2838,11 @@ function briefMarkdown(task: ResearchTask): string {
     `- stage: ${stage?.label ?? "未开始"} (${stage?.status ?? "pending"})`,
     `- status: ${task.status}`,
     `- coverage: ${task.coverage.sources} sources / ${task.coverage.spans} spans / ${task.coverage.gaps} gaps`,
-    `- claim: ${claim?.status ?? "none"}`,
+    `- claim: ${claimSignatureLabel(claim).kpi}`,
     `- closure: ${closure?.status ?? "not_started"}`,
     "",
     "## Blockers",
-    ...(blockers.length ? blockers.map((gate) => `- ${gate.id}: ${gate.reason}`) : ["- none recorded"]),
+    ...(blockers.length ? blockers.map((row) => `- ${row.id}: ${row.reason}`) : ["- none recorded"]),
     "",
     "## Next",
     briefNext(task),
@@ -2333,9 +2857,18 @@ function BriefContext({ task }: { task: ResearchTask }) {
   const actions = useWorkspaceStore((state) => state.actions);
   const stage = briefStage(task);
   const claim = task.evidence.find((item) => item.kind === "claim");
+  const claimLabel = claimSignatureLabel(claim);
   const closure = task.gates.find((gate) => gate.id === "G5");
-  const blockers = task.gates.filter((gate) => gate.status === "needs_human" || gate.status === "blocked");
+  const blockers = briefBlockers(task);
   const reviews = task.reviewPack;
+  // The person's own words in this task, projected per stage (design/145).
+  const humanTurnRows = humanTurns(task.messages);
+  // Every claim with its statement + scope, so "CLAIM none/signed" in the KPI
+  // always has the WHAT nearby: a claim is a checkable sentence + numeric
+  // assertion + the scope it holds in (design/147).
+  const claimRows = task.evidence
+    .filter((item) => item.kind === "claim")
+    .map((claim) => ({ claim, label: claimSignatureLabel(claim) }));
   const artifacts = [
     task.run?.id ? `run ${task.run.id}` : "",
     task.run?.ea ? `EA ${task.run.ea}` : "",
@@ -2365,22 +2898,61 @@ function BriefContext({ task }: { task: ResearchTask }) {
           <div className="brief-kpis">
             <span><b>{stage?.label ?? "未开始"}</b>STAGE</span>
             <span><b>{task.coverage.spans}</b>SPANS</span>
-            <span><b>{claim?.status ?? "none"}</b>CLAIM</span>
+            <span><b>{claimLabel.kpi}</b>CLAIM</span>
             <span><b>{closure?.status ?? "not_started"}</b>CLOSURE</span>
           </div>
         </div>
       </section>
 
       <section className="context-section">
+        <div className="section-title"><span>CLAIMS · 断言</span><em>{claimRows.length}</em></div>
+        {claimRows.length ? (
+          <div className="brief-list">
+            {claimRows.map(({ claim, label }) => (
+              <div className="brief-row brief-claim" key={claim.id}>
+                <b>{claim.id} · {label.badge}</b>
+                <p>{claim.text}</p>
+                <small>范围：{claim.scope}</small>
+                {claim.refs.length > 0 && <small>依据：{claim.refs.join(" · ")}</small>}
+                <small>{label.detail}</small>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="brief-row">
+            <b>本会话还没有登记 claim</b>
+            <p>
+              claim = 一句可检验的话 + 数值断言 + 它成立的范围（scope）。
+              它的位置在证据链「断言」段；EA 封存后由人决定是否签署，签署前后都登记在这里。
+            </p>
+          </div>
+        )}
+      </section>
+
+      <section className="context-section">
         <div className="section-title"><span>BLOCKERS</span><em>{blockers.length}</em></div>
         {blockers.length ? (
           <div className="brief-list">
-            {blockers.map((gate) => (
-              <div className="brief-row" key={gate.id}>
-                <b>{gate.id} · {gate.status === "needs_human" ? "等待人工" : "阻塞"}</b>
-                <p>{gate.reason}</p>
-              </div>
-            ))}
+            {blockers.map((gate) => {
+              // A blocker you can act on: gate rows open their own human-gate
+              // dialog; the run-contract row points at the RUN panel where the
+              // not_verifiable checks live.
+              const gateId = gateIdForCard(gate.id);
+              const action = gateId
+                ? gateId === "S5b"
+                  ? { label: "进入人签面板", run: () => actions.signClaim() }
+                  : { label: `进入 ${gateId} 对话`, run: () => actions.openGateDialog(gateId) }
+                : { label: "查看 RUN", run: () => actions.setContextTab("run") };
+              return (
+                <div className="brief-row" key={gate.id}>
+                  <b>{gate.id} · {gate.waiting ? "等待人工" : "阻塞"}</b>
+                  <p>{gate.reason}</p>
+                  <button type="button" className="brief-row-action" onClick={action.run}>
+                    {action.label}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="brief-row"><b>当前没有登记的 blocker</b><p>仍需检查 claim、closure 与导出签名。</p></div>
@@ -2390,15 +2962,57 @@ function BriefContext({ task }: { task: ResearchTask }) {
       <section className="context-section">
         <div className="section-title"><span>NEXT</span><em>{task.auto.running ? "AUTO" : "MANUAL"}</em></div>
         <div className="brief-next">{briefNext(task)}</div>
+        {task.replay?.basis === "demo" && task.run && task.messages.some((item) => item.stage === "S5b") && (
+          <button type="button" className="brief-row-action" onClick={() => actions.focusStage("S5b")}>回看证据判定</button>
+        )}
+      </section>
+
+      <section className="context-section">
+        <div className="section-title"><span>HUMAN TURNS · 人的表述</span><em>{humanTurnRows.length}</em></div>
+        {humanTurnRows.length ? (
+          <div className="brief-list">
+            {humanTurnRows.map((turn) => (
+              <button
+                type="button"
+                className="brief-row brief-turn"
+                key={turn.id}
+                onClick={() => actions.focusMessage(turn.id)}
+                title="定位到会话中这条发言"
+              >
+                <b>
+                  {turn.stage ? stageLabel(turn.stage) : "开场"} · {turn.at}
+                </b>
+                <p>{turn.text.length > 64 ? `${turn.text.slice(0, 64)}…` : turn.text}</p>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="brief-row">
+            <b>本会话还没有人的发言</b>
+            <p>人在会话里的决策、追问与确认会按阶段显示在这里，点击定位到原话。</p>
+          </div>
+        )}
       </section>
 
       <section className="context-section">
         <div className="section-title"><span>DECISIONS &amp; ARTIFACTS</span><em>{artifacts.length} ARTIFACTS</em></div>
         <div className="brief-list">
           <div className="brief-row"><b>G2 协议</b><p>{task.protocolFrozen
-            ? (task.runtime ? "runtime 证据：ProtocolCard 已冻结" : "演示推进；真实 G2 由 CLI 冻结")
+            ? task.runtime
+              ? "runtime 证据：ProtocolCard 已冻结"
+              : task.replay?.basis === "real" || task.replay?.basis === "fixture"
+                ? "已冻结；run-capsule 绑定 protocol sha256（真实产物，不是演示推进）"
+                : "演示推进；真实 G2 由 CLI 冻结"
             : "待人工冻结；网页不代为冻结"}</p></div>
-          <div className="brief-row"><b>claim</b><p>{claim?.status === "signed" ? "已签署（证据来自 CLI）；不是浏览器生成" : "待人工签署；写作与导出保持锁定"}</p></div>
+          <div className="brief-row"><b>claim</b><p>{
+            claimLabel.state === "signed-demo"
+              ? "演示态预览：未产生真实签名；closure 与导出仍需 CLI 人签"
+              : claimLabel.state === "signed-delegated"
+                ? "委托签署（autopilot 按策略代签，submission=false）——不是人签，人工门仍未通过"
+                : claimSignatureIsVerified(claim)
+                  ? `已签署（${claimLabel.state === "signed-import" ? "导入的 CLI 产物" : "本地 CLI"}）；不是浏览器生成`
+                  : "待人工签署；写作与导出保持锁定"
+          }</p></div>
           <div className="brief-row"><b>最近 review</b><p>{reviews ? `${reviews.summary} · ${reviews.generatedAt}` : "尚未运行 Review Pack"}</p></div>
           {artifacts.map((artifact) => <div className="brief-row" key={artifact}><p>{artifact}</p></div>)}
         </div>
@@ -2414,21 +3028,37 @@ function BriefContext({ task }: { task: ResearchTask }) {
 
 export function ContextPanel() {
   const task = useWorkspaceStore(selectCurrentTask);
-  const tab = useWorkspaceStore((state) => state.ui.contextTab);
+  const selectedTab = useWorkspaceStore((state) => state.ui.contextTab);
   const contextOpen = useWorkspaceStore((state) => state.ui.contextOpen);
   const actions = useWorkspaceStore((state) => state.actions);
+  const [runtimeMethod, setRuntimeMethod] = useState("");
+  useEffect(() => {
+    setRuntimeMethod(task?.methodId ?? "");
+  }, [task?.id, task?.methodId]);
   if (!task) return null;
   const profile = modelProfile(task.model);
   const runtimeCard = [...task.messages]
     .reverse()
     .find((entry) => entry.card?.type === "runtime-run")?.card as RuntimeCard | undefined;
   const runtimeBacked = Boolean(task.runtime ?? runtimeCard);
+  const researchDraft = task.conversationDraft && !runtimeBacked;
+  const tabs = researchDraft ? TABS.filter((item) => item.id === "brief" || item.id === "run" || item.id === "local") : TABS;
+  const tab = researchDraft && selectedTab !== "run" ? "brief" : selectedTab;
+  const runState = runtimeRunState(runtimeCard);
+  const stop = runtimeCard?.stoppedAt;
+  const stopReason = runtimeCard?.gates?.find((gate) => gate.gate === stop)?.reason;
+  const playback = task.messages.find((entry) => entry.origin === "teaching" || entry.origin === "recorded_run")?.origin;
+  const statusLabel = runtimeCard
+    ? RUN_STATUS_LABELS[runState]
+    : researchDraft ? "研究尚未开始"
+      : playback === "recorded_run" ? "历史运行回放" : playback === "teaching" ? "教学回放" : "会话草稿";
+  const statusDetail = runtimeCard?.failure?.suggested_action || runtimeCard?.error || stopReason || runtimeCard?.lastEvent;
 
   return (
     <aside className={`context-panel${contextOpen ? " is-open" : ""}`} aria-label="运行上下文">
       <div className="context-head">
         <div className="context-tabs" role="tablist" aria-label="上下文视图">
-          {TABS.map((item) => (
+          {tabs.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -2460,18 +3090,39 @@ export function ContextPanel() {
         </button>
       </div>
       <div className="context-body">
+        {(!researchDraft || tab === "brief") && <section className="workbench-run-summary" aria-label="本次运行状态">
+          <strong>{statusLabel}{stop ? ` · ${RUN_STOP_LABELS[stop] ?? stop}` : ""}</strong>
+          {statusDetail && <p>{statusDetail}</p>}
+          {researchDraft && <p>从会话核对研究说明并选择来源。提交后可在这里查看进度与产物。</p>}
+          {runtimeCard && tab !== "brief" && (
+            <button type="button" onClick={() => actions.setContextTab("brief")}>查看任务简报</button>
+          )}
+        </section>}
         {/* key={task.id}: RunContext 等 tab 面板持有本地表单状态（runtimeSource/seeds/文件路径…），
             不加 key 时切换任务会沿用上一个任务的表单值，可能带着 A 任务的 seeds 去 run B 任务。 */}
-        {tab === "brief" && <BriefContext key={task.id} task={task} />}
-        {tab === "run" && <RunContext key={task.id} task={task} />}
+        {tab === "flow" && <FlowDemo key={task.id} selectedMethodId={runtimeMethod} onMethodSelect={setRuntimeMethod} />}
+        {tab === "brief" && !researchDraft && <BriefContext key={task.id} task={task} />}
+        {tab === "run" && <RunContext key={task.id} task={task}
+          methodId={researchDraft ? task.draftMethodId ?? "" : runtimeMethod}
+          onMethodChange={researchDraft ? (id) => { actions.setDraftMethod(task.id, id); } : setRuntimeMethod} />}
+        {tab === "frame" && (
+          <ResearchFramePanel
+            key={task.id}
+            jobId={runtimeCard?.jobId}
+            jobDir={runtimeCard?.jobDir}
+            jobStatus={runtimeCard?.status}
+          />
+        )}
         {tab === "evidence" && <EvidenceContext key={task.id} task={task} />}
         {tab === "projects" && (
-          <div className="context-stack">
+          <div className="context-stack" key={task.id}>
             <ProjectExperimentInventoryPanel />
           </div>
         )}
         {tab === "evolution" && <EvolutionContext key={task.id} task={task} />}
         {tab === "eval" && <EvaluationContext key={task.id} task={task} />}
+        {tab === "ese" && <EseRunsPanel key={task.id} />}
+        {tab === "local" && <LocalBrokerPanel key={task.id} />}
       </div>
       <div className="context-foot">
         <span>
@@ -2481,8 +3132,8 @@ export function ContextPanel() {
         </span>
         <span>
           {runtimeBacked
-            ? `RUNTIME · ${(task.runtime?.source ?? runtimeCard?.source ?? "fixture").toUpperCase()}`
-            : "演示数据 · 无 worker"}
+            ? `LOCAL RUNTIME · ${(task.runtime?.source ?? runtimeCard?.source ?? "fixture").toUpperCase()}`
+            : statusLabel}
         </span>
       </div>
     </aside>

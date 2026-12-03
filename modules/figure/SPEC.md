@@ -2,7 +2,7 @@
 id: figure
 name: 科研绘图
 stage: S6
-version: 0.4.1
+version: 0.5.1
 status: pilot
 owner: research-agent
 inputs:
@@ -42,7 +42,7 @@ invariants:
 
 ## Contract
 
-- 输入：标题、说明、节点（id/label/kind/level/evidence_refs）、边；
+- 输入：标题、说明、节点（id/label/kind/level/evidence_refs）、边、可选 method_context；其 `context_sha256` 与 stage 进入 FigureManifest.provenance，示意图仍为 `schematic=true`；
 - 输出：`FigureScene`（AstraDraw schema v1）、`SVG`、`FigureManifest`（scene/svg SHA-256、evidence_refs、schematic=true、audit）；
 - SVG 必须通过：XML 可解析、root svg、width/height/viewBox、唯一 ID、非空文本、无 script/foreignObject、无外部 href、role=img、title/desc；
 - 失败则拒绝输出，不用“生成了一张图”掩盖校验失败。
@@ -55,14 +55,15 @@ invariants:
 ## Current Implementation
 
 - `research_agent/modules/figure.py`；
-- `research_agent/adapters/astradraw_renderer.py` 加载 `vendor/astradraw/scripts/build_components.py` 的 `render_svg`，不改上游；
+- `research_agent/adapters/astradraw_renderer.py` 加载 `vendor/astradraw/scripts/build_components.py` 的 `render_svg`，不改上游；渲染前统一执行可读性 pass：字号下限 12（画布宽 ≥1200）/11（更小画布），框内主标签水平垂直居中，结果记入 audit.legibility；
 - `research_agent/adapters/svg_audit.py` 做静态审计；
-- 版面：按 `level` 分层、同层纵向排列，边从节点右中到左中；
+- 版面：按 `level` 分层、同层纵向排列，边从节点右中到左中；节点标签占满所在框，边标签在图外居中并加白底描边；
 - `build_result_figure`：从 RunCapsule 的逐 seed 指标生成 method vs baseline 数据柱状图；manifest 记录 `schematic=false`、运行/数据集/指标、SVG 与数据哈希、EA refs；使用同一 SVG 审计；
 - 示意图与数据结果图分开：本模块的 `build_result_figure` 只绑定 RunCapsule/EA；revision 模块从用户表格生成的数据图由其 metric/figure manifest 绑定，二者不得互相冒充；
 - `research_agent/figure_workflow.py`：列出 vendored scene 模板；加载项目内 `.scene.json` 或模板，调用同一 renderer + audit，写 SVG/PNG/audit/manifest；
 - CLI `figure templates|render`；MCP `research_figure_templates|research_figure_render`；
-- 模板：`calm-method`、`calm-survey`、`survey-framework`、`tracerl-method`、`role-guided-search`、`self-forcing`、`framework-example`；它们只作版式/风格参考。
+- 模板：`calm-method`、`calm-survey`、`survey-framework`、`tracerl-method`、`role-guided-search`、`self-forcing`、`framework-example`；它们只作版式/风格参考；
+- `scripts/refresh_demo_figures.py` 与 `scripts/refresh_astradraw_figures.py` 从同一 scene 重建演示图与配图预览，避免手改 SVG 后被重新生成覆盖。
 
 
 ## Boundaries
@@ -84,6 +85,8 @@ invariants:
 
 ## Changelog
 
+- 2026-11-25 · v0.5.1 · status=pilot · 示意图文字可读性：节点标签在框内居中、字号提升到 20；边标签与图例放大；渲染适配器统一执行字号下限与框内居中，保证 pipeline/figure_workflow/模板同一口径
+- 2026-11-24 · v0.5.0 · status=pilot · 方法执行上下文：FigureRequest.method_context 的 context_sha256 进入 figure provenance；示意图仍非结果图。
 - 2026-11-01 · v0.4.1 · status=pilot · 示意图渲染器缺失时降级而不是失败：vendored AstraDraw 是可选第三方依赖，此前 research_agent/vendor 缺失会让 adapters/astradraw_renderer.py 抛 FileNotFoundError，一路炸穿 modules/figure.py → pipeline.py → runtime/jobs.py，使整条 S5/S6 job 失败——一个 advisory 产物拥有了否决主链的权力。现在 figure 在无渲染器时仍产出 scene 与 manifest，svg 为空、audit.errors=astradraw_renderer_missing、manifest.renderer_available=false，pipeline 的状态改为 scene_only 并追加 warning（不再谎称 SVG ready）。tests.test_pipeline 新增一项钉住该降级路径。
 - 2026-11-01 · v0.4.0 · status=pilot · figure table 现在为每张图在图片同目录写 <figure_id>.caption.md 边车：caption 正文、title/x/y/series/type/agg/where/table、data/spec/output 三个 SHA-256、schematic、图片路径，以及该图被 seed_coverage 命中的每条 series 的 “N of M” 种子数。动机是 §102 的核实——披露此前只存在于一次 stdout：5 张图的 caption（205–237 字符）既不画进 SVG/PNG，也没有任何边车文件，拿走 PNG 的人看不到“本曲线基于 28–31/32 个种子，排除的是起点已达上限的 run”。只在 figure table 这条 CLI 路径加边车，不动 generate_figures，因此 revision run 的输出集合与既有测试不变。契约新增一条输出文件，升 minor。
 - 2026-11-01 · v0.3.1 · status=pilot · figure table 现在自带 seed_coverage 与对应 warning：数据表里有 seeds 列且同一 series 的种子数不一致时，逐条列出 table/figure_id/series/min_seeds/max_seeds 并提示“图注必须写明 N of M 个种子”。动机来自 §99：把响应曲线扩到四个独立环境后发现 16 条 series 里 7 条只有 28–31 个种子，因为归一化会排除起点已达上限的 run——被排除的正是天花板截断本身，而图上看不到这件事。advisory 输出字段，判定与门禁不变，升 patch。

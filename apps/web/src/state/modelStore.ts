@@ -72,10 +72,16 @@ export const useModelRegistryStore = create<ModelRegistryState>((set, get) => ({
   providers: initialProviders,
   customProfiles: saved.customProfiles,
   addProvider: (provider) => {
-    const id = slug(provider.id || provider.name);
-    const next = get().providers.filter((item) => item.id !== id);
+    const existing = get().providers;
+    const baseId = slug(provider.id || provider.name).slice(0, 36);
+    let id = baseId;
+    let suffix = 2;
+    while (existing.some((item) => item.id === id)) {
+      const ending = `-${suffix++}`;
+      id = baseId.slice(0, 40 - ending.length) + ending;
+    }
     const entry: ModelProviderEntry = { ...provider, id, builtin: false };
-    const providers = [...next, entry];
+    const providers = [...existing, entry];
     set({ providers });
     save(providers, get().customProfiles);
     return id;
@@ -88,9 +94,7 @@ export const useModelRegistryStore = create<ModelRegistryState>((set, get) => ({
     save(providers, get().customProfiles);
   },
   addProfile: (profile) => {
-    const current = get().customProfiles.filter(
-      (item) => item.id !== profile.id && !(item.providerId === profile.providerId && item.name === profile.name)
-    );
+    const current = get().customProfiles.filter((item) => item.id !== profile.id);
     const customProfiles = [...current, profile];
     set({ customProfiles });
     setCustomModelProfiles(customProfiles);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { claimSignatureLabel, parseSignedClaim } from "../src/domain/claimSignature.ts";
+import { claimSignatureIsVerified, claimSignatureLabel, parseSignedClaim } from "../src/domain/claimSignature.ts";
 import type { EvidenceItem } from "../src/domain/types.ts";
 
 // Shape of research_agent/web/data/final-loop-closed/claim/claim.json, produced by
@@ -39,12 +39,24 @@ test("a demo preview is never worded as a human signature", () => {
   assert.match(label.detail, /未写入证据层/);
 });
 
-test("an imported CLI artifact is read-only and still not a browser signature", () => {
+test("an imported CLI artifact is read-only and unverified until a signature chain is checked", () => {
   const label = claimSignatureLabel(claim({ status: "signed", origin: "cli-import" }));
   assert.equal(label.state, "signed-import");
+  assert.equal(label.kpi, "unsigned");
   assert.equal(label.demo, false);
-  assert.match(label.detail, /只读取/);
+  assert.match(label.badge, /未验签/);
+  assert.match(label.detail, /没有签名链/);
   assert.doesNotMatch(label.short, /演示/);
+  const verified = claimSignatureLabel(claim({ status: "signed", origin: "cli-import", signatureVerified: true }));
+  assert.equal(verified.kpi, "signed");
+});
+
+test("only a verified human signature can satisfy the browser gate", () => {
+  assert.equal(claimSignatureIsVerified(claim({ status: "signed", origin: "cli-import" })), false);
+  assert.equal(claimSignatureIsVerified(claim({ status: "signed", origin: "cli-import", signatureVerified: true })), true);
+  assert.equal(claimSignatureIsVerified(claim({ status: "signed", origin: "demo" })), false);
+  assert.equal(claimSignatureIsVerified(claim({ status: "signed", origin: "delegated" })), false);
+  assert.equal(claimSignatureIsVerified(claim({ status: "signed" })), true);
 });
 
 test("unsigned and legacy CLI-backed claims keep their own wording", () => {
@@ -55,7 +67,7 @@ test("unsigned and legacy CLI-backed claims keep their own wording", () => {
 });
 
 test("a genuine run claim artifact passes validation", () => {
-  const result = parseSignedClaim(cliArtifact, "S5/demo/iris");
+  const result = parseSignedClaim(cliArtifact, "S5/demo/iris", cliArtifact.evidence_refs);
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.record.claimId, cliArtifact.claim_id);
@@ -63,6 +75,7 @@ test("a genuine run claim artifact passes validation", () => {
   assert.equal(result.record.humanReason, cliArtifact.human_reason);
   assert.deepEqual(result.record.evidenceRefs, cliArtifact.evidence_refs);
   assert.equal(result.scopeMismatch, undefined);
+  assert.equal(result.record.signatureKind, "human");
 });
 
 test("incomplete, draft and non-object artifacts are rejected", () => {
@@ -74,10 +87,26 @@ test("incomplete, draft and non-object artifacts are rejected", () => {
   assert.equal(draft.ok, false);
 });
 
-test("a scope mismatch is reported as a warning, not silently accepted", () => {
-  const result = parseSignedClaim(cliArtifact, "S5/perovskite");
+test("scope and EA mismatches are rejected instead of warned", () => {
+  const scope = parseSignedClaim(cliArtifact, "S5/perovskite", cliArtifact.evidence_refs);
+  assert.equal(scope.ok, false);
+  if (!scope.ok) assert.match(scope.error, /拒绝跨 scope/);
+  const ea = parseSignedClaim(cliArtifact, "S5/demo/iris", ["EA-other"]);
+  assert.equal(ea.ok, false);
+  if (!ea.ok) assert.match(ea.error, /拒绝跨 run/);
+  assert.equal(parseSignedClaim({ ...cliArtifact, evidence_refs: [] }).ok, false);
+});
+
+test("autopilot signatures stay delegated and never become human signatures", () => {
+  const result = parseSignedClaim({
+    ...cliArtifact,
+    human_reason: "[delegated:autopilot] S5b claim under policy AUTO-test"
+  });
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.match(result.scopeMismatch ?? "", /S5\/demo\/iris/);
-  assert.match(result.scopeMismatch ?? "", /请确认是同一次 run/);
+  assert.equal(result.record.signatureKind, "delegated");
+  const label = claimSignatureLabel(claim({ status: "signed", origin: "delegated" }));
+  assert.equal(label.state, "signed-delegated");
+  assert.equal(label.kpi, "delegated");
+  assert.match(label.short, /非人签/);
 });

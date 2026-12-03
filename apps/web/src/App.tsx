@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import type { CSSProperties } from "react";
 import { AUTO_TICK_MS } from "./domain/catalog";
+import { demoDwell } from "./domain/demoPlayer";
 import { NARROW_LAYOUT_QUERY } from "./domain/breakpoints";
 import { SHORTCUT_ACTIONS, shortcutFromEvent } from "./domain/shortcuts";
 import { selectCurrentTask, useWorkspaceStore } from "./state/workspaceStore";
@@ -39,11 +40,28 @@ const WorkspaceFilesDialog = lazy(() =>
 const ClaimGateDialog = lazy(() =>
   import("./components/ClaimGateDialog").then((module) => ({ default: module.ClaimGateDialog }))
 );
+const GateDialog = lazy(() =>
+  import("./components/GateDialog").then((module) => ({ default: module.GateDialog }))
+);
 
 import { folderStorage } from "./adapters/folderStorage";
 import { usePreviewStore } from "./state/previewStore";
 
+const ResearchFlowWorkspace = lazy(() =>
+  import("./features/research-flow/ResearchFlowWorkspace").then((module) => ({ default: module.ResearchFlowWorkspace }))
+);
+const ResearchFlowStatic = lazy(() =>
+  import("./features/research-flow/ResearchFlowStatic").then((module) => ({ default: module.ResearchFlowStatic }))
+);
+
 export default function App() {
+  const advanced = new URLSearchParams(window.location.search).get("view") === "advanced";
+  if (advanced) return <LegacyWorkspace />;
+  const Preview = __STATIC_ONLY__ ? ResearchFlowStatic : ResearchFlowWorkspace;
+  return <Suspense fallback={<div role="status">正在载入研究工作台…</div>}><Preview /></Suspense>;
+}
+
+function LegacyWorkspace() {
   const reduceMotion = useWorkspaceStore((state) => state.preferences.reduceMotion);
   const fontScale = useWorkspaceStore((state) => state.preferences.fontScale);
   const ui = useWorkspaceStore((state) => state.ui);
@@ -67,16 +85,46 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [autoKey, shouldTick, actions]);
 
+  // Demo player engine: reveal the next transcript message after its dwell
+  // time (cards hold longer than plain text). Pauses happen inside demoTick —
+  // at the claim gate and at the end of the transcript.
+  const demoPlayer = useWorkspaceStore((state) => state.ui.demoPlayer);
+  const demoTask = useWorkspaceStore((state) =>
+    state.ui.demoPlayer
+      ? state.tasks.find((item) => item.id === state.ui.demoPlayer?.taskId)
+      : undefined
+  );
+  const demoNext = demoPlayer ? demoTask?.messages[demoPlayer.revealCount] : undefined;
+  const demoKey = demoPlayer
+    ? `${demoPlayer.taskId}|${demoPlayer.revealCount}|${demoPlayer.playing}|${demoPlayer.finished}`
+    : "";
+
   useEffect(() => {
-    let cancelled = false;
-    folderStorage.init().then((snapshot) => {
-      if (snapshot && !cancelled) actions.hydrateSnapshot(snapshot, true);
-    }).catch(() => {
-      /* folder storage stays optional; localStorage remains the boot source */
-    });
-    return () => {
-      cancelled = true;
-    };
+    if (!demoPlayer || !demoPlayer.playing || demoPlayer.finished) return;
+    if (!demoNext) {
+      actions.demoTick();
+      return;
+    }
+    const timer = window.setTimeout(() => actions.demoTick(), demoDwell(demoNext));
+    return () => window.clearTimeout(timer);
+  }, [demoKey, actions]);
+
+  useEffect(() => {
+    void folderStorage.init();
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const taskId = params.get("task");
+    if (!taskId) {
+      if (params.get("frontier") === "sample") actions.openWelcome();
+      return;
+    }
+    const store = useWorkspaceStore.getState();
+    if (!store.tasks.some((item) => item.id === taskId)) return;
+    actions.selectTask(taskId);
+    const panel = params.get("panel");
+    if (panel === "ese" || panel === "evidence" || panel === "run") actions.setContextTab(panel);
   }, [actions]);
 
   useEffect(() => {
@@ -97,6 +145,10 @@ export default function App() {
         }
         if (ui.claimGateOpen) {
           actions.closeClaimGate();
+          return;
+        }
+        if (ui.gateDialog) {
+          actions.closeGateDialog();
           return;
         }
         if (ui.paletteOpen || ui.modelOpen || ui.pluginsOpen || ui.skillsOpen || ui.newTaskOpen) {
@@ -216,7 +268,8 @@ export default function App() {
         {ui.filesOpen && <WorkspaceFilesDialog />}
         {ui.permissionRequest && <PermissionDialog />}
         {ui.claimGateOpen && <ClaimGateDialog />}
-        {ui.paletteOpen && <CommandPalette />}
+        {ui.gateDialog && <GateDialog />}
+        <CommandPalette />
       </Suspense>
       <Toast />
     </div>
