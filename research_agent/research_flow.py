@@ -1072,10 +1072,18 @@ class ResearchFlowService:
                 state["status"], next_stage = "waiting", target
             else:
                 raise ResearchFlowError("不支持此阶段动作")
-            if next_stage == "method" and "execution" not in payload:
-                defaults = read_json(self.executor_settings_path)
-                if defaults is not None:
-                    state["config"]["execution"] = defaults
+            if next_stage == "method":
+                if "execution" not in payload:
+                    defaults = read_json(self.executor_settings_path)
+                    if defaults is not None:
+                        state["config"]["execution"] = defaults
+                refresh = payload.get("refresh_baseline", False)
+                _require(type(refresh) is bool, "刷新基线选项无效")
+                state["config"]["execution"].pop("refresh_baseline", None)
+                if refresh:
+                    _require(state["config"]["repository_url"] and not state["config"]["repository_path"],
+                             "刷新基线需要选择 GitHub 仓库")
+                    state["config"]["execution"]["refresh_baseline"] = True
             state.pop("pending_turn", None)
             state["generation_token"] = uuid.uuid4().hex
             self._commit(state, "research." + action)

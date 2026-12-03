@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.16.0
+version: 0.17.0
 status: pilot
 owner: research-agent
 inputs:
@@ -95,6 +95,8 @@ M1 在按实际模型配置计算的预算内递交整篇可解析正文，提�
 ### M3 方法执行与Harness
 
 本机执行器设置可用目录选择器指定实验工作目录。新计划在所选目录的 `<RUN>/<ATT>/workspace` 准备代码，默认仍使用项目内工作副本。计划、日志、回执和实验输出保存在项目 runs 中。M4、M5 复核 M3 的工作副本，M6 使用该验收版本，即使本机默认目录已经修改。
+
+GitHub 基线按仓库缓存在实验工作目录（未设置时存于项目目录）。首次授权执行时浅克隆，后续计划记录缓存版本和 Git 提交，并从本地创建独立工作副本。选择「刷新基线」后，新计划经授权重新拉取；拉取及工作副本准备成功后发布最新缓存，先前计划保留其原版本。回执记录实际使用的 Git 提交。
 
 在本机的 M3 执行器设置中选择 `dsh-headless` 时，`execution.dsh` 接受执行机上的 `executable`（原生 DSH 或 Node）、可选的 `entry`（npm 安装入口的绝对路径）与 `overlay`（本地 DSH 配置的绝对路径）。系统组装 `--profile headless [--patch 配置文件] --permission-mode workspace-write --approval-policy never -`，预览完整参数并经授权后，以任务工作副本为当前目录、以本次 UTF-8 的 task.json 为标准输入启动。中转地址、模型及凭据由执行机的 DSH 配置提供。入口与 overlay 属于工具安装文件；领域实验命令仍按工作副本边界检查。既有手填 command 的调用保持原语义。
 
@@ -195,6 +197,8 @@ M3 选择原论文仓库，显示新计划将使用的执行器和预算。默�
 4. 重导出workspace；CLI新增命令时重导出plugin；同步site/release并运行docs_audit/repo_hygiene。
 
 ## Changelog
+
+- 2026-12-03 · v0.17.0 · M3 复用 GitHub 基线缓存并支持按次刷新。
 
 - 2026-12-03 · v0.14.2 · M2 支持有界的 arXiv 补查回退与逐次检索回执。
 - 2026-12-03 · v0.16.0 · 本机执行器设置跨研究复用，M3 选择仓库并按生成计划时的设置执行。

@@ -12,6 +12,7 @@ export function MethodSetup({ session, plan, repositories, disabled, act, settin
     .map((repository) => [repository.url, repository])).values()];
   const [url, setUrl] = useFlowDraft(`${key}:url`, session.config.repository_url ?? "");
   const [path, setPath] = useFlowDraft(`${key}:path`, session.config.repository_path ?? "");
+  const [refreshBaseline, setRefreshBaseline] = useState(false);
   const [executor, setExecutor] = useState<ExecutionConfiguration | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -32,7 +33,9 @@ export function MethodSetup({ session, plan, repositories, disabled, act, settin
     <summary>{ready ? "修改原论文仓库" : "配置原论文仓库"}</summary>
     <form onSubmit={(event) => {
       event.preventDefault();
-      void act("retry", { repository_url: url.trim(), repository_path: path.trim() });
+      void act("retry", { repository_url: url.trim(), repository_path: path.trim(),
+        ...(url.trim() && refreshBaseline ? { refresh_baseline: true } : {}) });
+      setRefreshBaseline(false);
     }}>
       <fieldset disabled={disabled} className="rf-fields">
         <legend>在工作副本中准备改进代码</legend>
@@ -46,9 +49,13 @@ export function MethodSetup({ session, plan, repositories, disabled, act, settin
           <span>{error || (loading ? "正在读取本机执行器…" : selected ? `新计划使用 ${selected.backend} · ${selected.timeout_seconds} 秒` : "请先设置本机的方法执行器。")}</span>
           <button type="button" onClick={openSettings}>去设置</button>
         </div>
-        {url.trim() && selected && !selected.allow_network && <p>使用 GitHub 仓库需要在执行器设置中允许联网。</p>}
+        {url.trim() && <label className="rf-check">
+          <input type="checkbox" checked={refreshBaseline} onChange={event => setRefreshBaseline(event.target.checked)} />
+          刷新基线（重新从 GitHub 拉取）
+        </label>}
+        {url.trim() && selected && !selected.allow_network && <p>首次拉取和刷新基线需要在执行器设置中允许联网。</p>}
         <div className="rf-actions">
-          <button className={ready ? undefined : "rf-primary"} type="submit" disabled={loading || Boolean(error) || !selected || (!url.trim() && !path.trim()) || Boolean(url.trim() && !selected.allow_network)}>生成执行计划</button>
+          <button className={ready ? undefined : "rf-primary"} type="submit" disabled={loading || Boolean(error) || !selected || (!url.trim() && !path.trim()) || Boolean(url.trim() && refreshBaseline && !selected.allow_network)}>生成执行计划</button>
           <span className="rf-muted">生成后可核对命令和预算，再决定是否执行。</span>
         </div>
       </fieldset>

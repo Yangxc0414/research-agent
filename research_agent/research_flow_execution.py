@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from .canonical import canonical_sha256
 from .project import open_project, run_dir
-from .storage import now_iso, write_json_atomic
+from .storage import now_iso, read_json, write_json_atomic
 
 SCHEMA = "research-flow-execution-0.1"
 MAX_JSON_BYTES = 4 * 1024 * 1024
@@ -361,6 +361,24 @@ def _url(value: str) -> str:
     return value
 
 
+def _baseline_cache(root: Path, url: str) -> Path:
+    owner, repo = urlsplit(_url(url)).path.strip("/").lower().split("/")
+    if repo.endswith(".git"):
+        repo = repo[:-4]
+    return _inside(root, root / ".baselines" / owner / repo)
+
+
+def _cached_baseline(cache: Path) -> Optional[dict]:
+    current = read_json(cache / "current.json")
+    if current is None:
+        return None
+    if (not isinstance(current, dict) or not re.fullmatch(r"ATT-[0-9a-f]{32}", current.get("id", "")) or
+            not re.fullmatch(r"[0-9a-f]{40}", current.get("commit", ""))):
+        raise ResearchFlowExecutionError("baseline cache record is invalid; request a refresh")
+    source = _inside(cache, cache / current["id"])
+    return current if (source / "HEAD").is_file() else None
+
+
 def _budget(config: dict) -> int:
     timeout = config.get("timeout_seconds", 600)
     if type(timeout) is not int or not 10 <= timeout <= 3600:
@@ -446,7 +464,14 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
                     command[index] = "{workspace}/" + relative
         elif remote:
             repository = {"kind": "github", "url": _url(remote)}
-            if not config.get("allow_network", False):
+            if static_validation:
+                refresh = config.get("refresh_baseline", False)
+                if type(refresh) is not bool:
+                    raise ResearchFlowExecutionError("refresh_baseline must be a boolean")
+                current = None if refresh else _cached_baseline(_baseline_cache(workspace_root or project, remote))
+                repository["baseline"] = dict(current, mode="cached") if current else {
+                    "mode": "refresh" if refresh else "download"}
+            if repository.get("baseline", {}).get("mode") != "cached" and not config.get("allow_network", False):
                 status = "needs_input"
                 warnings.append("cloning requires explicit allow_network=true")
         else:
@@ -550,10 +575,13 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
         raise ResearchFlowExecutionError("execution plan exceeds JSON size limit")
     write_json_atomic(attempt / "plan.json", plan)
     write_json_atomic(base / "active-plan.json", {"attempt_id": attempt_id, "plan_sha256": plan["plan_sha256"]})
-    return {"schema_version": SCHEMA, "purpose": purpose, "attempt_id": attempt_id, "status": status,
+    preview_result = {"schema_version": SCHEMA, "purpose": purpose, "attempt_id": attempt_id, "status": status,
             "plan_sha256": plan["plan_sha256"], "plan_path": plan["paths"]["plan"],
             "executable_available": bool(executable), "command_preview": preview, "warnings": warnings,
             "harness": harness, "paths": plan["paths"], "validation_mode": plan.get("validation_mode", "")}
+    if "baseline" in repository:
+        preview_result["baseline"] = repository["baseline"]
+    return preview_result
 
 
 def _load(project: Path, run_id: str, purpose: str, attempt_id: str = ""):
@@ -596,7 +624,7 @@ def _dependencies(project: Path, attempt: Path, plan: dict) -> None:
                 raise ResearchFlowExecutionError("source repository drift after prepare")
         elif repo.get("kind") == "github":
             _url(repo["url"])
-            if not plan["allow_network"]:
+            if repo.get("baseline", {}).get("mode") != "cached" and not plan["allow_network"]:
                 raise ResearchFlowExecutionError("clone requires explicit network authorization")
             if _file_hash(Path(repo["git"]), allow_hardlinks=True) != repo["git_sha256"]:
                 raise ResearchFlowExecutionError("git executable drift")
@@ -715,6 +743,40 @@ def _copy(source: Path, target: Path, snapshot: dict) -> None:
         raise ResearchFlowExecutionError("source/copy changed during snapshot")
 
 
+def _checkout_github(project, attempt, plan, workspace, run_git):
+    repo = plan["repository"]
+    baseline = repo.get("baseline")
+    if baseline is None:
+        run_git(["-c", "protocol.https.allow=always", "clone", "--depth", "1", "--",
+                 repo["url"], str(workspace)], "clone")
+        return "", _tree(workspace)["sha256"]
+    root = Path(plan["workspace_root"]) if plan.get("workspace_root") else project
+    cache = _baseline_cache(root, repo["url"])
+    cached = baseline["mode"] == "cached"
+    if cached:
+        source = _inside(cache, cache / baseline["id"])
+        commit = baseline["commit"]
+        if not (source / "HEAD").is_file():
+            raise ResearchFlowExecutionError("prepared baseline cache is missing; generate a new plan")
+    else:
+        cache.mkdir(parents=True, exist_ok=True)
+        source = _inside(cache, cache / plan["attempt_id"])
+        run_git(["-c", "protocol.https.allow=always", "clone", "--bare", "--depth", "1", "--",
+                 repo["url"], str(source)], "clone")
+        run_git(["--git-dir", str(source), "rev-parse", "--verify", "HEAD"], "baseline-revision")
+        commit = (attempt / "baseline-revision.stdout.log").read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ResearchFlowExecutionError("Git baseline has no valid HEAD commit")
+    run_git(["-c", "protocol.file.allow=always", "clone", "--no-hardlinks", "--no-checkout", "--",
+             str(source), str(workspace)], "baseline-copy")
+    run_git(["-C", str(workspace), "checkout", "--detach", commit], "baseline-checkout")
+    run_git(["-C", str(workspace), "remote", "set-url", "origin", repo["url"]], "baseline-origin")
+    snapshot = _tree(workspace)["sha256"]
+    if not cached:
+        write_json_atomic(cache / "current.json", {"id": plan["attempt_id"], "commit": commit})
+    return commit, snapshot
+
+
 def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
                      *, allow_execute: bool = False) -> dict:
     if allow_execute is not True:
@@ -760,7 +822,7 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
                     if _file_hash(Path(path), allow_hardlinks=True) != digest:
                         raise ResearchFlowExecutionError("DSH entry or overlay changed; prepare again")
                 stdin_path = attempt / "task.json"
-            elif label != "clone":
+            elif override_env is None:
                 _command_paths(argv, workspace, attempt)
             if label in ("headless", "confirmatory") and argv[0] != plan["executable"]:
                 raise ResearchFlowExecutionError("executable resolution drift after prepare")
@@ -781,11 +843,14 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
                 # Disable interactive credentials, global config, helpers and hooks.
                 clone_env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                                  GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
-                run_command([repo["git"], "-c", "credential.helper=", "-c", "core.hooksPath=" + os.devnull,
-                             "-c", "http.followRedirects=false", "-c", "protocol.allow=never",
-                             "-c", "protocol.https.allow=always", "clone", "--depth", "1", "--", repo["url"], str(workspace)],
-                            "clone", attempt, override_env=clone_env)
-                receipt["source_snapshot_sha256"] = _tree(workspace)["sha256"]
+                def run_git(args, label):
+                    run_command([repo["git"], "-c", "credential.helper=", "-c", "core.hooksPath=" + os.devnull,
+                                 "-c", "http.followRedirects=false", "-c", "protocol.allow=never", *args],
+                                label, attempt, override_env=clone_env)
+                commit, snapshot = _checkout_github(project, attempt, plan, workspace, run_git)
+                if commit:
+                    receipt["baseline_commit"] = commit
+                receipt["source_snapshot_sha256"] = snapshot
             # Coding output is separate from actual verifier output, so a coding
             # agent cannot pre-populate the files later accepted as validation.
             coding_output = _inside(project, attempt / "coding-output")
@@ -865,6 +930,8 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "") -> d
                 receipt.get("purpose") != purpose or receipt.get("schema_version") != SCHEMA):
             raise ResearchFlowExecutionError("receipt hash/identity drift")
         result.update({"status": receipt["status"], "warnings": receipt["warnings"], "code_sha256": receipt["code_sha256"]})
+        if "baseline_commit" in receipt:
+            result["baseline_commit"] = receipt["baseline_commit"]
         if not receipt["verified"] or receipt["status"] != "verified":
             return result
         _dependencies(project, attempt, plan)

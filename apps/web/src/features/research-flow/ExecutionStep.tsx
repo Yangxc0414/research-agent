@@ -64,6 +64,10 @@ export function ExecutionStep({ plan, session, purpose, disabled, act, onBusy, r
         <dt>Broker 命令工作目录（工作根内）</dt><dd><code>{plan.broker_command?.cwd || "未提供"}</code></dd>
         <dt>{purpose === "validation" ? "代码准备命令" : "正式实验命令"}</dt><dd><pre>{Array.isArray(plan.command_preview) ? plan.command_preview.map((argument) => JSON.stringify(argument)).join(" ") : plan.command_preview}</pre></dd>
         <dt>独立研究工作副本</dt><dd><code>{plan.paths?.workspace || "由执行计划指定；请核对登记计划产物"}</code></dd>
+        {plan.baseline && <>
+          <dt>GitHub 基线</dt><dd>{plan.baseline.mode === "cached" ? <>复用缓存 · <code>{plan.baseline.commit}</code></>
+            : plan.baseline.mode === "refresh" ? "授权后重新拉取" : "授权后首次拉取"}</dd>
+        </>}
         <dt>时间预算</dt><dd>{plan.broker_command?.timeout_sec} 秒</dd>
         <dt>执行计划</dt><dd>{statusLabel(plan.status)}<small className="rf-hash">SHA-256：{plan.plan_sha256}</small></dd>
         <dt>执行器网络策略</dt><dd>{session.config.execution?.allow_network ? "已允许联网" : "未授权联网"}（不是网络沙箱；以用户执行环境为边界）</dd>

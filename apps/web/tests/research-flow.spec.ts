@@ -204,6 +204,25 @@ test("DSH installation settings are submitted independently of the domain reposi
   await expect.poll(() => mock.posts.at(-1)?.payload).toEqual({ repository_path: "inputs/domain", repository_url: "" });
 });
 
+test("GitHub baseline refresh is scoped to the submitted plan", async ({ page }) => {
+  const initial = sessionAt("method", "needs_input");
+  initial.stages[2].artifact = { execution_plan: { ...plan, status: "needs_input" } };
+  const mock = await mockFlow(page, initial);
+  await page.route("**/api/research/flows/settings/executor", route => route.fulfill({ json: {
+    backend: "command", command: ["python", "fixture-runner.py"], timeout_seconds: 600, allow_network: true
+  } }));
+  await page.goto("/");
+  const url = "https://github.com/example/fixture";
+  await page.getByLabel("原论文仓库 URL").fill(url);
+  await page.getByLabel("刷新基线（重新从 GitHub 拉取）").check();
+  await page.getByRole("button", { name: "生成执行计划" }).click();
+  await expect.poll(() => mock.posts.at(-1)?.payload).toEqual({
+    repository_path: "", repository_url: url, refresh_baseline: true
+  });
+  await page.getByText("修改原论文仓库", { exact: true }).click();
+  await expect(page.getByLabel("刷新基线（重新从 GitHub 拉取）")).not.toBeChecked();
+});
+
 test("a fresh problem can be confirmed without a prior record or typed reason", async ({ page }) => {
   const mock = await mockFlow(page);
   await start(page);

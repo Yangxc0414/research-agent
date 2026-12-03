@@ -28,6 +28,7 @@ export interface ExecutionConfiguration {
   allow_network: boolean;
 }
 export interface ExecutionPlan {
+  baseline?: { mode: "cached" | "download" | "refresh"; commit?: string };
   status: string;
   plan_sha256: string;
   plan_path: string;

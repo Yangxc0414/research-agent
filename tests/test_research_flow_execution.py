@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -153,6 +154,68 @@ print('experiment complete')
         self.assertTrue(self.execute(formal)["verified"])
         (workspace / "experiment.py").write_text("pass", encoding="utf-8")
         self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+
+    def test_github_baseline_reuses_clean_checkout_and_keeps_pinned_version_after_refresh(self):
+        git = execution._resolve_executable("git")
+        if not git:
+            self.skipTest("Git is required for the local clone test")
+        def git_in_repo(*args):
+            return subprocess.check_output([git, "-C", str(self.repo), *args], text=True).strip()
+
+        git_in_repo("init", "--quiet")
+        def commit_file(content):
+            self.put("baseline.txt", content)
+            git_in_repo("add", ".")
+            git_in_repo("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", content)
+            return git_in_repo("rev-parse", "HEAD")
+
+        first_commit = commit_file("original")
+        url = "https://github.com/example/fixture"
+        root = self.root / "work"
+        root.mkdir()
+        config = dict(self.config, repository_path="", repository_url=url, validation_mode="static",
+                      workspace_root=str(root), allow_network=True, timeout_seconds=45)
+        original_command = execution._command
+        pulls = []
+        def local_transport(argv, cwd, attempt, label, deadline, env, secrets, stdin_path=None):
+            if label == "clone":
+                pulls.append(label)
+                argv = [argv[0], "-c", "protocol.file.allow=always",
+                        *(self.repo.as_uri() if arg == url else arg for arg in argv[1:])]
+            return original_command(argv, cwd, attempt, label, deadline, env, secrets, stdin_path)
+
+        with patch.object(execution, "_command", side_effect=local_transport):
+            first = self.prepare(config=config)
+            self.assertEqual(first["baseline"]["mode"], "download")
+            self.assertEqual(pulls, [])
+            result = self.execute(first)
+            self.assertTrue(result["verified"], result)
+            self.assertEqual(result["baseline_commit"], first_commit)
+            (Path(first["paths"]["workspace"]) / "baseline.txt").write_text("agent edits", encoding="utf-8")
+
+            original_run = self.run_id
+            pinned_run = new_run_dir(self.project).name
+            self.run_id = pinned_run
+            pinned = self.prepare(config=dict(config, allow_network=False))
+            self.assertEqual(pinned["baseline"]["commit"], first_commit)
+            self.assertEqual(pinned["status"], "prepared")
+            self.run_id = original_run
+
+            latest_commit = commit_file("updated")
+            refresh = self.prepare(config=dict(config, refresh_baseline=True))
+            self.assertEqual(refresh["baseline"]["mode"], "refresh")
+            result = self.execute(refresh)
+            self.assertTrue(result["verified"], result)
+            self.assertEqual(result["baseline_commit"], latest_commit)
+            self.assertEqual(self.prepare(config=config)["baseline"]["commit"], latest_commit)
+
+            self.run_id = pinned_run
+            result = self.execute(pinned)
+            self.assertTrue(result["verified"], result)
+            self.assertEqual(result["baseline_commit"], first_commit)
+            self.assertEqual((Path(pinned["paths"]["workspace"]) / "baseline.txt").read_text(), "original")
+            self.assertEqual(pulls, ["clone", "clone"])
 
     def test_dsh_two_installations_receive_task_on_stdin(self):
         for name in ("install one", "第二套"):
