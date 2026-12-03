@@ -34,6 +34,7 @@ export interface ExecutionPlan {
   plan_path: string;
   executable_available: boolean;
   validation_mode?: string;
+  timeout_seconds?: number;
   command_preview: string | string[];
   warnings: string[];
   paths?: { workspace?: string; output_dir?: string; receipt?: string };

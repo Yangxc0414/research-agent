@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .experiment_runner import ENV_ALLOWLIST
+from .research_flow_execution import MAX_BUDGET_SECONDS, RECEIPT_GRACE_SECONDS
 
 
 BROKER_SCHEMA = "local-broker-0.1"
@@ -33,6 +34,7 @@ MAX_LIST_ENTRIES = 500
 MAX_READ_BYTES = 512 * 1024
 MAX_WRITE_BYTES = 1024 * 1024
 MAX_OUTPUT_BYTES = 256 * 1024
+MAX_COMMAND_TIMEOUT_SEC = MAX_BUDGET_SECONDS + RECEIPT_GRACE_SECONDS
 PLAN_TTL_SEC = 600
 LOOPBACK = ("127.0.0.1", "localhost", "::1", "testclient")
 WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
@@ -63,7 +65,7 @@ class FilePlan(BaseModel):
 class CommandPlan(BaseModel):
     argv: List[str] = Field(min_items=1, max_items=64)
     cwd: str = Field(default="", max_length=1000)
-    timeout_sec: int = Field(default=60, ge=5, le=3600)
+    timeout_sec: int = Field(default=60, ge=5, le=MAX_COMMAND_TIMEOUT_SEC)
 
 
 class Approval(BaseModel):
@@ -343,7 +345,7 @@ class LocalBroker:
         cwd = _safe_path(self.root, payload.get("cwd") or ".")
         if not cwd.is_dir():
             raise BrokerError("command cwd does not exist")
-        timeout = max(5, min(int(payload.get("timeout_sec") or 60), 3600))
+        timeout = max(5, min(int(payload.get("timeout_sec") or 60), MAX_COMMAND_TIMEOUT_SEC))
         env = {name: os.environ[name] for name in ENV_ALLOWLIST if name in os.environ}
         # The execution helper consumes this server-owned fence, not a request override.
         env["RESEARCH_FLOW_BROKER_ROOT"] = str(self.root)

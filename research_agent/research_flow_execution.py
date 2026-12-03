@@ -21,6 +21,8 @@ from .project import open_project, run_dir
 from .storage import now_iso, read_json, write_json_atomic
 
 SCHEMA = "research-flow-execution-0.1"
+MAX_BUDGET_SECONDS = 3600
+RECEIPT_GRACE_SECONDS = 60
 MAX_JSON_BYTES = 4 * 1024 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_TREE_BYTES = 512 * 1024 * 1024
@@ -381,8 +383,8 @@ def _cached_baseline(cache: Path) -> Optional[dict]:
 
 def _budget(config: dict) -> int:
     timeout = config.get("timeout_seconds", 600)
-    if type(timeout) is not int or not 10 <= timeout <= 3600:
-        raise ResearchFlowExecutionError("timeout_seconds must be an integer between 10 and 3600")
+    if type(timeout) is not int or not 10 <= timeout <= MAX_BUDGET_SECONDS:
+        raise ResearchFlowExecutionError("timeout_seconds must be an integer between 10 and %d" % MAX_BUDGET_SECONDS)
     return timeout
 
 
@@ -576,7 +578,7 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
     write_json_atomic(attempt / "plan.json", plan)
     write_json_atomic(base / "active-plan.json", {"attempt_id": attempt_id, "plan_sha256": plan["plan_sha256"]})
     preview_result = {"schema_version": SCHEMA, "purpose": purpose, "attempt_id": attempt_id, "status": status,
-            "plan_sha256": plan["plan_sha256"], "plan_path": plan["paths"]["plan"],
+            "plan_sha256": plan["plan_sha256"], "plan_path": plan["paths"]["plan"], "timeout_seconds": timeout,
             "executable_available": bool(executable), "command_preview": preview, "warnings": warnings,
             "harness": harness, "paths": plan["paths"], "validation_mode": plan.get("validation_mode", "")}
     if "baseline" in repository:

@@ -2,7 +2,7 @@
 id: local-broker
 name: 本地命令代理
 stage: META
-version: 0.2.0
+version: 0.3.0
 status: pilot
 owner: research-agent
 inputs:
@@ -45,6 +45,7 @@ invariants:
 
 ## Contract
 
+- 命令超时参数上限为 3660 秒，覆盖研究执行预算上限与 60 秒回执收尾时间。
 - 启动：`python -m research_agent.local_broker serve --root <project> [--allow-process] [--allow-executable python ...] [--port 8793]`。
 - `broker.status`：返回 root 名称、是否允许进程执行、可执行文件白名单、策略版本；不返回机器绝对路径。
 - `broker.fs.list/read`：只读，路径必须留在 root 内；列表有数量上限，读取有字节上限。
@@ -77,6 +78,7 @@ invariants:
 
 ## Changelog
 
+- 2026-12-03 · v0.3.0 · 调整命令超时上限以覆盖科研流程回执收尾。
 - 2026-12-02 · v0.2.0 · status=pilot · 收紧本地执行边界：拒绝 local-approve/sweep-approve；文件 API 禁止写删已知 Claim/gate/signature/autopilot-policy 产物；可执行文件解析不再按 cwd 同名文件信任。
 - 2026-11-29 · v0.1.3 · status=pilot · 命令拒绝从单参数禁词升级为已知研究 CLI 模式与 inline code 检查，覆盖 flow/rsi/experiment/closure/run/study/protocol 门禁动作；明确非沙箱无法证明任意脚本语义。
 - 2026-11-29 · v0.1.2 · status=pilot · 增加计划过期、审计目录 API 保护、执行前 approved 审计与审计失败阻断；真实 broker 进程 HTTP 写入冒烟通过。

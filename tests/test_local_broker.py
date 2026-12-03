@@ -144,6 +144,22 @@ class LocalBrokerTest(unittest.TestCase):
         plan = broker.make_plan("command", {"argv": ["python", "--version"], "cwd": "."})
         self.assertEqual(Path(plan["payload"]["argv"][0]), Path(sys.executable).resolve())
 
+    def test_research_timeout_limit_includes_receipt_grace(self):
+        client = TestClient(create_app(self.root, allow_process=True, allow_executables=[sys.executable]))
+        command = {"argv": [sys.executable, "--version"], "cwd": ".", "timeout_sec": 3660}
+        planned = client.post("/api/command/plan", json=command)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        plan = planned.json()
+        self.assertEqual(plan["payload"]["timeout_sec"], 3660)
+        with patch("research_agent.local_broker.subprocess.Popen") as start:
+            start.return_value.communicate.return_value = ("ok", "")
+            start.return_value.returncode = 0
+            finished = client.post("/api/execute", json={"plan_id": plan["plan_id"], "plan_sha256": plan["plan_sha256"],
+                                                          "reason": "controlled timeout limit test"})
+            self.assertEqual(finished.status_code, 200, finished.text)
+            start.return_value.communicate.assert_called_once_with(timeout=3660)
+        self.assertEqual(client.post("/api/command/plan", json=dict(command, timeout_sec=3661)).status_code, 422)
+
     def test_broker_root_is_injected_into_child_environment(self):
         broker = LocalBroker(self.root, allow_process=True, allow_executables=[sys.executable])
         plan = broker.make_plan("command", {"argv": [sys.executable, "-c", "import os; print(os.environ['RESEARCH_FLOW_BROKER_ROOT'])"],

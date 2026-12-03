@@ -780,7 +780,7 @@ class ResearchFlowService:
         return current
 
     def _prepare(self, state, purpose):
-        from .research_flow_execution import prepare_execution
+        from .research_flow_execution import RECEIPT_GRACE_SECONDS, prepare_execution
         problem, solution = self._selected(state)
         bindings = {"problem_sha256": self._stage(state, "problem")["artifact_ref"]["sha256"],
                     "solution_sha256": self._stage(state, "radar")["artifact_ref"]["sha256"]}
@@ -812,7 +812,7 @@ class ResearchFlowService:
         plan["broker_command"] = {"argv": [sys.executable, "-m", "research_agent", "research-flow", "execute",
             "--project", relative_project, "--run-id", state["session_id"], "--purpose", purpose,
             "--plan-sha", plan["plan_sha256"], "--allow-execute"], "cwd": ".",
-            "timeout_sec": int(config.get("timeout_seconds") or 600)}
+            "timeout_sec": plan["timeout_seconds"] + RECEIPT_GRACE_SECONDS}
         return {"execution_plan": plan}, {}
 
     def _generate(self, state, stage_id, activity=None):

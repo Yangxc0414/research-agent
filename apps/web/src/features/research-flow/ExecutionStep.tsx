@@ -68,7 +68,8 @@ export function ExecutionStep({ plan, session, purpose, disabled, act, onBusy, r
           <dt>GitHub 基线</dt><dd>{plan.baseline.mode === "cached" ? <>复用缓存 · <code>{plan.baseline.commit}</code></>
             : plan.baseline.mode === "refresh" ? "授权后重新拉取" : "授权后首次拉取"}</dd>
         </>}
-        <dt>时间预算</dt><dd>{plan.broker_command?.timeout_sec} 秒</dd>
+        <dt>时间预算</dt><dd>{plan.timeout_seconds ?? plan.broker_command?.timeout_sec} 秒
+          {plan.timeout_seconds !== undefined && <small className="rf-hash">Broker 超时 {plan.broker_command?.timeout_sec} 秒</small>}</dd>
         <dt>执行计划</dt><dd>{statusLabel(plan.status)}<small className="rf-hash">SHA-256：{plan.plan_sha256}</small></dd>
         <dt>执行器网络策略</dt><dd>{session.config.execution?.allow_network ? "已允许联网" : "未授权联网"}（不是网络沙箱；以用户执行环境为边界）</dd>
       </dl>
