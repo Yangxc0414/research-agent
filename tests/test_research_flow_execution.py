@@ -137,6 +137,32 @@ print('experiment complete')
         self.assertFalse(result["verified"])
         self.assertTrue(any("Python entry syntax error" in warning for warning in result["warnings"]))
 
+    def test_dsh_two_installations_receive_task_on_stdin(self):
+        for name in ("install one", "第二套"):
+            with self.subTest(name=name):
+                install = self.root / name
+                install.mkdir()
+                entry = install / "runner.py"
+                overlay = install / "profile.yml"
+                overlay.touch()
+                entry.write_text(
+                    "import json, pathlib, sys\n"
+                    "assert sys.argv[1:] == ['--profile','headless','--patch',str(pathlib.Path(__file__).with_name('profile.yml')),"
+                    "'--permission-mode','workspace-write','--approval-policy','never','-']\n"
+                    "task = json.loads(sys.stdin.buffer.read().decode('utf-8'))\n"
+                    "assert task['problem'] == 'controlled test'\n"
+                    "assert pathlib.Path.cwd() == pathlib.Path(task['_execution']['workspace'])\n"
+                    "pathlib.Path('harness.json').write_bytes(pathlib.Path('harness-template.json').read_bytes())\n",
+                    encoding="utf-8")
+                config = dict(self.config, backend="dsh-headless", command=[], validation_mode="static",
+                              dsh={"executable": sys.executable, "entry": str(entry), "overlay": str(overlay)})
+                plan = self.prepare(config=config)
+                self.assertEqual(plan["status"], "prepared")
+                result = self.execute(plan)
+                self.assertTrue(result["verified"], result["warnings"])
+                self.assertFalse(result["static_checks"]["experiment_executed"])
+                self.assertFalse((self.repo / "harness.json").exists())
+
     def test_independent_attempts_and_replay_rejected(self):
         first, receipt = self.validated()
         second = self.prepare()

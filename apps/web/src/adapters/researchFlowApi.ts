@@ -22,6 +22,7 @@ type ProblemCandidate = NonNullable<ProblemPool["problems"]>[number];
 export interface ExecutionConfiguration {
   backend: "opencode" | "dsh-headless" | "command";
   command?: string[];
+  dsh?: { executable: string; entry?: string; overlay?: string };
   timeout_seconds: number;
   allow_network: boolean;
 }

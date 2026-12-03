@@ -236,6 +236,27 @@ def _command_paths(argv: list, workspace: Path, attempt: Path) -> None:
                 _inside(attempt, path)
 
 
+def _dsh_launch(settings: dict):
+    if not isinstance(settings, dict) or not isinstance(settings.get("executable"), str):
+        raise ResearchFlowExecutionError("DSH requires a configured executable")
+    command = [settings["executable"]]
+    files = {}
+    for field in ("entry", "overlay"):
+        value = settings.get(field)
+        if value is None or value == "":
+            continue
+        if not isinstance(value, str) or not Path(value).is_absolute() or not Path(value).is_file():
+            raise ResearchFlowExecutionError("DSH %s must be an existing absolute file" % field)
+        files[field] = str(Path(value).resolve())
+    if "entry" in files:
+        command.append(files["entry"])
+    command.extend(["--profile", "headless"])
+    if "overlay" in files:
+        command.extend(["--patch", files["overlay"]])
+    command.extend(["--permission-mode", "workspace-write", "--approval-policy", "never", "-"])
+    return _argv(command), files
+
+
 def _harness(value: dict, *, legacy_validation: bool = True) -> dict:
     _argv(value.get("experiment_command"))
     if legacy_validation:
@@ -370,6 +391,11 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
     validation = {}
     harness = {}
     command = config.get("command") or []
+    dsh_files = None
+    if static_validation and backend == "dsh-headless" and "dsh" in config:
+        if command:
+            raise ResearchFlowExecutionError("choose DSH settings or a manual command")
+        command, dsh_files = _dsh_launch(config["dsh"])
     if command:
         command = _argv(command)
     if purpose == "validation":
@@ -393,7 +419,7 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
                 harness = _harness(_json(hint), legacy_validation=not static_validation)
             # Absolute source script arguments are rebased to the working copy.
             for index, arg in enumerate(command[1:], 1):
-                if Path(arg).is_absolute():
+                if Path(arg).is_absolute() and dsh_files is None:
                     relative = _inside(source, Path(arg)).relative_to(source).as_posix()
                     command[index] = "{workspace}/" + relative
         elif remote:
@@ -454,7 +480,15 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
         "requirements": ("Implement the selected solution in workspace. Do not install dependencies, run experiment "
             "or validation scripts, contact experiment APIs, or produce measurements. Write workspace/harness.json "
             "with experiment_command argv, result_file relative to output_dir, methods, datasets, metrics:[{id,unit}] "
-            "and supported conditions. Plan placeholders include {output_dir}/{experiment_plan}/{workspace}/{python}."
+            "and supported conditions (nonempty string list; use [\"default\"] when there are no variants). "
+            "experiment_command is invoked once for the whole plan. Use only {python}, {workspace}, "
+            "{experiment_plan}, {output_dir} as placeholders, e.g. "
+            "[\"{python}\",\"experiment.py\",\"{experiment_plan}\",\"{output_dir}\"]. "
+            "The future experiment plan is a JSON object with a cells array and an integer seeds array. "
+            "Each cell already selects one rq_id, method, dataset, condition, split_id, metric and unit. "
+            "For each cell and each seed, the script performs that measurement and emits one row with those "
+            "seven fields, seed and numeric value. It writes a JSON object with a rows array to result_file "
+            "under output_dir. The plan will be provided at experiment time."
             if static_validation else "Implement the selected problem/solution only in workspace; do not install dependencies. "
             "Write workspace/harness.json with validation_command/experiment_command argv, validation_outputs, "
             "result_file, methods, datasets, metrics:[{id,unit}]. All output paths are relative to output_dir; "
@@ -484,6 +518,8 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
         "warnings": warnings}
     if static_validation:
         plan["validation_mode"] = "static"
+    if dsh_files is not None:
+        plan["dsh_files"] = {path: _file_hash(Path(path), allow_hardlinks=True) for path in dsh_files.values()}
     plan["plan_sha256"] = _unsigned(plan, "plan_sha256")
     if len(json.dumps(plan).encode("utf-8")) > MAX_JSON_BYTES:
         raise ResearchFlowExecutionError("execution plan exceeds JSON size limit")
@@ -582,15 +618,17 @@ def _kill(process):
             pass
 
 
-def _command(argv: list, cwd: Path, attempt: Path, label: str, deadline: float, env: dict, secrets: list) -> dict:
+def _command(argv: list, cwd: Path, attempt: Path, label: str, deadline: float, env: dict, secrets: list,
+             stdin_path: Optional[Path] = None) -> dict:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise ResearchFlowExecutionError("execution time budget exhausted")
     kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     started = time.monotonic()
     executable_sha256 = _file_hash(Path(argv[0]), allow_hardlinks=True)
-    process = subprocess.Popen(_argv(argv), cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, **kwargs)
+    with open(stdin_path or os.devnull, "rb") as task_input:
+        process = subprocess.Popen(_argv(argv), cwd=str(cwd), env=env, stdin=task_input,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, **kwargs)
     buffers = [bytearray(), bytearray()]
     counts = [0, 0]
     def drain(stream, index):
@@ -691,11 +729,17 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
                                 "RESEARCH_FLOW_WORKSPACE": str(workspace),
                                 "RESEARCH_FLOW_OUTPUT_DIR": str(attempt / "coding-output" if headless else output),
                                 "RESEARCH_FLOW_EXPERIMENT_PLAN": str(attempt / "experiment-plan.json")})
-            if label != "clone":
+            stdin_path = None
+            if headless and "dsh_files" in plan:
+                for path, digest in plan["dsh_files"].items():
+                    if _file_hash(Path(path), allow_hardlinks=True) != digest:
+                        raise ResearchFlowExecutionError("DSH entry or overlay changed; prepare again")
+                stdin_path = attempt / "task.json"
+            elif label != "clone":
                 _command_paths(argv, workspace, attempt)
             if label in ("headless", "confirmatory") and argv[0] != plan["executable"]:
                 raise ResearchFlowExecutionError("executable resolution drift after prepare")
-            record = _command(argv, cwd, attempt, label, deadline, override_env or command_env, secrets)
+            record = _command(argv, cwd, attempt, label, deadline, override_env or command_env, secrets, stdin_path)
             receipt["commands"].append(record)
             if record["status"] != "completed":
                 receipt["status"] = record["status"]

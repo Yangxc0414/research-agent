@@ -138,6 +138,23 @@ async function start(page: Page) {
   await expect(page.getByRole("heading", { name: "问题空间", exact: true })).toBeVisible();
 }
 
+test("DSH installation settings are submitted independently of the domain repository", async ({ page }) => {
+  const initial = sessionAt("method", "needs_input");
+  initial.stages[2].artifact = { execution_plan: { ...plan, status: "needs_input" } };
+  const mock = await mockFlow(page, initial);
+  await mockBroker(page);
+  await page.goto("/");
+  await page.getByLabel("或本地仓库路径").fill("inputs/domain");
+  await page.getByLabel("方法执行器").selectOption("dsh-headless");
+  await page.getByLabel("DSH 或 Node 可执行文件").fill("node");
+  await page.getByLabel("DSH 的 JS 入口").fill("/opt/test-dsh/bin.js");
+  await page.getByLabel("DSH overlay").fill("/opt/profile/test.yml");
+  await page.getByRole("button", { name: "生成执行计划" }).click();
+  await expect.poll(() => mock.posts.at(-1)?.payload.execution).toMatchObject({
+    backend: "dsh-headless", dsh: { executable: "node", entry: "/opt/test-dsh/bin.js", overlay: "/opt/profile/test.yml" }
+  });
+});
+
 test("a fresh problem can be confirmed without a prior record or typed reason", async ({ page }) => {
   const mock = await mockFlow(page);
   await start(page);

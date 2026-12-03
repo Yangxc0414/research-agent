@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.12.0
+version: 0.13.0
 status: pilot
 owner: research-agent
 inputs:
@@ -92,6 +92,8 @@ M1 在按实际模型配置计算的预算内递交整篇可解析正文，提�
 
 ### M3 方法执行与Harness
 
+在 M3 选择 `dsh-headless` 时，`execution.dsh` 接受执行机上的 `executable`（原生 DSH 或 Node）、可选的 `entry`（npm 安装入口的绝对路径）与 `overlay`（本地 DSH 配置的绝对路径）。系统组装 `--profile headless [--patch 配置文件] --permission-mode workspace-write --approval-policy never -`，预览完整参数并经授权后，以任务工作副本为当前目录、以本次 UTF-8 的 task.json 为标准输入启动。中转地址、模型及凭据由执行机的 DSH 配置提供。入口与 overlay 属于工具安装文件；领域实验命令仍按工作副本边界检查。既有手填 command 的调用保持原语义。
+
 输入：仓库、选定方案、已配置headless argv与用户执行环境。
 
 输出：独立工作副本、代码指纹、Harness manifest 和静态验收回执。headless 执行器可为 OpenCode 或用户配置的命令。源码改动仅保存在工作副本。
@@ -172,7 +174,6 @@ M3 可就地修改原论文仓库、命令及预算并重新生成计划，保�
 
 - M1 按现有解决阶段汇总问题与证据，向 M2 交接选定的环节。当前支持用论文引导用户指定的本地仓库核对。公开 GitHub 仓库的自动核对与采集、访问失败与不可用状态的记录仍待实现。
 - M2 支持同一项目复用已确认运行的技术索引。预先批量构建索引及跨项目导入仍待实现。
-- M3 接入配置明确的 DeepSeek Harness 无头命令，用于修改代码。静态验收继续由本地程序完成。
 - M6 支持在同一冻结计划下定向补跑缺项，校验齐全后统一填表。当前保留占位稿，可按原计划重新执行正式实验。
 
 ## Boundaries
@@ -190,6 +191,8 @@ M3 可就地修改原论文仓库、命令及预算并重新生成计划，保�
 4. 重导出workspace；CLI新增命令时重导出plugin；同步site/release并运行docs_audit/repo_hygiene。
 
 ## Changelog
+
+- 2026-12-03 · v0.13.0 · status=pilot · M3 支持按执行机配置 DSH 入口与 overlay，通过标准输入交付任务，继续以静态回执向 M4 交接。
 
 - 2026-12-03 · v0.12.0 · status=pilot · M1 交接带功能、输入输出和约束的阶段卡。M2 先按阶段语义复用有原文依据的本地技术索引，缺证据再使用已配置的来源补查。
 - 2026-12-03 · v0.11.0 · status=pilot · M1 联网检索按主题相关性优先，在线核验正式发表来源后提升有凭据的 CCF A 类论文，并保留普通全文作为补充。
