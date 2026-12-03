@@ -208,6 +208,29 @@ for cell in plan['cells']:
         self.assertNotIn("domain", prompt)
         self.assertEqual(prompt["stage_card"]["outputs"], ["ranked records"])
 
+    def test_radar_activity_visible_during_model_call_and_after_retry(self):
+        state = self.create()
+        choice = self.artifact(state, "problem")["frame"]["problem_space"]["problems"][0]
+        session_id = state["session_id"]
+        observed = []
+        def fail_call(messages, json_mode=True):
+            live = self.service.get(session_id)["stages"][1]["activity"][-1]
+            observed.append(live["events"][-1])
+            raise ValueError("simulated model error")
+        with mock.patch.object(self.model, "complete", side_effect=fail_call):
+            state = self.act(state, "select_problem", {"problem_id": choice["id"], "problem_stage": "retrieval"})
+        self.assertEqual(observed[0]["label"], "判断技术索引是否需要补查")
+        self.assertNotIn("reply", observed[0])
+        self.assertEqual(state["stages"][1]["activity"][0]["status"], "needs_model")
+        state = self.act(state, "retry")
+        history = self.service.get(session_id)["stages"][1]["activity"]
+        self.assertEqual([item["attempt"] for item in history], [1, 2])
+        self.assertIn("阶段模型调用失败", history[0]["error"])
+        self.assertEqual(history[-1]["status"], "completed")
+        replies = [event["reply"] for event in history[-1]["events"] if "reply" in event]
+        self.assertTrue(any("needs_supplement" in text for text in replies))
+        self.assertTrue(any("combinations" in text for text in replies))
+
     def test_radar_supplements_reused_index_with_available_cross_domain_source(self):
         prior = self.through_plan()
         self.model.force_radar_supplement = True
@@ -235,6 +258,7 @@ for cell in plan['cells']:
 
     def test_m2_arxiv_retries_empty_search_with_a_distinct_query_and_keeps_receipts(self):
         from research_agent.arxiv_harvest import HarvestReceipt
+        from research_agent.research_flow_activity import RadarActivity
 
         state = self.create()
         self.source_patch.stop()
@@ -249,7 +273,11 @@ for cell in plan['cells']:
                                  downloaded=[candidate], literature=literature())
         with mock.patch.object(self.model, "complete", return_value=model_answer):
             with mock.patch("research_agent.arxiv_harvest.harvest", side_effect=[empty, success]) as harvest:
-                result = self.service._retrieve(state, "technology", "statistical methods", self.model)
+                activity = RadarActivity(self.service._root(state["session_id"]), 2)
+                result = self.service._retrieve(state, "technology", "statistical methods", self.model, activity)
+                queries = [(e["label"], e["detail"]) for e in activity.record["events"] if "detail" in e]
+                self.assertIn(("执行主查询", empty.question), queries)
+                self.assertIn(("执行备用查询", success.question), queries)
                 self.assertEqual([call.args[0] for call in harvest.call_args_list],
                                  ["odds ratio fixed effects regression", "interrupted time series"])
             state["stages"][1]["attempt"] = 3

@@ -204,3 +204,6 @@
 @media (prefers-reduced-motion: reduce) {
   :is(.rf-topbar, .rf-main) button { transition: none; }
 }
+.rf-radar-activity ol { padding-inline-start: 1.5rem; }
+.rf-radar-activity li { margin-block: .6rem; }
+.rf-radar-activity pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow-y: auto; }

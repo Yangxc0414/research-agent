@@ -16,6 +16,7 @@ import { ConfirmationPanel } from "./ConfirmationPanel";
 import { FlowDraftProvider } from "./drafts";
 import { activeStageArtifacts, errorText, FLOW_STEPS, isConflict, statusLabel } from "./presentation";
 import "../../styles/research-flow.css";
+import { RadarProgress } from "./RadarProgress";
 const SettingsPage = lazy(() => import("../../components/settings/SettingsPage").then((module) => ({ default: module.SettingsPage })));
 const SESSION_KEY = "researchAgent.researchFlow.sessionId";
 const CONFIRM_ACTIONS = new Set<FlowAction>(["select_problem", "confirm_rqs", "confirm_paper"]);
@@ -235,7 +236,11 @@ export function ResearchFlowWorkspace() {
           {serverNextAction !== undefined && <pre className="rf-next">{typeof serverNextAction === "string" ? serverNextAction : JSON.stringify(serverNextAction, null, 2)}</pre>}
           {stage?.error && <p role="alert" className="rf-error">{stage.error}</p>}
           {pollNote && <p className="rf-notice" role="status">{pollNote}</p>}
-          {stage?.status === "running" && <p role="status">{session.interrupted ? "上次处理已中断，可以从当前步骤重试。" : "服务端正在处理；完成后自动更新。无需再次确认或提交。"}</p>}
+          {viewedStage === "radar" && !!stage?.activity?.length && <RadarProgress attempts={stage.activity}
+            current={stage.attempt} running={stage.status === "running" && !session.interrupted} />}
+          {stage?.status === "running" && (viewedStage !== "radar" || !stage.activity?.some(item => item.attempt === stage.attempt) || session.interrupted) && <p role="status">
+            {session.interrupted ? "上次处理已中断，可以从当前步骤重试。" : viewedStage === "radar" ? "正在启动技术雷达…" : "服务端正在处理；完成后自动更新。无需再次确认或提交。"}
+          </p>}
           {needsModel && <div className="rf-notice">
             <p>请在模型与环境设置中检查当前阶段的模型绑定与连接，再重试本步。</p>
             {Boolean(pendingModel) && <>

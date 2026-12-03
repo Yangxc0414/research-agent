@@ -92,6 +92,12 @@ export interface FlowStage {
   id: StageId; label: string; status: StageStatus; artifact: Record<string, unknown> | null;
   error: string; attempt: number;
   pending_host_model?: unknown; next_action?: unknown;
+  activity?: RadarAttempt[];
+}
+export interface RadarAttempt {
+  attempt: number; status: "running" | "failed" | "needs_input" | "needs_model" | "completed"; finished_at?: string; error?: string;
+  events: { label: string; at: string; detail?: string; inputs?: unknown; task?: string;
+    model?: string; reply?: string; finished_at?: string }[];
 }
 export interface FlowArtifact { id: string; name: string; stage: StageId; url: string; kind: string }
 export interface ResearchSession {

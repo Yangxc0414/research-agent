@@ -524,6 +524,44 @@ test("running state polls only until a transport error; manual refresh is visibl
   await expect(page.getByRole("button", { name: "刷新状态", exact: true })).toBeVisible();
 });
 
+test("M2 progress shows a pending call, its reply after polling, and retry history after refresh", async ({ page }) => {
+  const initial = sessionAt("radar", "running");
+  const stage = initial.stages[1];
+  const at = new Date().toISOString();
+  stage.attempt = 2;
+  stage.artifact = null;
+  stage.activity = [
+    { attempt: 1, status: "needs_input", error: "未取得可用全文", events: [{ label: "执行主查询", at }] },
+    { attempt: 2, status: "running", events: [
+      { label: "执行备用查询", detail: "interrupted time series", at },
+      { label: "从已读文献提取技术", task: "提取文献中的方法", inputs: ["Paper A"], model: "test-model", at }
+    ] }
+  ];
+  const mock = await mockFlow(page, initial);
+  await page.goto("/");
+  const panel = page.getByRole("region", { name: "M2 执行进度" });
+  const latest = panel.locator(":scope > div").first();
+  await expect(latest.getByRole("status")).toContainText("等待模型回复");
+  await latest.getByText(/查看执行记录与模型回复/).click();
+  await expect(latest.getByText("interrupted time series")).toBeVisible();
+  await latest.getByText("模型任务与回复").click();
+  await expect(latest.getByText(/Paper A/)).toBeVisible();
+  const finished = structuredClone(initial);
+  finished.status = "waiting";
+  finished.stages[1].status = "ready";
+  const attempt = finished.stages[1].activity![1];
+  attempt.status = "completed";
+  attempt.events[1].reply = '{"name":"技术 A"}';
+  mock.setSession(finished);
+  await expect(latest.getByText(/"技术 A"/)).toBeVisible();
+  await expect(latest.getByRole("status")).toContainText("已完成");
+  await page.reload();
+  const older = panel.locator(":scope > div").nth(1);
+  await older.getByText(/查看执行记录与模型回复/).click();
+  await expect(older.getByText("未取得可用全文")).toBeVisible();
+  await expect(latest.getByRole("status")).toContainText("第 2 次");
+});
+
 test("background progress keeps the stage under review selected", async ({ page }) => {
   const mock = await mockFlow(page, sessionAt("radar", "running"));
   await page.clock.install();

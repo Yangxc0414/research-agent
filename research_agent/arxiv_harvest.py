@@ -164,6 +164,7 @@ def harvest(
     fetcher: Optional[ArxivFetcher] = None,
     run_literature: Optional[Callable[[Path, str, int], LiteratureResult]] = None,
     publication_lookup: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+    on_progress: Optional[Callable[..., None]] = None,
 ) -> HarvestReceipt:
     """Run the one-click chain; injectable fetcher/runner keep tests offline.
 
@@ -226,6 +227,8 @@ def harvest(
     client = fetcher or ArxivFetcher(timeout=timeout)
     found: List[Dict[str, Any]] = []
     for query_id, search_query, strict, strict_terms in plan:
+        if on_progress:
+            on_progress("查询 arXiv", detail=search_query)
         try:
             # search_query() supports submittedDate/sortOrder=descending; the
             # legacy search() helper is hard-wired to relevance (old papers
@@ -236,11 +239,15 @@ def harvest(
                 sort_by=sort_by,
             )
         except Exception as exc:  # a source failure must not erase the other queries
+            if on_progress:
+                on_progress("arXiv 查询失败", detail=str(exc))
             receipt.errors.append(
                 "search failed for '%s': %s: %s"
                 % (query_id or search_query[:60], type(exc).__name__, exc)
             )
             continue
+        if on_progress:
+            on_progress("arXiv 返回 %d 条记录" % len(hits), detail=search_query)
         for hit in hits:
             if strict and not strict_relevant(hit, strict_terms):
                 receipt.recall_rejected += 1
@@ -308,9 +315,13 @@ def harvest(
 
     budget = max(1, min(int(max_sources), 50))
     download_candidates = receipt.candidates[:budget * (2 if publication_lookup else 1)]
+    if on_progress:
+        on_progress("检索到 %d 篇候选论文" % len(receipt.candidates))
     for hit in download_candidates:
         if len(receipt.downloaded) >= budget:
             break
+        if on_progress:
+            on_progress("下载论文", detail=hit["title"])
         try:
             saved = client.download(hit, corpus_dir)
             receipt.downloaded.append({
@@ -326,12 +337,19 @@ def harvest(
                 "arxiv_id": str(hit.get("arxiv_id") or ""),
                 "reason": "%s: %s" % (type(exc).__name__, exc),
             })
+            if on_progress:
+                on_progress("论文下载失败", detail=hit["title"], inputs=str(exc))
+        else:
+            if on_progress:
+                on_progress("已下载 %d 篇" % len(receipt.downloaded), detail=hit["title"])
 
     if not receipt.downloaded:
         receipt.status = "empty"
         receipt.errors.append("no arXiv PDF was downloaded; nothing to parse into spans")
         return receipt
 
+    if on_progress:
+        on_progress("解析论文正文", inputs=[row["title"] for row in receipt.downloaded])
     try:
         if run_literature is not None:
             result = run_literature(corpus_dir, base, budget)
@@ -348,7 +366,12 @@ def harvest(
                 )
             )
         receipt.literature = result.to_dict()
+        if on_progress:
+            on_progress("正文解析完成", inputs=[row["title"] for row in receipt.literature.get("hits", [])
+                                           if row.get("full_text")])
     except Exception as exc:  # parsing failures are reported, never fabricated
+        if on_progress:
+            on_progress("正文解析失败", detail=str(exc))
         receipt.errors.append("local parsing failed: %s: %s" % (type(exc).__name__, exc))
         receipt.status = "error"
         return receipt

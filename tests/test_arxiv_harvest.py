@@ -85,6 +85,7 @@ class HarvestTest(unittest.TestCase):
         ]
         fetcher = _FakeFetcher(hits=hits)
         runner_calls = []
+        progress = []
 
         def runner(corpus_dir, question, budget):
             runner_calls.append((corpus_dir, question, budget))
@@ -94,6 +95,7 @@ class HarvestTest(unittest.TestCase):
             receipt = harvest(
                 "multi-agent LLM agent", Path(tmp), allow_network=True,
                 max_sources=2, fetcher=fetcher, run_literature=runner,
+                on_progress=lambda label, **fields: progress.append((label, fields)),
             )
             receipt_path = write_receipt(receipt, Path(tmp))
             self.assertTrue(receipt_path.is_file())
@@ -103,6 +105,11 @@ class HarvestTest(unittest.TestCase):
         self.assertTrue(all(c["clue_only"] and not c["span_eligible"] for c in receipt.candidates))
         self.assertGreater(len(fetcher.search_calls), 1)  # expansion used
         self.assertEqual(len(fetcher.download_calls), 2)
+        self.assertEqual([fields["detail"] for label, fields in progress if label == "查询 arXiv"],
+                         [call[0] for call in fetcher.search_calls])
+        titles = [fields["detail"] for label, fields in progress if label == "下载论文"]
+        self.assertEqual(titles, [item["title"] for item in receipt.downloaded])
+        self.assertIn(("解析论文正文", {"inputs": titles}), progress)
         self.assertEqual(len(runner_calls), 1)
         self.assertEqual(runner_calls[0][0].name, "corpus")
         self.assertEqual(runner_calls[0][2], 2)
