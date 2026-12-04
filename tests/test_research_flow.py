@@ -99,6 +99,10 @@ class ResearchFlowTest(unittest.TestCase):
         self.source_patch.start()
         self.addCleanup(self.model_patch.stop)
         self.addCleanup(self.source_patch.stop)
+        pdf_patch = mock.patch("research_agent.research_flow_latex.compile_working_latex",
+                               return_value=b"%PDF-1.4\nfixture")
+        pdf_patch.start()
+        self.addCleanup(pdf_patch.stop)
         self.harness = {
             "validation_command": [sys.executable, "validate.py", "{output_dir}"],
             "experiment_command": [sys.executable, "experiment.py", "{output_dir}", "{experiment_plan}"],
@@ -339,7 +343,22 @@ for cell in plan['cells']:
         self.assertTrue(any(item["name"] == "working-paper.md" for item in state["artifacts"]))
         self.assertTrue(any(item["name"] == "pre-experiment-paper.tex" for item in state["artifacts"]))
         self.assertTrue(any(item["name"] == "working-paper.tex" for item in state["artifacts"]))
+        self.assertTrue(any(item["name"] == "pre-experiment-paper.pdf" for item in state["artifacts"]))
+        self.assertTrue(any(item["name"] == "working-paper.pdf" for item in state["artifacts"]))
         self.assertTrue(any(item["kind"] == "image" for item in state["artifacts"]))
+
+    def test_failed_pdf_compile_preserves_source_and_records_failure(self):
+        from research_agent.research_flow_latex import LatexCompileError
+
+        with mock.patch("research_agent.research_flow_latex.compile_working_latex",
+                        side_effect=LatexCompileError("missing dependency")):
+            state = self.through_paper()
+        names = {item["name"]: item for item in state["artifacts"]}
+        self.assertIn("pre-experiment-paper.tex", names)
+        self.assertNotIn("pre-experiment-paper.pdf", names)
+        record = names["pre-experiment-paper-compile.json"]
+        path = self.service.artifact_path(state["session_id"], record["id"])
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["status"], "compile_failed")
 
     def test_domain_confirmation_rejects_unapproved_network_and_fixture_mixing(self):
         for payload in ({"domain": "Archive", "source": "arxiv", "allow_network": False},

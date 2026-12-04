@@ -541,7 +541,10 @@ class ResearchFlowPaperTest(unittest.TestCase):
         self.assertIn("Sentence 3", model.payloads[0]["section_requirements"])
         self.assertIn("This work", paper["markdown"])
         self.assertEqual(len(paper["contributions"]), 1)
-        self.assertIn(r"\begin{abstract}", paper["latex"])
+        self.assertTrue(paper["latex"].startswith(r"\documentclass[sigconf,anonymous,review]{acmart}"))
+        self.assertLess(paper["latex"].index(r"\end{abstract}"), paper["latex"].index(r"\maketitle"))
+        self.assertIn(r"\begin{table*}", paper["latex"])
+        self.assertNotIn(r"\begin{longtable}", paper["latex"])
         self.assertIn(r"\cite{REF-01}", paper["latex"])
         self.assertIn(r"\begin{tikzpicture}", paper["latex"])
         self.assertIn("Pending", paper["latex"])
@@ -597,10 +600,9 @@ class ResearchFlowPaperTest(unittest.TestCase):
             artifacts(model)
         self.assertEqual(len(model.payloads), 2)
 
-    def test_unknown_citations_placeholders_and_preclaimed_effects_rejected(self):
+    def test_unknown_citations_placeholders_and_unverified_numbers_rejected(self):
         bad = ["[REF-99]", "[1]", "{{RESULT:unknown}}", "{{FIGURE:new}}", "TODO", "待补", "[REF-01](https://evil.test)",
-               "Our method outperforms the baseline.", "Our method improves robustness.",
-               "We achieve accuracy of 90%.", "本研究优于基线。", "实验结果表明效果显著。"]
+               "We achieve accuracy of 90%."]
         for suffix in bad:
             model = FakePaperModel(lambda p, r: r.update(text=r["text"] + " " + suffix))
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
@@ -627,6 +629,16 @@ class ResearchFlowPaperTest(unittest.TestCase):
                 reply["text"] += " We test whether archive retrieval improves robustness under the specified conditions."
         _, _, paper = artifacts(FakePaperModel(edit))
         self.assertIn("We test whether", paper["markdown"])
+
+    def test_semantic_review_accepts_description_without_phrase_matching(self):
+        def edit(payload, reply):
+            if payload["section_id"] == "method":
+                reply["text"] += " We show how the design consumes retrieved candidates."
+        model = FakePaperModel(edit)
+        _, _, paper = artifacts(model)
+        self.assertIn("We show how the design", paper["markdown"])
+        self.assertEqual(model.payloads[-1]["task"], "audit_preexperiment")
+        self.assertTrue(paper["writing_policy_sha256"])
 
     def test_language_and_related_work_citations_are_checked(self):
         variants = [lambda p, r: r.update(text=r["text"] + " 中文"),
@@ -734,6 +746,13 @@ class ResearchFlowFillTest(unittest.TestCase):
             self.assertNotIn(key, result)
         with self.assertRaises(ValueError):
             fill_working_draft(result, self.plan, self.receipt)
+
+    def test_fill_uses_the_latex_template_frozen_in_the_approved_draft(self):
+        with patch("research_agent.research_flow_latex.load_working_latex_template",
+                   side_effect=AssertionError("must not reread the active template")):
+            filled = fill_working_draft(self.paper, self.plan, self.receipt)
+        self.assertEqual(filled["latex_template_source"], self.paper["latex_template_source"])
+        self.assertTrue(filled["latex"].startswith(r"\documentclass[sigconf,anonymous,review]{acmart}"))
 
     def test_single_seed_std_is_not_made_up_zero(self):
         config = dict(CONFIG, seeds=[3])

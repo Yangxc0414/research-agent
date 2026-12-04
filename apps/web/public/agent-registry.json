@@ -1,7 +1,7 @@
 {
   "schema_version": "workspace-0.1",
   "source": "modules/*/SPEC.md",
-  "generated_at": "2026-12-03T14:45:23+00:00",
+  "generated_at": "2026-12-04T05:13:37+00:00",
   "count": 41,
   "agents": [
     {
@@ -1587,7 +1587,7 @@
       "id": "research-flow",
       "name": "六阶段科研主流程",
       "stage": "M1-M6",
-      "version": "0.19.0",
+      "version": "0.21.0",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [

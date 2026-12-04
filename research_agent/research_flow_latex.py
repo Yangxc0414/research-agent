@@ -1,6 +1,17 @@
 """Render an unpublished research-flow draft to standalone XeLaTeX source."""
 
+import os
 import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .paths import REPO_ROOT
+
+_TEMPLATES = REPO_ROOT / "modules" / "research-flow" / "templates"
+_CJK = r"""\usepackage{xeCJK}
+\setCJKmainfont[BoldFont=FandolSong-Bold.otf]{FandolSong-Regular.otf}"""
 
 _ESCAPES = {
     "\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "#": r"\#",
@@ -8,6 +19,67 @@ _ESCAPES = {
     "~": r"\textasciitilde{}", "^": r"\textasciicircum{}",
 }
 _CITATION = re.compile(r"\[(REF-\d+)\]")
+_TEX_ENV = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "USERPROFILE", "HOME",
+            "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "TEMP", "TMP", "TECTONIC_CACHE_DIR"}
+
+
+class LatexCompileError(RuntimeError):
+    pass
+
+
+def _compile_pdf(source, executable, tectonic):
+    environment = {key: value for key, value in os.environ.items() if key.upper() in _TEX_ENV}
+    engine = "Tectonic" if tectonic else "XeLaTeX"
+    try:
+        if tectonic:
+            flags, passes = ["--only-cached", "--untrusted", "--reruns", "1"], 1
+        else:
+            version = subprocess.run([executable, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     env=environment, timeout=5, check=True).stdout
+            flags = ["--disable-installer", "--disable-write18"] if b"MiKTeX" in version else ["-no-shell-escape"]
+            flags.extend(["-halt-on-error", "-interaction=nonstopmode"])
+            passes = 2
+        with tempfile.TemporaryDirectory(prefix="research-flow-latex-") as scratch:
+            directory = Path(scratch)
+            with (directory / "paper.tex").open("w", encoding="utf-8", newline="\n") as handle:
+                handle.write(source)
+            command = [executable] + flags + ["paper.tex"]
+            for _ in range(passes):
+                with (directory / "compiler-output.txt").open("wb") as log:
+                    result = subprocess.run(command, cwd=scratch, env=environment, stdin=subprocess.DEVNULL,
+                                            stdout=log, stderr=subprocess.STDOUT, timeout=20)
+                if result.returncode:
+                    with (directory / "compiler-output.txt").open("rb") as log:
+                        transcript = log.read(128000).decode("utf-8", errors="replace")
+                    error = next((line.strip() for line in transcript.splitlines()
+                                  if line.startswith(("! ", "error:"))), "")
+                    raise LatexCompileError(error[:300] or "编译失败，请检查 acmart 与字体依赖")
+            pdf = directory / "paper.pdf"
+            if not pdf.is_file() or pdf.stat().st_size > 32 * 1024 * 1024:
+                raise LatexCompileError("未生成可用的 PDF")
+            content = pdf.read_bytes()
+            if not content.startswith(b"%PDF-"):
+                raise LatexCompileError("输出文件不是 PDF")
+            return content
+    except subprocess.TimeoutExpired as exc:
+        raise LatexCompileError("%s 编译超时" % engine) from exc
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise LatexCompileError("无法启动本机 %s" % engine) from exc
+
+
+def compile_working_latex(source):
+    engines = (("xelatex", False), ("tectonic", True))
+    if os.environ.get("TECTONIC_CACHE_DIR"):
+        engines = tuple(reversed(engines))
+    errors = []
+    for name, tectonic in engines:
+        executable = shutil.which(name)
+        if executable:
+            try:
+                return _compile_pdf(source, executable, tectonic)
+            except LatexCompileError as error:
+                errors.append("%s: %s" % (name, error))
+    raise LatexCompileError("；".join(errors) or "本机 PATH 中找不到 XeLaTeX 或 Tectonic")
 
 
 def _text(value):
@@ -25,8 +97,26 @@ def _row(cells):
     return " & ".join(cells) + r" \\"
 
 
-def _table(caption, headers, rows, columns):
+def load_working_latex_template(template_id):
+    if not isinstance(template_id, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,63}", template_id):
+        raise ValueError("invalid LaTeX template ID")
+    template = (_TEMPLATES / (template_id + ".tex")).read_text(encoding="utf-8")
+    if template.count("@@TITLE@@") != 1 or template.count("@@CJK@@") != 1:
+        raise ValueError("LaTeX template must contain a single TITLE and CJK marker")
+    return template
+
+
+def _table(caption, headers, rows, columns, acm=False):
     head = [r"\toprule", _row([_text(cell) for cell in headers]), r"\midrule"]
+    if acm:
+        tables = []
+        for offset in range(0, max(len(rows), 1), 12):
+            chunk_caption = caption if not offset else caption + " (continued)"
+            tables.extend([r"\begin{table*}[t]", r"\centering", r"\small",
+                           r"\caption{%s}" % _text(chunk_caption), r"\begin{tabular}{%s}" % columns])
+            tables.extend(head + [_row(cells) for cells in rows[offset:offset + 12]])
+            tables.extend([r"\bottomrule", r"\end{tabular}", r"\end{table*}"])
+        return tables
     return ([r"\begin{longtable}{%s}" % columns, r"\caption{%s}\\" % _text(caption)]
             + head + [r"\endfirsthead"] + head + [r"\endhead"]
             + [_row(cells) for cells in rows] + [r"\bottomrule", r"\end{longtable}"])
@@ -47,19 +137,20 @@ def _method_figure(figure, zh):
                     r"\end{figure}"]
 
 
-def _result_figure(rq_id, rows, zh):
+def _result_figure(rq_id, rows, zh, acm=False):
     if not rows:
         return []
     scale = max(abs(row["mean"]) for row in rows) or 1
+    line_width, label_width = (1.4, 2) if acm else (2.3, 3)
     lines = [r"\begin{figure}[htbp]", r"\centering", r"\begin{tikzpicture}",
              r"\draw[gray] (0,.3) -- (0,-%d);" % len(rows)]
     for index, row in enumerate(rows):
-        width = 2.3 * (row["mean"] / scale)
+        width = line_width * (row["mean"] / scale)
         lines.extend([
             r"\fill[blue!45] (0,%.2f) rectangle (%.6f,%.2f);" % (-index - .2, width, -index + .2),
-            r"\node[anchor=east,font=\small,align=right,text width=3cm] at (-2.45,%d) {%s};"
-            % (-index, _text(row["method"])),
-            r"\node[anchor=west,font=\small] at (2.45,%d) {%.6g};" % (-index, row["mean"]),
+            r"\node[anchor=east,font=\small,align=right,text width=%gcm] at (-%.2f,%d) {%s};"
+            % (label_width, line_width + .15, -index, _text(row["method"])),
+            r"\node[anchor=west,font=\small] at (%.2f,%d) {%.6g};" % (line_width + .15, -index, row["mean"]),
         ])
     caption = rq_id + (" 的同条件代表性观测" if zh else " representative observations under matched conditions")
     return lines + [r"\end{tikzpicture}", r"\caption{%s}" % _text(caption), r"\end{figure}"]
@@ -71,26 +162,36 @@ def render_working_latex(paper):
     slots = {slot["cell_id"]: slot for slot in paper["slots"]}
     notes = paper.get("result_notes", {})
     title = paper.get("title", "Research working draft")
-    lines = [r"\documentclass[UTF8,a4paper,11pt]{ctexart}" if zh else r"\documentclass[a4paper,11pt]{article}",
-             r"\usepackage[margin=2.2cm]{geometry}", r"\usepackage{booktabs,longtable,tikz}",
-             r"\title{%s}" % _text(title), r"\author{}", r"\date{}", r"\begin{document}", r"\maketitle",
-             r"\noindent\textit{%s}\par" % ("未发表工作稿" if zh else "Unpublished working draft"), ""]
+    template_id = paper.get("latex_template")
+    acm = bool(template_id)
+    notice = [r"\noindent\textit{%s}\par" % ("未发表工作稿" if zh else "Unpublished working draft"), ""]
     if paper.get("fixture_mode"):
-        lines.append(r"\noindent\textit{%s}\par" % ("测试资料" if zh else "Fixture material for testing"))
+        notice.append(r"\noindent\textit{%s}\par" % ("测试资料" if zh else "Fixture material for testing"))
+    if acm:
+        template = paper.get("latex_template_source") or load_working_latex_template(template_id)
+        lines = template.replace("@@TITLE@@", r"\title{%s}" % _text(title)).splitlines()
+    else:
+        lines = [r"\documentclass[UTF8,a4paper,11pt]{ctexart}" if zh else r"\documentclass[a4paper,11pt]{article}",
+                 r"\usepackage[margin=2.2cm]{geometry}", r"\usepackage{booktabs,longtable,tikz}",
+                 r"\title{%s}" % _text(title), r"\author{}", r"\date{}", r"\begin{document}", r"\maketitle"] + notice
     for section in paper["sections"]:
         sid = section["id"]
+        if acm and sid in ("experiments", "discussion"):
+            lines.append(r"\FloatBarrier")
         lines.append(r"\begin{abstract}" if sid == "abstract" else r"\section{%s}" % _text(section["title"]))
         if sid == "related_work" and paper.get("comparison_rows"):
             rows = [[r"\cite{%s}" % row["reference_id"] if row["reference_id"] else ("本文" if zh else "This work"),
                      _text(row["approach"]), _text(row["gap"])] for row in paper["comparison_rows"]]
             lines.extend(_table("相关工作与本文定位" if zh else "Comparison with related work",
                                 ("工作", "方法", "动机") if zh else ("Work", "Approach", "Motivation"),
-                                rows, r"p{.15\linewidth}p{.37\linewidth}p{.34\linewidth}"))
+                                rows, r"p{.15\linewidth}p{.37\linewidth}p{.34\linewidth}", acm=acm))
         lines.extend([_prose(section["text"], refs), ""])
         if sid in notes:
             lines.extend([_text(notes[sid]), ""])
         if sid == "abstract":
             lines.append(r"\end{abstract}")
+            if acm:
+                lines.extend([r"\maketitle"] + notice)
         if sid == "introduction" and paper.get("contributions"):
             lines.append(r"\begin{enumerate}")
             lines.extend(r"\item " + _prose(item, refs) for item in paper["contributions"])
@@ -108,16 +209,19 @@ def render_working_latex(paper):
                 rows = []
                 for cell_id in table["cell_ids"]:
                     slot = slots[cell_id]
+                    placeholder = "待测量" if zh else "Pending"
+                    if acm and "display" not in slot:
+                        lines.append("% Result slot: " + slot["cell_id"])
                     rows.append([_text(slot["dataset"] + " / " + slot["condition"] + " / " + slot["split_id"]),
                                  _text(slot["method"]), _text(slot["metric"] + " (" + slot["unit"] + ")"),
-                                 _text(slot.get("display", "待测量" if zh else "Pending") + (
-                                     " [" + slot["cell_id"] + "]" if "display" not in slot else ""))])
+                                 _text(slot.get("display", placeholder) + (
+                                     " [" + slot["cell_id"] + "]" if "display" not in slot and not acm else ""))])
                 lines.extend(_table(rq, ("数据 / 条件 / 切分", "方法", "指标", "均值与标准差") if zh
                                     else ("Dataset / condition / split", "Method", "Metric", "Mean and SD"),
-                                    rows, r"p{.27\linewidth}p{.2\linewidth}p{.18\linewidth}p{.22\linewidth}"))
+                                    rows, r"p{.27\linewidth}p{.2\linewidth}p{.18\linewidth}p{.22\linewidth}", acm=acm))
                 if rq in notes:
                     lines.extend([_text(notes[rq]), ""])
-                lines.extend(_result_figure(rq, paper.get("latex_plot_groups", {}).get(rq), zh))
+                lines.extend(_result_figure(rq, paper.get("latex_plot_groups", {}).get(rq), zh, acm=acm))
                 if any(figure.get("rq_id") == rq and figure["kind"] == "result_placeholder" for figure in paper["figures"]):
                     lines.append(r"\noindent\fbox{%s}\par" % _text(rq + (" 结果图占位" if zh else " result-figure placeholder")))
     if paper["references"]:
@@ -125,4 +229,7 @@ def render_working_latex(paper):
         for item in paper["references"]:
             lines.append(r"\bibitem{%s} %s. %s." % (item["reference_id"], _text(item["title"]), _text(item["paper_id"])))
         lines.append(r"\end{thebibliography}")
-    return "\n".join(lines + [r"\end{document}", ""])
+    source = "\n".join(lines + [r"\end{document}", ""])
+    if acm:
+        source = source.replace("@@CJK@@\n", _CJK + "\n" if re.search(r"[\u3400-\u9fff]", source) else "", 1)
+    return source

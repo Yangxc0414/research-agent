@@ -76,6 +76,10 @@ async function mockFlow(page: Page, initial: ResearchSession | null = null) {
       backend: "command", command: ["python", "fixture-runner.py"], timeout_seconds: 600, allow_network: false
     } });
     if (path.endsWith("/artifacts/artifact-1")) return route.fulfill({ body: "# Test fixture artifact", contentType: "text/markdown", headers: { "Content-Disposition": "attachment; filename=research-note.md" } });
+    if (path.endsWith("/artifacts/paper-2-pre-experiment-paper.pdf")) return route.fulfill({
+      body: "%PDF-1.4\nFixture", contentType: "application/pdf",
+      headers: { "Content-Disposition": "attachment; filename=pre-experiment-paper.pdf" }
+    });
     if (path.endsWith("/artifacts/paper-2-pre-experiment-paper.tex")) return route.fulfill({
       body: "Fixture TeX source",
       headers: { "Content-Disposition": "attachment; filename=pre-experiment-paper.tex" }
@@ -534,7 +538,8 @@ test("completed RQ review uses the confirmed artifact, and paper download target
   initial.artifacts.push(
     { id: "experiment-1-experiment-plan.json", name: "experiment-plan.json", stage: "experiment", url: "", kind: "json" },
     { id: "paper-1-pre-experiment-paper.tex", name: "pre-experiment-paper.tex", stage: "paper", url: "", kind: "latex" },
-    { id: "paper-2-pre-experiment-paper.tex", name: "pre-experiment-paper.tex", stage: "paper", url: "", kind: "latex" }
+    { id: "paper-2-pre-experiment-paper.tex", name: "pre-experiment-paper.tex", stage: "paper", url: "", kind: "latex" },
+    { id: "paper-2-pre-experiment-paper.pdf", name: "pre-experiment-paper.pdf", stage: "paper", url: "", kind: "pdf" }
   );
   const mock = await mockFlow(page, initial);
   await page.goto("/");
@@ -549,6 +554,9 @@ test("completed RQ review uses the confirmed artifact, and paper download target
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "下载当前 LaTeX 稿", exact: true }).click();
   expect((await downloadPromise).suggestedFilename()).toBe("pre-experiment-paper.tex");
+  const pdfDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "下载当前 PDF 稿", exact: true }).click();
+  expect((await pdfDownload).suggestedFilename()).toBe("pre-experiment-paper.pdf");
   expect(mock.posts).toHaveLength(0);
 });
 

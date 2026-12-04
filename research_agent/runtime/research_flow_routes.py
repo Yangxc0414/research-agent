@@ -112,7 +112,7 @@ def research_flow_router(service: ResearchFlowService):
     @router.get("/{session_id}/artifacts/{artifact_id}")
     def download_artifact(session_id: str, artifact_id: str):
         path = invoke(service.artifact_path, session_id, artifact_id)
-        media = "image/svg+xml" if Path(path).suffix == ".svg" else "application/octet-stream"
+        media = {".svg": "image/svg+xml", ".pdf": "application/pdf"}.get(Path(path).suffix, "application/octet-stream")
         return FileResponse(path, filename=Path(path).name, media_type=media, headers={"X-Content-Type-Options": "nosniff"})
 
     return router

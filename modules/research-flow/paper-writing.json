@@ -1,0 +1,28 @@
+{
+  "latex_template": "acm-sigconf-review",
+  "section_requirements": {
+    "abstract": "Open with the wider task and recent progress. Sentence 3 specifies the unresolved challenge. Then propose the concrete design that addresses it. Reserve measured effects for the verified result sentences.",
+    "introduction": "Break the challenge into concrete parts and use an illustrative example. Explain how the approach responds. Choose the smallest coherent contribution list and return it as contributions. Keep the combined prose and contribution list in budget.",
+    "related_work": "Compare the closest literature by design choice. Return source-backed comparisons as objects with reference_id, approach and gap, using distinct supplied references. Explain the resulting motivation in the prose and cite the directly relevant papers.",
+    "method": "Start with the method overview and input/output. Explain each component, how it addresses a challenge, and how the steps interact. Use implementation facts supplied by the workflow.",
+    "experiments": "Explain why the research questions matter and how the protocol answers them. Describe data, metrics, baselines, controlled comparisons and reproducibility. The renderer adds the rationale, table and result slot for each question.",
+    "discussion": "Discuss concrete limitations and threats to validity that matter for this work. Explain potential effects and design mitigations supported by the inputs.",
+    "conclusion": "Restate the problem, contribution and evaluation scope. Leave room for the verified main observation and avoid introducing new claims."
+  },
+  "budget": {
+    "units_per_page": {"zh": 900, "en": 500},
+    "section_minimum_share": 0.85,
+    "minimum_body_fill": 0.65,
+    "primary_sections": ["method", "experiments"]
+  },
+  "layout_profiles": {
+    "default": {
+      "weights": {"abstract": 6, "introduction": 11, "related_work": 10, "method": 30, "experiments": 30, "discussion": 8, "conclusion": 5},
+      "note": ""
+    },
+    "meeting_6p": {
+      "weights": {"abstract": 6, "introduction": 10, "related_work": 2, "method": 32, "experiments": 32, "discussion": 8, "conclusion": 10},
+      "note": "摘要/引言/相关工作约1页，方法约2页，实验约2页，讨论/结论约1页；实际页数由编译后的排版决定"
+    }
+  }
+}

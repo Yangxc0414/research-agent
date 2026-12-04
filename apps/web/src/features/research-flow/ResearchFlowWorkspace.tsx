@@ -181,10 +181,19 @@ export function ResearchFlowWorkspace() {
     if (session) void researchFlowApi.download(session.session_id, item).catch((caught) => setError(errorText(caught)));
   };
   const currentArtifacts = session ? activeStageArtifacts(session, viewedStage) : [];
-  const draftDownloads = currentArtifacts.filter((item) => /^(?:pre-experiment-paper|working-paper)\.(?:tex|md)$/.test(item.name))
-    .sort((a, b) => Number(b.kind === "latex") - Number(a.kind === "latex"));
-  const draftActions = draftDownloads.length ? draftDownloads.map((item) =>
-    <button key={item.id} type="button" onClick={() => download(item)}>下载当前{item.kind === "latex" ? " LaTeX" : " Markdown"} 稿</button>) : undefined;
+  const draftKinds = ["pdf", "latex", "markdown"];
+  const draftLabels: Record<string, string> = { pdf: "PDF", latex: "LaTeX", markdown: "Markdown" };
+  const draftDownloads = currentArtifacts.filter((item) =>
+    draftKinds.includes(item.kind) && /^(?:pre-experiment-paper|working-paper)\.(?:pdf|tex|md)$/.test(item.name))
+    .sort((a, b) => draftKinds.indexOf(a.kind) - draftKinds.indexOf(b.kind));
+  const compileFailure = !draftDownloads.some((item) => item.kind === "pdf") &&
+    currentArtifacts.find((item) => /^(?:pre-experiment-paper|working-paper)-compile\.json$/.test(item.name));
+  const draftActions = draftDownloads.length ? <>
+    {draftDownloads.map((item) => <button key={item.id} type="button" onClick={() => download(item)}>
+      下载当前 {draftLabels[item.kind]} 稿
+    </button>)}
+    {compileFailure && <button type="button" onClick={() => download(compileFailure)}>查看 PDF 编译失败记录</button>}
+  </> : undefined;
   const confirmedPlan = currentArtifacts.find((item) => item.name === "experiment-plan.json");
   const disabled = locked || readError || stage?.id !== session?.current_stage || stage?.status === "running" || stage?.status === "completed" || stage?.status === "pending";
   const problem = session ? artifactFor(session, "problem") : null;

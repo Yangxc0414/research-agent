@@ -974,7 +974,7 @@
     "id": "local-broker",
     "name": "本地命令代理",
     "stage": "META",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -1582,7 +1582,7 @@
     "id": "research-flow",
     "name": "六阶段科研主流程",
     "stage": "M1-M6",
-    "version": "0.12.0",
+    "version": "0.21.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [

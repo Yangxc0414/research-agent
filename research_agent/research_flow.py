@@ -320,6 +320,8 @@ class ResearchFlowService:
         path.parent.mkdir(parents=True, exist_ok=True)
         if kind == "json":
             write_json_atomic(path, value)
+        elif kind == "pdf":
+            path.write_bytes(value)
         else:
             with open(str(path), "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(value)
@@ -336,8 +338,18 @@ class ResearchFlowService:
         if paper and paper.get("markdown"):
             self._write(state, stage_id, "working-paper.md" if stage_id == "results" else "pre-experiment-paper.md", paper["markdown"], "markdown")
             if paper.get("latex"):
-                self._write(state, stage_id, "working-paper.tex" if stage_id == "results" else "pre-experiment-paper.tex",
-                            paper["latex"], "latex")
+                basename = "working-paper" if stage_id == "results" else "pre-experiment-paper"
+                source = self._write(state, stage_id, basename + ".tex", paper["latex"], "latex")
+                if paper.get("latex_template"):
+                    from .research_flow_latex import LatexCompileError, compile_working_latex
+
+                    compile_status = {"engine": "XeTeX", "source_sha256": source["sha256"]}
+                    try:
+                        pdf = self._write(state, stage_id, basename + ".pdf", compile_working_latex(paper["latex"]), "pdf")
+                        compile_status.update(status="compiled", pdf_sha256=pdf["sha256"])
+                    except LatexCompileError as exc:
+                        compile_status.update(status="compile_failed", error=str(exc))
+                    self._write(state, stage_id, basename + "-compile.json", compile_status)
             for figure in paper.get("figures") or []:
                 identifier = str(figure.get("figure_id") or "")
                 if figure.get("svg") and re.fullmatch(r"[A-Za-z0-9_-]+", identifier):

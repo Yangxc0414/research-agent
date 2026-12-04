@@ -1,6 +1,6 @@
 # Research Agent v1
 
-本目录收录六阶段科研工作台 v0.12.0 的当前实现。
+本目录收录六阶段科研工作台 v0.21.0 的当前实现。
 
 | 内容 | 目录或入口 |
 | --- | --- |
@@ -27,6 +27,10 @@ Python 后端使用 requirements-runtime.txt 中的依赖，前端使用 Node.js
     start-local.bat --skip-demo
 
 默认工作台地址为 http://127.0.0.1:5173。DeepSeek 密钥通过运行环境或本机运行服务的模型设置提供。第三步真实接入仍需已配置的本地无头执行器和执行代理。正式实验在第六步显式授权后运行。
+
+M5 占位稿和 M6 填表稿使用 [ACM 匿名双栏模板](modules/research-flow/templates/acm-sigconf-review.tex)。工作台可下载 LaTeX 源稿和编译通过的 PDF。本地编译需要包含 acmart 及其依赖的 XeLaTeX，或已有所需资源缓存的 Tectonic。中文稿件还使用 xeCJK 和 Fandol 字体。编译失败时，从稿件输出区查看编译记录。
+
+文章的叙事和审阅风格在 [写稿 Prompt](modules/research-flow/prompts/m5-draft-section.md) 和 [审阅 Prompt](modules/research-flow/prompts/m5-review-draft.md) 中编辑。章节重点、篇幅分配和模板选择见 [论文配置](modules/research-flow/paper-writing.json)。重新生成占位稿时读取当前配置，已确认的稿件继续使用随稿保存的模板。
 
 ## 可复查的测试
 
