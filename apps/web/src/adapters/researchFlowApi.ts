@@ -59,6 +59,11 @@ export interface PlanConfiguration {
 export interface WorkingPaper {
   phase: string; status: string;
   sections: Array<{ id: string; title: string; text: string; word_count: number; budget_min: number; budget_max: number }>;
+  writing_inputs?: {
+    outline: Record<string, string>; technology_reference_ids: string[]; warnings: string[];
+    code_excerpts: Array<{ path: string; start_line: number; end_line: number; sha256: string }>;
+    method_facts: { code_sha256: string; validation_mode: string; data_notes?: string };
+  };
   experiment_settings?: {
     seeds: number[]; budget_seconds: number;
     rq_designs: Array<{
@@ -75,7 +80,10 @@ export interface WorkingPaper {
   comparison_rows?: Array<{ reference_id: string; approach: string; gap: string }>;
   result_notes?: Record<string, string>;
   rq_details?: Record<string, { question: string; rationale: string }>;
-  audit: { ok: boolean; checks: unknown };
+  audit: {
+    ok: boolean; checks: unknown; editorial_suggestions?: string[];
+    budget_deviations?: Array<{ section_id: string; actual: number; min: number; max: number }>;
+  };
   paper_sha256: string; submission_ready: false;
   bindings?: unknown;
   references?: Array<{ reference_id: string; title: string; paper_id: string }>;

@@ -435,7 +435,9 @@ class ResearchFlowService:
         _require(len(observations) <= 20000, "实验与讨论观察最多20000字符")
         layout = payload.get("layout") or {}
         _require(isinstance(layout, dict), "篇幅设置必须为对象")
-        layout = dict({"profile_id": "meeting_6p", "language": "zh", "target_pages": 6}, **layout)
+        from .research_flow_writing import default_paper_layout
+
+        layout = dict(default_paper_layout(), **layout)
         config = {"source": source, "technology_source": technology_source,
                   "allow_publication_lookup": bool(payload.get("allow_publication_lookup")),
                   "allow_network": bool(payload.get("allow_network")), "max_sources": count,
@@ -866,10 +868,11 @@ class ResearchFlowService:
         plan = next(row for row in solution["technical_combinations"] if row["proposal_id"] == state["decisions"]["plan"]["proposal_id"])
         return dict(card, problem_stage=choice["problem_stage"]), plan
 
-    def _fresh_method(self, state):
+    def _fresh_method(self, state, *, verified_workspace=None):
         from .research_flow_execution import ingest_prepared
         recorded = self._artifact(state, "method").get("receipt") or {}
-        current = ingest_prepared(self.project, state["session_id"], "validation")
+        current = ingest_prepared(self.project, state["session_id"], "validation",
+                                  verified_workspace=verified_workspace)
         _require(current.get("verified") is True and all(current.get(key) == recorded.get(key)
                  for key in ("plan_sha256", "code_sha256", "execution_sha256")),
                  "方法或验证回执已变化，请回到方法验证阶段，重新核对后续实验与论文")
@@ -919,7 +922,8 @@ class ResearchFlowService:
         if stage_id in ("method", "results"):
             return self._prepare(state, "validation" if stage_id == "method" else "confirmatory")
         from .research_flow_writing import generate_rq_matrix, generate_preexperiment_paper
-        self._fresh_method(state)
+        verified_workspace = {} if stage_id == "paper" else None
+        method_receipt = self._fresh_method(state, verified_workspace=verified_workspace)
         problem, solution = self._selected(state)
         if stage_id == "experiment":
             literature = self._read_ref(state, state["input_refs"]["problem_literature"])
@@ -932,8 +936,14 @@ class ResearchFlowService:
             return {"matrix": matrix, "plan_config": config}, {}
         matrix = self._artifact(state, "experiment")["matrix"]
         plan = self._read_ref(state, state["input_refs"]["experiment_plan"])
+        from .research_flow_paper_inputs import method_writing_material, selected_technology_material
+
+        index_ref = state["input_refs"].get("technology_index")
+        technology = selected_technology_material(self._read_ref(state, index_ref), solution) if index_ref else None
+        method_facts, read_code = method_writing_material(method_receipt, verified_workspace)
         paper = generate_preexperiment_paper(state["domain"], problem, solution, matrix, plan,
-                    layout=state["config"]["layout"], model=self._model("paper", "M5 complete pre-experiment paper"))
+                    layout=state["config"]["layout"], model=self._model("paper", "M5 complete pre-experiment paper"),
+                    technology=technology, method_facts=method_facts, read_code=read_code)
         return paper, {}
 
     def _start(self, session_id, stage_id, revision):

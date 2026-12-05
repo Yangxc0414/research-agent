@@ -22,7 +22,7 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act 
   const incompleteDesign = matrix.dimensions.some((row) => selected.includes(row.id) && row.design_status === "needs_design");
   return <form onSubmit={(event) => { event.preventDefault(); if (!validSeeds || reviewOnly) return; void act("confirm_rqs", {
     selected_ids: selected, config: { methods: splitList(methods), datasets: splitList(datasets), metrics, seeds: seedValues, budget_seconds: budget },
-    layout: { language, target_pages: 6 }
+    layout: { language }
   }); }}><fieldset disabled={disabled} className="rf-fields"><legend>{reviewOnly ? "RQ 频次与设计依据" : "确认 RQ 频次表与实验安排"}</legend>
     <p className="rf-muted">{reviewOnly ? "下表保留生成时的频次与建议。实际实验范围见已确认的实验计划。" : "总体效果、机制诊断、消融至少各选一项。频次按可判定的论文统计。"}</p>
     <div className="rf-table-scroll" tabIndex={0} aria-label="RQ 论文频次表"><table><thead><tr><th>{reviewOnly ? "研究问题" : "选择 / 研究问题"}</th><th>类型</th><th>篇数 / 分母</th><th>频次</th><th>论文与证据</th><th>实验设计</th></tr></thead><tbody>
@@ -81,12 +81,23 @@ export function PaperLayoutEditor({ paper, disabled, act }: { paper: WorkingPape
       }
       void act("revise", { from_stage: "paper", layout: {
         target_pages: Number(fields.get("pages")),
-        profile_id: "meeting_6p",
+        profile_id: String(fields.get("profile")),
         section_budgets: sectionBudgets
       } });
     }}>
       <fieldset disabled={disabled} className="rf-fields">
-        <label>目标总页数<input name="pages" type="number" min={3} max={30} required defaultValue={Number(paper.layout.target_pages) || 6} /></label>
+        <label>篇幅档案<select name="profile" defaultValue={String(paper.layout.profile_id ?? "meeting_6p")}
+          onChange={(event) => {
+            const pages = event.currentTarget.form?.elements.namedItem("pages");
+            if (pages instanceof HTMLInputElement && event.target.value !== "default") {
+              pages.value = event.target.value === "meeting_8p" ? "8" : "6";
+            }
+          }}>
+          <option value="meeting_8p">八页 · 扩展引言与动机</option>
+          <option value="meeting_6p">六页 · 简明会议稿</option>
+          <option value="default">通用章节比例</option>
+        </select></label>
+        <label>目标总页数<input name="pages" type="number" min={3} max={30} required defaultValue={Number(paper.layout.target_pages) || 8} /></label>
         <p className="rf-muted">章节留空时按默认比例重新分配。单独修改上限或下限时，另一项沿用本稿预算。</p>
         {paper.sections.map((section) => <div className="rf-columns" key={section.id}>
           <label>{section.title}最低字词数<input name={`${section.id}-min`} type="number" min={30} max={30000} placeholder={String(section.budget_min)} /></label>
@@ -114,6 +125,27 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
     {downloads && <div className="rf-actions">{downloads}</div>}
     <p className="rf-muted">{filled ? "数字来自经校验的执行回执，正式科学主张与发布检查仍在高级工具中进行。" : "结果槽位等待正式实验数据；本稿不预先声称效果。"}</p>
     <div id="rf-paper-budget" className="rf-table-scroll" tabIndex={0} aria-label="章节篇幅预算"><table><thead><tr><th>章节</th><th>实际字词数</th><th>预算区间</th></tr></thead><tbody>{paper.sections.map((section) => <tr key={section.id}><td>{section.title}</td><td>{section.word_count}</td><td>{section.budget_min}–{section.budget_max}</td></tr>)}</tbody></table></div>
+    {typeof paper.layout.profile_note === "string" && paper.layout.profile_note && <p className="rf-muted">{paper.layout.profile_note}</p>}
+    {paper.writing_inputs && <details className="rf-source">
+      <summary>写作依据与提纲</summary>
+      <p>跨域参考 {paper.writing_inputs.technology_reference_ids.join("、") || "当前方案无可引用材料"}</p>
+      {paper.writing_inputs.method_facts.data_notes && <p>实验输入说明：{paper.writing_inputs.method_facts.data_notes}</p>}
+      {!!paper.writing_inputs.code_excerpts.length && <ul aria-label="已读取的代码范围">
+        {paper.writing_inputs.code_excerpts.map((item, index) =>
+          <li key={index}><code>{item.path}</code> · 第 {item.start_line}–{item.end_line} 行</li>)}
+      </ul>}
+      <dl>{paper.sections.filter((section) => paper.writing_inputs?.outline[section.id]).map((section) =>
+        <div key={section.id}><dt>{section.title}</dt><dd>{paper.writing_inputs?.outline[section.id]}</dd></div>)}</dl>
+      {paper.writing_inputs.warnings.map((warning, index) => <p key={index} className="rf-muted">{warning}</p>)}
+    </details>}
+    {!!(paper.audit?.budget_deviations?.length || paper.audit?.editorial_suggestions?.length) && <details className="rf-source">
+      <summary>篇幅提示与可选润色</summary>
+      <ul>{paper.audit.budget_deviations?.map((item) => <li key={item.section_id}>
+        {paper.sections.find((section) => section.id === item.section_id)?.title ?? item.section_id}
+        {" · 实际 "}{item.actual}{"，目标 "}{item.min}–{item.max}
+      </li>)}
+      {paper.audit.editorial_suggestions?.map((text, index) => <li key={index}>{text}</li>)}</ul>
+    </details>}
     <details><summary>篇幅与审计详情 · {paper.audit?.ok ? "通过" : "未通过"}</summary><pre>{JSON.stringify({ layout: paper.layout, audit: paper.audit }, null, 2)}</pre></details>
     <article id="rf-paper-body" tabIndex={-1} aria-label="整稿预览" className="rf-manuscript">{paper.sections.map((section) => <section key={section.id}>
       <h3>{section.title}</h3>

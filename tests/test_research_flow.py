@@ -56,7 +56,7 @@ class FlowModel:
             return json.dumps({"notes": "Inspect the paper and the code in both directions.", "requests": requests})
         if payload.get("task") in ("rq_matrix", "audit_rq_matrix", "rq_designs", "design_rq_experiments"):
             return self.rq.complete(messages, json_mode=json_mode)
-        if payload.get("task") in ("paper_section", "audit_preexperiment"):
+        if payload.get("task") in ("paper_outline", "paper_section", "audit_preexperiment"):
             return self.paper.complete(messages, json_mode=json_mode)
         if "problem_evidence" in payload:
             return json.dumps({"combinations": [{
@@ -308,7 +308,7 @@ for cell in plan['cells']:
         artifact = self.artifact(state, "experiment")
         config = dict(artifact["plan_config"], seeds=[1, 2], budget_seconds=10)
         state = self.act(state, "confirm_rqs", {"selected_ids": artifact["matrix"]["default_selected_ids"],
-                                               "config": config, "layout": {"language": "en", "target_pages": 6}})
+                                               "config": config, "layout": {"language": "en", "target_pages": 6, "profile_id": "meeting_6p"}})
         self.assertEqual(state["current_stage"], "paper")
         return state
 
@@ -316,6 +316,8 @@ for cell in plan['cells']:
         state = self.create()
         self.assertEqual(state["config"]["max_sources"], 16)
         self.assertEqual(state["config"]["technology_max_sources"], 12)
+        self.assertEqual(state["config"]["layout"]["target_pages"], 8)
+        self.assertEqual(state["config"]["layout"]["profile_id"], "meeting_8p")
 
         payload = {"domain": "Archive retrieval", "source": "fixture", "max_sources": 4}
         legacy = self.service.create(payload)["config"]
@@ -354,12 +356,45 @@ for cell in plan['cells']:
         self.assertEqual(result["local_corpus"], "inputs/technology/attempt-2/corpus")
         self.assertTrue((target / "harvest-receipt.json").is_file())
 
+    def test_paper_reuses_verified_workspace_scan_and_detects_later_file_edit(self):
+        from research_agent import research_flow_execution as execution
+        from research_agent.research_flow_paper_inputs import method_writing_material
+
+        session = self.through_rqs()
+        state = self.service._load(session["session_id"])
+        verified_workspace = {}
+        with mock.patch.object(execution, "_tree", wraps=execution._tree) as scan:
+            receipt = self.service._fresh_method(state, verified_workspace=verified_workspace)
+            facts, read_code = method_writing_material(receipt, verified_workspace)
+            workspace = verified_workspace["root"]
+            workspace_calls = [call for call in scan.call_args_list if call.args[0] == workspace]
+            self.assertEqual(len(workspace_calls), 1)
+        self.assertEqual(facts["code_sha256"], receipt["code_sha256"])
+        self.assertNotIn("snapshot", receipt)
+
+        request = [{"path": "experiment.py", "start_line": 1, "end_line": 5}]
+        excerpts, warnings = read_code(request)
+        self.assertTrue(excerpts)
+        self.assertFalse(warnings)
+        with (workspace / "experiment.py").open("a", encoding="utf-8") as out:
+            out.write("\n# Edited after workspace verification.\n")
+        excerpts, warnings = read_code(request)
+        self.assertFalse(excerpts)
+        self.assertTrue(warnings)
+
     def test_all_six_tasks_run_in_order_without_claim_signatures(self):
         state = self.through_paper()
         paper = self.artifact(state, "paper")
         self.assertEqual(paper["phase"], "pre_experiment")
         self.assertEqual(paper["layout"]["profile_id"], "meeting_6p")
         self.assertIn("{{RESULT:", paper["markdown"])
+        writing = paper["writing_inputs"]
+        self.assertTrue(writing["technology_reference_ids"])
+        self.assertEqual(writing["code_excerpts"][0]["path"], "experiment.py")
+        self.assertNotIn("text", writing["code_excerpts"][0])
+        method_prompt = next(item for item in self.model.paper.payloads if item.get("section_id") == "method")
+        self.assertIn("plan", method_prompt["code_excerpts"][0]["text"])
+        self.assertEqual(method_prompt["outline"], writing["outline"]["method"])
         self.assertFalse((self.project / "runs" / state["session_id"] / "execution" / "confirmatory").exists())
         state = self.act(state, "confirm_paper", {"paper_sha256": paper["paper_sha256"], "human_reason": "已核对占位稿与实验安排"})
         self.assertEqual(state["current_stage"], "results")

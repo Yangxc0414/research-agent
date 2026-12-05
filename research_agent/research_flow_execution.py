@@ -909,7 +909,7 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
     return _ingest(project, run_id, purpose, plan["attempt_id"])
 
 
-def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "") -> dict:
+def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, verified_workspace=None) -> dict:
     result = {"verified": False, "purpose": purpose, "plan_sha256": "", "bindings": {}, "code_sha256": "",
               "execution_sha256": "", "metrics": {"rows": []}, "harness": {}, "status": "missing",
               "warnings": [], "paths": {}, "schema_version": SCHEMA, "attempt_id": attempt_id}
@@ -939,7 +939,8 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "") -> d
         _dependencies(project, attempt, plan)
         workspace = _plan_workspace(project, plan)
         output = _path(project, plan["paths"]["output_dir"])
-        if _tree(workspace)["sha256"] != receipt["code_sha256"]:
+        workspace_snapshot = _tree(workspace)
+        if workspace_snapshot["sha256"] != receipt["code_sha256"]:
             raise ResearchFlowExecutionError("workspace code/data fingerprint drift")
         harness = _harness(_json(_path(workspace, "harness.json")),
                            legacy_validation=purpose == "validation" and not static_validation)
@@ -975,6 +976,8 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "") -> d
             result["static_checks"] = _json(_path(output, "static-check.json"))
         if purpose == "confirmatory":
             result["metrics"] = _metrics(_path(output, harness["result_file"]))
+        if verified_workspace is not None:
+            verified_workspace.update(root=workspace, snapshot=workspace_snapshot, repository=plan["repository"])
         result["verified"] = True
     except (OSError, ValueError, KeyError, TypeError) as exc:
         result["status"] = "invalid"
@@ -982,6 +985,6 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "") -> d
     return result
 
 
-def ingest_prepared(project: Path, run_id: str, purpose: str) -> dict:
-    """Read-only revalidation of the current attempt, including code and all outputs."""
-    return _ingest(project, run_id, purpose)
+def ingest_prepared(project: Path, run_id: str, purpose: str, *, verified_workspace=None) -> dict:
+    """Revalidate the attempt and optionally supply the in-process verified file inventory."""
+    return _ingest(project, run_id, purpose, verified_workspace=verified_workspace)
