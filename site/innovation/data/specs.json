@@ -1582,7 +1582,7 @@
     "id": "research-flow",
     "name": "六阶段科研主流程",
     "stage": "M1-M6",
-    "version": "0.31.1",
+    "version": "0.32.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [

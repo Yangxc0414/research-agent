@@ -715,7 +715,11 @@ def _schematic(solution):
             "caption": "Confirmed components in supplied order; schematic, not measured evidence."}
 
 
-def _check_prose(text, section, references, plan, contexts):
+class _ProseNumberError(ValueError):
+    """A rejected quantity that can be revised within the section's retry budget."""
+
+
+def _check_prose(text, section, references, plan, contexts, field):
     if "{{" in text or "}}" in text or re.search(r"\b(?:TODO|TBD|PLACEHOLDER)\b|待补|待填|待完善", text, re.I):
         raise ValueError("unknown or model-authored placeholder")
     if re.search(r"<[^>]+>|```|^\s*#|^\s*\||https?://|\]\(", text, re.M):
@@ -739,12 +743,56 @@ def _check_prose(text, section, references, plan, contexts):
             for span in sources[ref]:
                 cited_numbers.update(numeric.findall(span["text"]))
         permitted = cited_numbers | (design_numbers if section in ("method", "experiments") else set())
-        if numbers - permitted:
-            raise ValueError("unregistered prose number; measured results belong in program slots")
+        unregistered = numbers - permitted
+        if unregistered:
+            values = ", ".join(value[:32] for value in sorted(unregistered)[:8])
+            raise _ProseNumberError(
+                "unregistered prose number in %s.%s (%s); measured results belong in program slots"
+                % (section, field, values)
+            )
         if not citation_ids:
             for metric in plan["metrics"]:
-                if re.search(re.escape(metric["id"]) + r"\s*(?:is|was|equals|=|:|为|达到)\s*[-+]?\d", sentence, re.I):
-                    raise ValueError("prewritten metric result belongs in a result slot")
+                measurement = re.search(
+                    re.escape(metric["id"]) + r"\s*(?:is|was|equals|=|:|为|达到)\s*([-+]?\d+(?:\.\d+)?%?)",
+                    sentence, re.I,
+                )
+                if measurement:
+                    raise _ProseNumberError(
+                        "prewritten metric result in %s.%s (%s = %s) belongs in a result slot"
+                        % (section, field, metric["id"], measurement.group(1)[:32])
+                    )
+
+
+def _section_content(reply, section, references, plan, contexts):
+    title = _text(reply.get("title"), "section title", 150)
+    text = _text(reply.get("text"), "section text", 250000)
+    _check_prose(title, section, references, plan, contexts, "title")
+    _check_prose(text, section, references, plan, contexts, "text")
+    contributions, comparisons = [], []
+    if section == "introduction":
+        entries = reply.get("contributions")
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("introduction needs structured contributions")
+        contributions = [_text(item, "contribution", 400) for item in entries]
+        for index, item in enumerate(contributions, 1):
+            _check_prose(item, section, references, plan, contexts, "contributions[%d]" % index)
+    if section == "related_work":
+        rows = reply.get("comparisons")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("related work needs source-backed comparison rows")
+        known = {ref["reference_id"] for ref in references}
+        seen = set()
+        for index, row in enumerate(rows, 1):
+            ref = _text(row.get("reference_id"), "comparison reference") if isinstance(row, dict) else ""
+            if ref not in known or ref in seen:
+                raise ValueError("comparison rows must use distinct registered full-text references")
+            seen.add(ref)
+            comparison = {key: _text(row.get(key), key, 300) for key in ("approach", "gap")}
+            for key, value in comparison.items():
+                _check_prose("[%s] %s" % (ref, value), section, references, plan, contexts,
+                             "comparisons[%d].%s" % (index, key))
+            comparisons.append(dict(comparison, reference_id=ref))
+    return title, text, contributions, comparisons
 
 
 def _render(paper):
@@ -899,31 +947,19 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                    "section_requirements": section_requirements[section]}
         for attempt in range(2):
             reply = _complete_json(model, draft_prompt, payload, strict=True, max_attempts=1)
-            title = _text(reply.get("title"), "section title", 150)
-            text = _text(reply.get("text"), "section text", 250000)
-            _check_prose(title + "\n" + text, section, references, experiment_plan, contexts)
+            try:
+                title, text, section_contributions, section_comparisons = _section_content(
+                    reply, section, references, experiment_plan, contexts
+                )
+            except _ProseNumberError as exc:
+                if attempt:
+                    raise
+                payload["repair"] = {"previous_reply": reply, "error": str(exc), "required_budget": budget}
+                continue
             if section == "introduction":
-                entries = reply.get("contributions")
-                if not isinstance(entries, list) or not entries:
-                    raise ValueError("introduction needs structured contributions")
-                contributions = [_text(item, "contribution", 400) for item in entries]
-                for item in contributions:
-                    _check_prose(item, section, references, experiment_plan, contexts)
+                contributions = section_contributions
             if section == "related_work":
-                rows = reply.get("comparisons")
-                if not isinstance(rows, list) or not rows:
-                    raise ValueError("related work needs source-backed comparison rows")
-                known = {ref["reference_id"] for ref in references}
-                comparisons, seen = [], set()
-                for row in rows:
-                    ref = _text(row.get("reference_id"), "comparison reference") if isinstance(row, dict) else ""
-                    if ref not in known or ref in seen:
-                        raise ValueError("comparison rows must use distinct registered full-text references")
-                    seen.add(ref)
-                    comparison = {key: _text(row.get(key), key, 300) for key in ("approach", "gap")}
-                    for value in comparison.values():
-                        _check_prose("[%s] %s" % (ref, value), section, references, experiment_plan, contexts)
-                    comparisons.append(dict(comparison, reference_id=ref))
+                comparisons = section_comparisons
             count = _word_count(text, layout["language"])
             if section == "introduction":
                 count += sum(_word_count(item, layout["language"]) for item in contributions)
