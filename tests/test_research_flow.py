@@ -85,11 +85,31 @@ class FlowModel:
         span = payload["available_spans"][0]
         evidence = [{"span_id": span["span_id"], "role": "supporting",
                      "rationale": "This span directly describes the archive retrieval setting."}]
-        result = {"problems": [{"statement": "Which archive retrieval conditions explain failures?",
-                                "problem_stage": "retrieval", "evidence": evidence,
-                                "stage_card": {"purpose": "Rank candidate records", "inputs": ["candidate records"],
-                                               "outputs": ["ranked records"], "constraints": ["fixed budget"]}}],
-                  "repository_matches": []}
+        stage_card = {"purpose": "Rank candidate records", "inputs": ["candidate records"],
+                      "outputs": ["ranked records"], "constraints": ["fixed budget"]}
+        result = {"problem_map": {
+            "domain": payload["domain"],
+            "directions": [{"id": "DIR-01", "title": "Archive retrieval", "summary": "Archive retrieval failures.",
+                            "problem_ids": ["PROB-01"], "evidence": evidence, "confidence": "medium"}],
+            "problems": [{"id": "PROB-01", "direction_id": "DIR-01",
+                          "statement": "Which archive retrieval conditions explain failures?", "evidence": evidence,
+                          "research_need": "Identify conditions that break archive retrieval.",
+                          "minimum_validation": "Compare retrieval conditions on matched queries.", "confidence": "medium"}],
+            "pipeline_stages": [{"id": "PIPE-01", "label": "retrieval", "description": "Rank candidate records.",
+                                 "inputs": ["candidate records"], "outputs": ["ranked records"],
+                                 "evidence": evidence, "status": "paper_implemented"}],
+            "intervention_stages": [{"id": "STG-01", "label": "retrieval",
+                                     "domain_description": "Rank candidate records in the archive system.",
+                                     "cross_domain_function": stage_card["purpose"],
+                                     "inputs": stage_card["inputs"], "outputs": stage_card["outputs"],
+                                     "constraints": stage_card["constraints"],
+                                     "pipeline_stage_ids": ["PIPE-01"], "evidence": evidence,
+                                     "status": "inferred_intervention"}],
+            "interventions": [{"id": "REL-01", "problem_id": "PROB-01", "stage_id": "STG-01",
+                               "intervention_reason": "Retrieval is the stage where the failure appears.",
+                               "expected_observation": "Different retrieval conditions explain different failures.",
+                               "selection_evidence": evidence, "basis": "model_inferred"}],
+        }, "repository_matches": []}
         result["screening"] = [
             {"ref": row["ref"], "decision": "include", "reason": "This paper evaluates the selected domain."}
             for row in payload["contexts"] if row["kind"] == "literature"
@@ -232,11 +252,12 @@ for cell in plan['cells']:
         frame = self.artifact(state, "problem")["frame"]
         card = frame["problem_space"]["problems"][0]
         with mock.patch.object(self.service, "_retrieve", side_effect=AssertionError("already covered by local index")):
-            state = self.act(state, "select_problem", {"problem_id": card["id"], "problem_stage": "portable retrieval"})
+            state = self.act(state, "select_problem", {"problem_id": card["id"], "stage_id": "STG-01"})
         self.assertEqual(state["stages"][1]["status"], "ready")
         artifact = self.artifact(state, "radar")
         self.assertEqual(artifact["stage_card"]["inputs"], ["candidate records"])
-        self.assertEqual(artifact["stage_card"]["label"], "portable retrieval")
+        self.assertEqual(artifact["stage_card"]["label"], "retrieval")
+        self.assertEqual(artifact["retrieval_target"]["function_goal"], "Rank candidate records")
         self.assertEqual(artifact["retrieval_trace"]["stage_sha256"], state["decisions"]["problem"]["stage_card"]["sha256"])
         self.assertEqual(artifact["retrieval_trace"]["reused"][0]["run_id"], prior["session_id"])
         self.assertIsNone(artifact["retrieval_trace"]["supplement"])
@@ -685,7 +706,8 @@ for cell in plan['cells']:
             reply = json.loads(complete(messages, json_mode=json_mode))
             for row in reply["screening"]:
                 row.update(decision="exclude", reason="Adjacent domain only.")
-            reply["problems"] = []
+            reply["problem_map"] = {"domain": reply["problem_map"]["domain"], "directions": [], "problems": [],
+                                    "pipeline_stages": [], "intervention_stages": [], "interventions": []}
             reply["coverage_gap"] = {"missing": "Direct evidence", "query": "domain evaluation"}
             return json.dumps(reply)
 
@@ -752,6 +774,12 @@ for cell in plan['cells']:
         self.assertEqual((span["text"], span["page"]), (original, 5))
         self.assertTrue(artifact["validation"]["ok"])
         self.assertIn("problem_model_trace", self.service._load(state["session_id"])["input_refs"])
+        state = self.act(state, "select_problem", {"problem_id": frame["problem_space"]["problems"][0]["id"],
+                                                   "problem_stage": "test selection"})
+        self.assertEqual(state["decisions"]["problem"]["problem_stage"], "test selection")
+        self.assertNotIn("problem_map_sha256", state["decisions"]["problem"])
+        plan = next(item for item in reversed(self.model.tasks) if item.get("task") == "radar_search_plan")
+        self.assertNotIn("retrieval_target", plan)
 
     def test_m1_keeps_grounded_cards_with_model_advice_and_extra_fields(self):
         original = self.model.complete
@@ -766,8 +794,8 @@ for cell in plan['cells']:
                 return json.dumps(payload["candidate"])
             reply = json.loads(original(messages, json_mode=json_mode))
             if task == "m1_problem_space":
-                reply["problems"][0]["editorial_note"] = "Refresh the wording."
-                evidence = reply["problems"][0]["evidence"]
+                reply["problem_map"]["problems"][0]["editorial_note"] = "Refresh the wording."
+                evidence = reply["problem_map"]["problems"][0]["evidence"]
                 evidence.append({"span_id": "unknown", "role": "supporting", "rationale": "Unresolved."})
             return json.dumps(reply)
 
@@ -808,21 +836,37 @@ for cell in plan['cells']:
             if payload.get("task") == "m1_validate":
                 if len([item for item in calls if item == "m1_validate"]) == 1:
                     return json.dumps({"ok": False, "issues": [{
-                        "path": "problems[0].stage_card.purpose", "severity": "error",
-                        "reason": "purpose must be a string", "suggested_fix": "merge the purpose list"}],
+                        "path": "problem_map.intervention_stages[0].cross_domain_function", "severity": "error",
+                        "reason": "cross_domain_function must be a string", "suggested_fix": "merge the function list"}],
                         "warnings": [], "summary": "one schema error"})
                 return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "repaired"})
             if payload.get("task") == "m1_repair":
                 candidate = payload["candidate"]
-                candidate["problems"][0]["stage_card"]["purpose"] = "Select relevant tests"
+                candidate["problem_map"]["intervention_stages"][0]["cross_domain_function"] = "Select relevant tests"
                 return json.dumps(candidate)
             span = payload["available_spans"][0]
-            return json.dumps({"problems": [{
-                "statement": "Which review changes are missed?", "problem_stage": "test selection",
-                "stage_card": {"purpose": ["Select relevant tests"], "inputs": ["code changes"],
-                               "outputs": ["test subset"], "constraints": ["review budget"]},
-                "evidence": [{"span_id": span["span_id"], "role": "supporting", "rationale": "Direct evidence."}],
-            }], "screening": [{"ref": "P1-FULL", "decision": "include", "reason": "Direct review evidence"}],
+            evidence = [{"span_id": span["span_id"], "role": "supporting", "rationale": "Direct evidence."}]
+            problem_map = {
+                "domain": payload["domain"],
+                "directions": [{"id": "DIR-01", "title": "Review", "summary": "Review gaps.",
+                                "problem_ids": ["PROB-01"], "evidence": evidence}],
+                "problems": [{"id": "PROB-01", "direction_id": "DIR-01",
+                              "statement": "Which review changes are missed?", "evidence": evidence}],
+                "pipeline_stages": [{"id": "PIPE-01", "label": "review", "description": "Review changes.",
+                                     "inputs": ["changes"], "outputs": ["tests"], "evidence": evidence,
+                                     "status": "paper_implemented"}],
+                "intervention_stages": [{"id": "STG-01", "label": "test selection",
+                                         "domain_description": "Select review tests.",
+                                         "cross_domain_function": ["Select relevant tests"],
+                                         "inputs": ["code changes"], "outputs": ["test subset"],
+                                         "constraints": ["review budget"], "pipeline_stage_ids": ["PIPE-01"],
+                                         "evidence": evidence, "status": "inferred_intervention"}],
+                "interventions": [{"id": "REL-01", "problem_id": "PROB-01", "stage_id": "STG-01",
+                                   "intervention_reason": "Test selection is the relevant stage.",
+                                   "expected_observation": "Relevant tests are selected.", "selection_evidence": evidence}],
+            }
+            return json.dumps({"problem_map": problem_map, "screening": [
+                {"ref": "P1-FULL", "decision": "include", "reason": "Direct review evidence"}],
                 "coverage_gap": {"missing": "", "query": ""}, "repository_matches": []})
 
         with mock.patch.object(self.service, "_retrieve", return_value=literature):
@@ -835,6 +879,253 @@ for cell in plan['cells']:
         self.assertEqual(artifact["frame"]["problem_space"]["problems"][0]["stage_card"]["purpose"], "Select relevant tests")
         trace = self.service._load(state["session_id"])["input_refs"]["problem_model_trace"]
         self.assertIsNotNone(self.service._read_ref(self.service._load(state["session_id"]), trace)["repair_response"])
+
+
+    def test_m1_problem_map_h1_binds_relation_and_map_hash(self):
+        state = self.create()
+        artifact = self.artifact(state, "problem")
+        problem_map = artifact["frame"]["problem_map"]
+        self.assertEqual(problem_map["directions"][0]["deduplicated_source_count"], 1)
+        state = self.act(state, "select_problem", {"problem_id": "PROB-01", "stage_id": "STG-01"})
+        decision = state["decisions"]["problem"]
+        self.assertEqual(decision["problem_map_sha256"], problem_map["sha256"])
+        self.assertEqual(decision["relation_id"], "REL-01")
+        self.assertEqual(decision["intervention_reason"], "Retrieval is the stage where the failure appears.")
+        self.assertEqual(decision["expected_observation"], "Different retrieval conditions explain different failures.")
+        self.assertTrue(decision["selection_evidence_refs"])
+        plan = next(item for item in reversed(self.model.tasks) if item.get("task") == "radar_search_plan")
+        self.assertEqual(plan["retrieval_target"]["function_goal"], "Rank candidate records")
+        self.assertNotIn("label", plan["retrieval_target"])
+        self.assertEqual(plan["stage_card"]["label"], "functional intervention")
+        proposal = next(item for item in reversed(self.model.tasks) if "adaptation_context" in item)
+        self.assertEqual(proposal["adaptation_context"]["intervention_reason"], decision["intervention_reason"])
+        self.assertEqual(proposal["adaptation_context"]["pipeline_stages"][0]["label"], "retrieval")
+        self.assertTrue(proposal["adaptation_context"]["selection_evidence"][0]["text"])
+
+    def test_m1_same_problem_two_stages_changes_m2_retrieval_target(self):
+        original = self.model.complete
+
+        def two_stage_reply(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_validate":
+                return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "two stages"})
+            if payload.get("task") != "m1_problem_space":
+                return original(messages, json_mode=json_mode)
+            span = payload["available_spans"][0]
+            evidence = [{"span_id": span["span_id"], "role": "supporting", "rationale": "Direct evidence."}]
+            problem_map = {
+                "domain": payload["domain"],
+                "directions": [{"id": "DIR-01", "title": "Evaluation", "summary": "Evaluation gaps.",
+                                "problem_ids": ["PROB-01"], "evidence": evidence}],
+                "problems": [{"id": "PROB-01", "direction_id": "DIR-01",
+                              "statement": "Which evaluation setting reveals concentrated errors?", "evidence": evidence}],
+                "pipeline_stages": [{"id": "PIPE-01", "label": "evaluation", "description": "Evaluate candidates.",
+                                     "inputs": ["records"], "outputs": ["metrics"], "evidence": evidence,
+                                     "status": "paper_implemented"}],
+                "intervention_stages": [
+                    {"id": "STG-A", "label": "holdout design", "domain_description": "Construct independent holdout samples.",
+                     "cross_domain_function": "Construct holdout samples that expose distribution shift",
+                     "inputs": ["candidate records"], "outputs": ["independent holdout"],
+                     "constraints": ["freeze before evaluation"], "pipeline_stage_ids": ["PIPE-01"],
+                     "evidence": evidence, "status": "inferred_intervention"},
+                    {"id": "STG-B", "label": "offline replay evaluation", "domain_description": "Report group errors on fixed records.",
+                     "cross_domain_function": "Diagnose group errors hidden by aggregate metrics",
+                     "inputs": ["fixed decision records"], "outputs": ["group error report"],
+                     "constraints": ["groups fixed in advance"], "pipeline_stage_ids": ["PIPE-01"],
+                     "evidence": evidence, "status": "inferred_intervention"},
+                ],
+                "interventions": [
+                    {"id": "REL-A", "problem_id": "PROB-01", "stage_id": "STG-A",
+                     "intervention_reason": "Test whether independent samples reproduce the effect.",
+                     "expected_observation": "The effect remains in a later time period.", "selection_evidence": evidence},
+                    {"id": "REL-B", "problem_id": "PROB-01", "stage_id": "STG-B",
+                     "intervention_reason": "Test whether group reporting exposes hidden errors.",
+                     "expected_observation": "A high-error group becomes visible.", "selection_evidence": evidence},
+                ],
+            }
+            return json.dumps({"problem_map": problem_map, "screening": [
+                {"ref": row["ref"], "decision": "include", "reason": "Direct evidence"}
+                for row in payload["contexts"] if row["kind"] == "literature"],
+                "coverage_gap": {"missing": "", "query": ""}, "repository_matches": []})
+
+        with mock.patch.object(self.model, "complete", side_effect=two_stage_reply):
+            first = self.create()
+            first = self.act(first, "select_problem", {"problem_id": "PROB-01", "stage_id": "STG-A"})
+            second = self.create()
+            second = self.act(second, "select_problem", {"problem_id": "PROB-01", "stage_id": "STG-B"})
+        plans = [item for item in self.model.tasks if item.get("task") == "radar_search_plan"]
+        self.assertEqual({item["retrieval_target"]["function_goal"] for item in plans[-2:]}, {
+            "Construct holdout samples that expose distribution shift",
+            "Diagnose group errors hidden by aggregate metrics",
+        })
+        self.assertEqual(first["decisions"]["problem"]["relation_id"], "REL-A")
+        self.assertEqual(second["decisions"]["problem"]["relation_id"], "REL-B")
+
+    def test_m1_shared_stage_keeps_problem_specific_relationship(self):
+        original = self.model.complete
+
+        def shared_stage_reply(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_validate":
+                return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "shared stage"})
+            if payload.get("task") != "m1_problem_space":
+                return original(messages, json_mode=json_mode)
+            spans = payload["available_spans"]
+            first = [{"span_id": spans[0]["span_id"], "role": "supporting", "rationale": "First problem evidence."}]
+            second = [{"span_id": spans[-1]["span_id"], "role": "limitation", "rationale": "Second problem evidence."}]
+            problem_map = {
+                "domain": payload["domain"],
+                "directions": [{"id": "DIR-01", "title": "Evaluation", "summary": "Evaluation gaps.",
+                                "problem_ids": ["PROB-A", "PROB-B"], "evidence": first + second}],
+                "problems": [
+                    {"id": "PROB-A", "direction_id": "DIR-01", "statement": "Are errors concentrated in a group?", "evidence": first},
+                    {"id": "PROB-B", "direction_id": "DIR-01", "statement": "Are errors stable over time?", "evidence": second},
+                ],
+                "pipeline_stages": [{"id": "PIPE-01", "label": "replay", "description": "Replay fixed records.",
+                                     "inputs": ["records"], "outputs": ["metrics"], "evidence": first + second,
+                                     "status": "paper_implemented"}],
+                "intervention_stages": [{"id": "STG-01", "label": "offline replay",
+                                         "domain_description": "Replay fixed decision records.",
+                                         "cross_domain_function": "Report group and temporal error patterns",
+                                         "inputs": ["fixed records"], "outputs": ["error report"],
+                                         "constraints": ["fixed groups"], "pipeline_stage_ids": ["PIPE-01"],
+                                         "evidence": first + second, "status": "inferred_intervention"}],
+                "interventions": [
+                    {"id": "REL-A", "problem_id": "PROB-A", "stage_id": "STG-01",
+                     "intervention_reason": "Group reporting may expose concentrated false positives.",
+                     "expected_observation": "A high-error group appears.", "selection_evidence": first},
+                    {"id": "REL-B", "problem_id": "PROB-B", "stage_id": "STG-01",
+                     "intervention_reason": "Replay across periods may expose instability.",
+                     "expected_observation": "Error rates change across periods.", "selection_evidence": second},
+                ],
+            }
+            return json.dumps({"problem_map": problem_map, "screening": [
+                {"ref": row["ref"], "decision": "include", "reason": "Direct evidence"}
+                for row in payload["contexts"] if row["kind"] == "literature"],
+                "coverage_gap": {"missing": "", "query": ""}, "repository_matches": []})
+
+        with mock.patch.object(self.model, "complete", side_effect=shared_stage_reply):
+            first = self.create()
+            first = self.act(first, "select_problem", {"problem_id": "PROB-A", "stage_id": "STG-01"})
+            second = self.create()
+            second = self.act(second, "select_problem", {"problem_id": "PROB-B", "stage_id": "STG-01"})
+        self.assertEqual(first["decisions"]["problem"]["intervention_reason"],
+                         "Group reporting may expose concentrated false positives.")
+        self.assertEqual(second["decisions"]["problem"]["intervention_reason"],
+                         "Replay across periods may expose instability.")
+        self.assertNotEqual(first["decisions"]["problem"]["selection_evidence_refs"],
+                            second["decisions"]["problem"]["selection_evidence_refs"])
+
+
+    def test_m1_problem_map_keeps_more_than_five_routes_selectable(self):
+        original = self.model.complete
+
+        def many_problems_reply(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_validate":
+                return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "many routes"})
+            if payload.get("task") != "m1_problem_space":
+                return original(messages, json_mode=json_mode)
+            span = payload["available_spans"][0]
+            evidence = [{"span_id": span["span_id"], "role": "supporting", "rationale": "Direct evidence."}]
+            problem_ids = ["PROB-%02d" % index for index in range(1, 7)]
+            problem_map = {
+                "domain": payload["domain"],
+                "directions": [{"id": "DIR-01", "title": "Evaluation", "summary": "Many evaluation gaps.",
+                                "problem_ids": problem_ids, "evidence": evidence}],
+                "problems": [{"id": identifier, "direction_id": "DIR-01", "statement": "Problem " + identifier,
+                              "evidence": evidence} for identifier in problem_ids],
+                "pipeline_stages": [{"id": "PIPE-01", "label": "evaluation", "description": "Evaluate candidates.",
+                                     "inputs": ["records"], "outputs": ["metrics"], "evidence": evidence,
+                                     "status": "paper_implemented"}],
+                "intervention_stages": [{"id": "STG-01", "label": "offline evaluation",
+                                         "domain_description": "Evaluate fixed records.",
+                                         "cross_domain_function": "Report errors on fixed records",
+                                         "inputs": ["records"], "outputs": ["error report"],
+                                         "constraints": [], "pipeline_stage_ids": ["PIPE-01"],
+                                         "evidence": evidence, "status": "inferred_intervention"}],
+                "interventions": [{"id": "REL-" + identifier, "problem_id": identifier, "stage_id": "STG-01",
+                                   "intervention_reason": "Evaluation addresses " + identifier,
+                                   "expected_observation": "Errors become visible.", "selection_evidence": evidence}
+                                  for identifier in problem_ids],
+            }
+            return json.dumps({"problem_map": problem_map, "screening": [
+                {"ref": row["ref"], "decision": "include", "reason": "Direct evidence"}
+                for row in payload["contexts"] if row["kind"] == "literature"],
+                "coverage_gap": {"missing": "", "query": ""}, "repository_matches": []})
+
+        with mock.patch.object(self.model, "complete", side_effect=many_problems_reply):
+            state = self.create()
+            artifact = self.artifact(state, "problem")
+            self.assertEqual(len(artifact["frame"]["problem_space"]["problems"]), 6)
+            state = self.act(state, "select_problem", {"problem_id": "PROB-06", "stage_id": "STG-01"})
+        self.assertEqual(state["decisions"]["problem"]["problem_id"], "PROB-06")
+        self.assertEqual(state["stages"][1]["status"], "ready")
+
+
+    def test_m1_resolver_keeps_valid_duplicate_after_invalid_first(self):
+        from research_agent.research_flow_m1 import evidence_spans, resolve_problem_map
+
+        context = [{"ref": "P1-FULL", "source_id": "P1", "text": "A sufficiently long evidence passage for resolver testing.",
+                    "sections": [{"section": "Discussion", "page": 5, "offset": 0}], "kind": "literature"}]
+        span = evidence_spans(context)[0]
+        valid = [{"span_id": span["span_id"], "role": "supporting", "rationale": "Valid evidence."}]
+        invalid = [{"span_id": "M1-missing", "role": "supporting", "rationale": "Invalid evidence."}]
+        problem_map = {
+            "domain": "Test domain",
+            "directions": [{"id": "DIR-01", "title": "Direction", "summary": "Summary",
+                            "problem_ids": ["PROB-01"], "evidence": valid}],
+            "problems": [
+                {"id": "PROB-01", "direction_id": "DIR-01", "statement": "Invalid first", "evidence": invalid},
+                {"id": "PROB-01", "direction_id": "DIR-01", "statement": "Valid second", "evidence": valid},
+            ],
+            "pipeline_stages": [{"id": "PIPE-01", "label": "Evaluation", "description": "Evaluate records.",
+                                 "inputs": ["records"], "outputs": ["metrics"], "evidence": valid,
+                                 "status": "paper_implemented"}],
+            "intervention_stages": [
+                {"id": "STG-01", "label": "Offline evaluation", "domain_description": "Evaluate fixed records.",
+                 "cross_domain_function": "Report group errors", "inputs": ["records"], "outputs": ["report"],
+                 "constraints": [], "pipeline_stage_ids": ["PIPE-01"], "evidence": valid,
+                 "status": "inferred_intervention"},
+                {"id": "STG-BAD", "label": "Malformed", "domain_description": "Bad stage.",
+                 "cross_domain_function": "Bad function", "inputs": ["records"], "outputs": ["report"],
+                 "constraints": [], "pipeline_stage_ids": [{}], "evidence": valid,
+                 "status": "inferred_intervention"},
+            ],
+            "interventions": [
+                {"id": "REL-BAD", "problem_id": "PROB-01", "stage_id": "STG-01",
+                 "intervention_reason": "Invalid first", "expected_observation": "Nothing.", "selection_evidence": invalid},
+                {"id": "REL-GOOD", "problem_id": "PROB-01", "stage_id": "STG-01",
+                 "intervention_reason": "Valid second", "expected_observation": "Errors appear.", "selection_evidence": valid},
+            ],
+        }
+        resolved, selected, stats = resolve_problem_map({"problem_map": problem_map},
+                                                        {span["span_id"]: span}, {"P1-FULL"})
+        self.assertEqual(len(resolved["problems"]), 1)
+        self.assertEqual(resolved["problems"][0]["statement"], "Valid second")
+        self.assertEqual(len(resolved["intervention_stages"]), 1)
+        self.assertEqual(len(resolved["interventions"]), 1)
+        self.assertEqual(resolved["interventions"][0]["id"], "REL-GOOD")
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(stats["relationship_errors"], 1)
+
+    def test_m1_map_without_selectable_relation_stays_needs_input(self):
+        original = self.model.complete
+
+        def no_relation_reply(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_validate":
+                return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "no relation"})
+            if payload.get("task") != "m1_problem_space":
+                return original(messages, json_mode=json_mode)
+            reply = json.loads(original(messages, json_mode=json_mode))
+            reply["problem_map"]["interventions"] = []
+            return json.dumps(reply)
+
+        with mock.patch.object(self.model, "complete", side_effect=no_relation_reply):
+            state = self.create()
+        self.assertEqual(state["stages"][0]["status"], "needs_input")
+        self.assertTrue(self.artifact(state, "problem")["frame"]["problem_map"]["problems"])
 
 
 if __name__ == "__main__":

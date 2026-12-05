@@ -5,7 +5,7 @@ import { FLOW_STEPS } from "./presentation.ts";
 import "../../styles/research-flow.css";
 
 const SAMPLE_ARTIFACTS: Record<string, string[]> = {
-  problem: ["问题卡 · 解决阶段", "领域文献清单", "baseline 仓库线索"],
+  problem: ["四层问题地图 · 介入阶段", "领域文献清单", "baseline 仓库线索"],
   radar: ["阶段索引", "改进计划方案", "跨域技术仓库"],
   method: ["Harness manifest", "validation receipt"],
   experiment: ["RQ 论文频次表", "experiment-plan"],
@@ -52,7 +52,7 @@ export function ResearchFlowStatic() {
       </ol>
       <section className="rf-notice" aria-label="静态边界">
         <b>边界说明</b>
-        <p>四次研究确认分别对应研究领域、问题与解决阶段、RQ 与实验安排、全篇占位稿。方法验证和正式实验各自授权执行，由系统核验回执。</p>
+        <p>四次研究确认分别对应研究领域、问题与介入阶段、RQ 与实验安排、全篇占位稿。方法验证和正式实验各自授权执行，由系统核验回执。</p>
       </section>
     </main>
   </div>;

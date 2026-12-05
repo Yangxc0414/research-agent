@@ -18,6 +18,40 @@ export interface SolutionStageCard {
   label: string; purpose: string; inputs: string[]; outputs: string[]; constraints: string[];
   status: string; sha256: string;
 }
+export type ProblemMapEvidenceRole = "supporting" | "limitation" | "counter";
+export type ProblemMapStageStatus = "paper_implemented" | "reported_limitation" | "inferred_intervention";
+export interface ProblemMapEvidence {
+  span_id: string; role: ProblemMapEvidenceRole; rationale: string;
+}
+export interface ProblemMapDirection {
+  id: string; title: string; summary: string; problem_ids: string[];
+  evidence: ProblemMapEvidence[]; coverage_note?: string; confidence?: string;
+  deduplicated_source_count?: number;
+}
+export interface ProblemMapProblem {
+  id: string; direction_id: string; statement: string; evidence: ProblemMapEvidence[];
+  counter_evidence?: ProblemMapEvidence[]; research_need?: string; minimum_validation?: string;
+  confidence?: string; origin?: string;
+}
+export interface ProblemMapPipelineStage {
+  id: string; label: string; description: string; inputs: string[]; outputs: string[];
+  evidence: ProblemMapEvidence[]; repository_refs?: string[]; status: ProblemMapStageStatus;
+}
+export interface ProblemMapInterventionStage {
+  id: string; label: string; domain_description: string; cross_domain_function: string;
+  inputs: string[]; outputs: string[]; constraints: string[]; pipeline_stage_ids: string[];
+  evidence: ProblemMapEvidence[]; status: ProblemMapStageStatus;
+}
+export interface ProblemMapIntervention {
+  id: string; problem_id: string; stage_id: string; intervention_reason: string;
+  expected_observation: string; selection_evidence: ProblemMapEvidence[]; confidence?: string;
+  basis?: "paper_reported" | "model_inferred";
+}
+export interface ProblemMap {
+  domain: string; sha256: string; directions: ProblemMapDirection[]; problems: ProblemMapProblem[];
+  pipeline_stages: ProblemMapPipelineStage[]; intervention_stages: ProblemMapInterventionStage[];
+  interventions: ProblemMapIntervention[];
+}
 type ProblemPool = NonNullable<ResearchFrame["problem_space"]>;
 type ProblemCandidate = NonNullable<ProblemPool["problems"]>[number];
 export interface ExecutionConfiguration {
@@ -97,6 +131,7 @@ interface LocalRetrieval {
 export interface StageArtifacts {
   problem: { frame: Omit<ResearchFrame, "problem_space"> & { problem_evidence?: ProblemExcerpt[];
       problem_space?: Omit<ProblemPool, "problems"> & { problems?: Array<ProblemCandidate & { stage_card?: SolutionStageCard }> };
+      problem_map?: ProblemMap; problem_map_sha256?: string;
       reading_coverage?: { omitted_refs: string[]; incomplete_refs?: string[]; rejected_problem_citations?: number } };
     literature_summary: { source_count: number; span_count: number }; repositories: RepositoryReference[];
     publications?: Array<{ status: string; title: string; venue?: string; doi?: string }>;

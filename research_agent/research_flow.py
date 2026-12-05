@@ -601,7 +601,15 @@ class ResearchFlowService:
             if role == "problem":
                 inputs["coverage_feedback"] = config.get("feedback", {}).get("problem", "")
             if role == "technology":
-                inputs["stage_card"] = state["decisions"].get("problem", {}).get("stage_card")
+                decision = state["decisions"].get("problem", {})
+                stage_card = decision.get("stage_card") or {}
+                inputs["stage_card"] = dict(stage_card, label="functional intervention") if decision.get("cross_domain_function") else stage_card
+                if decision.get("cross_domain_function"):
+                    inputs["retrieval_target"] = {
+                        "function_goal": decision.get("cross_domain_function") or stage_card.get("purpose", ""),
+                        "inputs": stage_card.get("inputs", []), "outputs": stage_card.get("outputs", []),
+                        "constraints": stage_card.get("constraints", []),
+                    }
             query_model = RadarModelCall(model, activity, "生成 arXiv 检索词", inputs) if activity else model
             terms = _complete_json(query_model, prompt, inputs, strict=True)
             routes = []
@@ -678,7 +686,7 @@ class ResearchFlowService:
     def _problem(self, state):
         from .adapters.research_models import _complete_json
         from .research_frame_generic import compile_generic_research_frame
-        from .research_flow_m1 import audit_and_repair, compact_spans, evidence_spans, load_m1_schema, resolve_candidate_evidence
+        from .research_flow_m1 import audit_and_repair, compact_spans, evidence_spans, flatten_problem_map, load_m1_schema, resolve_candidate_evidence, resolve_problem_map
         from .research_flow_radar import solution_stage_card
         from .research_flow_reading import model_input_budget, repository_context, repository_matches
         model = self._model("literature", "M1 domain problems from experimental/discussion context")
@@ -707,6 +715,8 @@ class ResearchFlowService:
              "repository_files": excerpts,
              "repository_notes": reading.get("notes", ""),
              "revision_feedback": state["config"].get("feedback", {}).get("problem", "")}, strict=True)
+        if isinstance(response, dict):
+            response.setdefault("repository_matches", [])
         candidate, validation, model_trace = audit_and_repair(model, response, span_by_id, schema, _PROMPTS)
         readable = {row["ref"]: row for row in context if row["kind"] == "literature"}
         refs_by_id = {row["source_id"]: ref for ref, row in readable.items()}
@@ -760,10 +770,19 @@ class ResearchFlowService:
         literature["corpus_screening"] = {"papers": screened, "coverage_gap": gap}
         if excerpts:
             reading["matches"] = repository_matches(candidate.get("repository_matches", []), excerpts, context)
-        problems, selected_spans, unresolved_evidence, incomplete_stages = resolve_candidate_evidence(
-            candidate, span_by_id, included)
+        problem_map, selected_spans, map_stats = resolve_problem_map(candidate, span_by_id, included)
+        if problem_map is not None:
+            problems = flatten_problem_map(problem_map)
+            unresolved_evidence = map_stats["unresolved_evidence"]
+            incomplete_stages = map_stats["incomplete_stages"]
+        else:
+            problems, selected_spans, unresolved_evidence, incomplete_stages = resolve_candidate_evidence(
+                candidate, span_by_id, included)
         coverage["rejected_problem_citations"] = unresolved_evidence
         coverage["rejected_problem_stages"] = incomplete_stages
+        coverage["m1_relationship_errors"] = map_stats["relationship_errors"]
+        coverage["m1_duplicate_ids"] = map_stats["duplicate_ids"]
+        coverage["m1_incomplete_objects"] = map_stats["incomplete_objects"]
         model_issues = validation.get("issues")
         coverage["m1_validation_errors"] = sum(
             isinstance(item, dict) and item.get("severity") == "error"
@@ -773,14 +792,37 @@ class ResearchFlowService:
         if state["config"]["observations"]:
             anchored["hits"] = list(literature.get("hits") or []) + [{"source_id": "OBS-USER", "title": "用户实验与讨论观察", "full_text": True}]
         frame = compile_generic_research_frame(state["domain"], anchored, state["session_id"],
-                                              problem_proposer=lambda _payload: problems, language="zh")
-        problem_by_key = {(row["statement"], row["problem_stage"]): row for row in problems}
-        for card in frame["problem_space"]["problems"]:
-            problem = problem_by_key[(card["statement"], card["problem_stage"])]
-            card["stage_card"] = solution_stage_card(card["problem_stage"], problem["stage_card"], card["id"], card["evidence_refs"])
-            for key in ("confidence", "research_need", "minimum_validation", "evidence"):
+                                              problem_proposer=lambda _payload: [], language="zh")
+        problem_cards = []
+        for index, problem in enumerate(problems, 1):
+            card = {"id": problem.get("problem_map_id") or "GP-%02d" % index,
+                    "statement": problem["statement"], "problem_stage": problem["problem_stage"],
+                    "source": "model", "evidence_refs": problem["evidence_refs"]}
+            if problem.get("stage_card"):
+                card["stage_card"] = solution_stage_card(card["problem_stage"], problem["stage_card"], card["id"], card["evidence_refs"])
+            for key in ("confidence", "research_need", "minimum_validation", "evidence", "counter_evidence", "direction_id"):
                 if key in problem:
                     card[key] = problem[key]
+            problem_cards.append(card)
+        frame["problem_space"]["problems"] = problem_cards
+        frame["problem_space"]["source"] = "model" if problem_cards else "needs_evidence"
+        frame["status"] = "needs_problem_selection" if problem_cards else "needs_evidence"
+        frame["problem_evidence"] = [{
+            "ref": "P:" + span["span_id"], "source_id": span["source_id"], "section": span["section"],
+            "page": span["page"], "text": span["text"], "truncated": False,
+            "text_start": 0, "text_end": len(span["text"]), "original_text_length": len(span["text"]),
+        } for span in selected_spans]
+        frame["problem_evidence_selection"] = {
+            "available_span_count": len(selected_spans), "selected_span_count": len(selected_spans),
+            "omitted_span_count": 0, "omitted_source_ids": [], "truncated_refs": [],
+            "max_spans": len(selected_spans), "max_excerpt_chars": max([len(span["text"]) for span in selected_spans] or [0]),
+            "strategy": "all M1 problem-map evidence spans retained for selected-route traceability",
+        }
+        frame["warnings"] = [warning for warning in frame.get("warnings", [])
+                             if not str(warning).startswith("problem evidence truncated:")]
+        if problem_map is not None:
+            frame["problem_map"] = problem_map
+            frame["problem_map_sha256"] = problem_map["sha256"]
         frame["reading_coverage"] = coverage
         frame["m1_validation"] = validation
         frame["problem_literature_sha256"] = canonical_sha256(literature)
@@ -837,11 +879,38 @@ class ResearchFlowService:
         selected = next(row for row in problem["frame"]["problem_space"]["problems"] if row["id"] == decision["problem_id"])
         stage_card = decision.get("stage_card") or solution_stage_card(
             decision["problem_stage"], None, decision["problem_id"], selected["evidence_refs"])
+        retrieval_target = None
+        if decision.get("cross_domain_function"):
+            retrieval_target = {
+                "function_goal": decision["cross_domain_function"],
+                "inputs": stage_card["inputs"], "outputs": stage_card["outputs"],
+                "constraints": stage_card["constraints"],
+            }
+        search_stage_card = dict(stage_card, label="functional intervention") if retrieval_target else stage_card
+        adaptation_context = {
+            "problem_id": decision["problem_id"], "problem": selected["statement"],
+            "domain_description": decision.get("domain_description", ""),
+            "pipeline_stage_ids": decision.get("pipeline_stage_ids", []),
+            "intervention_reason": decision.get("intervention_reason", ""),
+            "expected_observation": decision.get("expected_observation", ""),
+            "selection_evidence_refs": decision.get("selection_evidence_refs", []),
+            "problem_map_sha256": decision.get("problem_map_sha256", ""),
+        }
+        problem_map = problem["frame"].get("problem_map") or {}
+        pipeline_by_id = {row["id"]: row for row in problem_map.get("pipeline_stages", [])}
+        adaptation_context["pipeline_stages"] = [pipeline_by_id[identifier] for identifier in adaptation_context["pipeline_stage_ids"]
+                                                  if identifier in pipeline_by_id]
+        evidence_by_ref = {row["ref"]: row for row in problem["frame"].get("problem_evidence", [])}
+        adaptation_context["selection_evidence"] = []
+        for item in decision.get("selection_evidence", []):
+            excerpt = evidence_by_ref.get("P:" + str(item.get("span_id") or ""), {})
+            adaptation_context["selection_evidence"].append(dict(item, text=excerpt.get("text", ""),
+                                                                  page=excerpt.get("page"), section=excerpt.get("section", "")))
         fixture = problem["frame"]["fixture_mode"]
         indexes = self._radar_indexes(state["session_id"], fixture)
         planning = RadarModelCall(model, activity, "判断技术索引是否需要补查",
-                                  {"解决阶段": stage_card, "可复用索引": list(indexes)})
-        retrieval_plan = plan_search(planning, stage_card, indexes)
+                                  {"解决阶段": stage_card, "检索功能目标": retrieval_target, "可复用索引": list(indexes)})
+        retrieval_plan = plan_search(planning, search_stage_card, indexes, retrieval_target=retrieval_target)
         reused = [indexes[key] for key in retrieval_plan["reuse_ids"]]
         sources = [item["index"]["literature"] for item in reused]
         if retrieval_plan["needs_supplement"]:
@@ -916,7 +985,8 @@ class ResearchFlowService:
             spans, stage_index, errors = collect_components(components)
         _require(stage_index, "技术卡未通过字段或原文引文核验，请查看本轮记录")
         proposal_model = RadarModelCall(model, activity, "生成改进方案",
-                                       {"研究问题": selected["statement"], "解决阶段": stage_card, "技术索引": stage_index})
+                                       {"研究问题": selected["statement"], "解决阶段": stage_card,
+                                        "原领域适配上下文": adaptation_context, "技术索引": stage_index})
         problem_sources = {row["source_id"] for row in problem["frame"].get("problem_evidence", [])
                            if row["ref"] in selected["evidence_refs"]}
         source_refs = {ref for source in problem_sources for ref in (source + "-FULL", source + "-AVAILABLE")}
@@ -931,6 +1001,7 @@ class ResearchFlowService:
         def propose(payload):
             return proposer(dict(payload, stage_index=stage_index,
                                  stage_card=stage_card, baseline_repository_clues=baseline,
+                                 adaptation_context=adaptation_context,
                                  revision_feedback=state["config"].get("feedback", {}).get("radar", "")))
         result = build_solution_space(problem["frame"], dict(technology, spans=spans),
                                       problem_id=decision["problem_id"], problem_stage=decision["problem_stage"],
@@ -940,6 +1011,16 @@ class ResearchFlowService:
         _require(result["technical_combinations"], "技术部件尚未形成有双来源依据的方案，请补充来源或调整阶段")
         result["stage_index"], result["reading_coverage"] = stage_index, coverage
         result["stage_card"] = stage_card
+        result["retrieval_target"] = retrieval_target
+        result["adaptation_context"] = adaptation_context
+        result["selected_relation"] = {
+            "problem_id": decision["problem_id"], "stage_id": decision.get("stage_id", ""),
+            "relation_id": decision.get("relation_id", ""),
+            "problem_map_sha256": decision.get("problem_map_sha256", ""),
+            "intervention_reason": decision.get("intervention_reason", ""),
+            "expected_observation": decision.get("expected_observation", ""),
+            "selection_evidence_refs": decision.get("selection_evidence_refs", []),
+        }
         if retrieval_plan["needs_supplement"]:
             result["local_retrieval"] = _local_retrieval(sources[-1])
         result["baseline_repository_clues"] = baseline
@@ -1081,9 +1162,12 @@ class ResearchFlowService:
             if stage_id == "paper":
                 _require((artifact.get("audit") or {}).get("ok") is True, "论文尚未通过篇幅与占位审查，不能确认")
             error, pending = "", None
-            if stage_id == "problem" and not artifact["frame"]["problem_space"]["problems"]:
-                status = "needs_input"
-                error = "当前语料未形成有原文依据的问题卡，请查看筛选表与覆盖缺口。"
+            if stage_id == "problem":
+                problem_map = artifact["frame"].get("problem_map")
+                selectable = bool(problem_map.get("interventions")) if problem_map else bool(artifact["frame"]["problem_space"]["problems"])
+                if not selectable:
+                    status = "needs_input"
+                    error = "当前语料未形成可选择的问题与介入阶段关系，请查看筛选表与覆盖缺口。"
         except ModelTurnPending as exc:
             artifact, inputs, status, error = None, {}, "needs_model", "等待宿主模型答卷后继续当前步骤"
             pending = {"turn_id": exc.turn_id, "messages_sha256": exc.messages_sha256}
@@ -1137,18 +1221,56 @@ class ResearchFlowService:
                 _require(current == "problem" and stage["status"] == "awaiting_confirmation", "当前不在问题选择阶段")
                 frame = self._artifact(state, "problem")["frame"]
                 problem_id = str(payload.get("problem_id") or "")
-                problem_stage = str(payload.get("problem_stage") or "").strip()
-                selected = next((row for row in frame["problem_space"]["problems"] if row["id"] == problem_id), None)
-                _require(selected is not None, "所选问题不属于当前版本")
-                _require(1 <= len(problem_stage) <= 200, "请明确要改进的一般解决环节")
-                proposed = selected.get("stage_card")
-                card = solution_stage_card(problem_stage, proposed if proposed and proposed["status"] == "defined" else None,
-                                           problem_id, selected["evidence_refs"])
-                state["decisions"]["problem"] = dict(_decision(
-                    "H1", problem_id, frame["frame_sha256"],
-                    [frame.get("problem_literature_sha256", ""), state["decisions"]["domain"].get("content_sha256", "")],
-                    payload, "problem"), problem_id=problem_id, problem_stage=problem_stage, stage_card=card,
-                    frame_sha256=frame["frame_sha256"])
+                problem_map = frame.get("problem_map")
+                if problem_map:
+                    stage_id = str(payload.get("stage_id") or "")
+                    if not stage_id and payload.get("problem_stage"):
+                        stage_id = next((row["id"] for row in problem_map.get("intervention_stages", [])
+                                         if row["label"] == str(payload.get("problem_stage") or "").strip()
+                                         and any(relation["problem_id"] == problem_id and relation["stage_id"] == row["id"]
+                                                 for relation in problem_map.get("interventions", []))), "")
+                    selected = next((row for row in problem_map.get("problems", []) if row["id"] == problem_id), None)
+                    selected_stage = next((row for row in problem_map.get("intervention_stages", []) if row["id"] == stage_id), None)
+                    relation = next((row for row in problem_map.get("interventions", [])
+                                     if row["problem_id"] == problem_id and row["stage_id"] == stage_id), None)
+                    _require(selected is not None, "所选问题不属于当前问题地图")
+                    _require(selected_stage is not None, "所选介入阶段不属于当前问题地图")
+                    _require(relation is not None, "所选问题与阶段没有有效关系")
+                    evidence_refs = ["P:" + item["span_id"] for item in relation.get("selection_evidence", [])]
+                    card = solution_stage_card(selected_stage["label"], {
+                        "purpose": selected_stage["cross_domain_function"],
+                        "inputs": selected_stage["inputs"], "outputs": selected_stage["outputs"],
+                        "constraints": selected_stage["constraints"],
+                    }, problem_id, evidence_refs)
+                    state["decisions"]["problem"] = dict(_decision(
+                        "H1", problem_id + ":" + stage_id, frame.get("problem_map_sha256", ""),
+                        [frame.get("problem_map_sha256", ""), frame.get("problem_literature_sha256", ""),
+                         state["decisions"]["domain"].get("content_sha256", "")],
+                        payload, "problem"), problem_id=problem_id, stage_id=stage_id, relation_id=relation["id"],
+                        problem_stage=selected_stage["label"], stage_card=card,
+                        problem_map_sha256=frame.get("problem_map_sha256", ""),
+                        problem_statement=selected["statement"], direction_id=selected["direction_id"],
+                        domain_description=selected_stage["domain_description"],
+                        cross_domain_function=selected_stage["cross_domain_function"],
+                        intervention_reason=relation["intervention_reason"],
+                        expected_observation=relation["expected_observation"],
+                        selection_evidence_refs=evidence_refs,
+                        selection_evidence=relation.get("selection_evidence", []),
+                        pipeline_stage_ids=selected_stage.get("pipeline_stage_ids", []),
+                        frame_sha256=frame["frame_sha256"])
+                else:
+                    problem_stage = str(payload.get("problem_stage") or "").strip()
+                    selected = next((row for row in frame["problem_space"]["problems"] if row["id"] == problem_id), None)
+                    _require(selected is not None, "所选问题不属于当前版本")
+                    _require(1 <= len(problem_stage) <= 200, "请明确要改进的一般解决环节")
+                    proposed = selected.get("stage_card")
+                    card = solution_stage_card(problem_stage, proposed if proposed and proposed["status"] == "defined" else None,
+                                               problem_id, selected["evidence_refs"])
+                    state["decisions"]["problem"] = dict(_decision(
+                        "H1", problem_id, frame["frame_sha256"],
+                        [frame.get("problem_literature_sha256", ""), state["decisions"]["domain"].get("content_sha256", "")],
+                        payload, "problem"), problem_id=problem_id, problem_stage=problem_stage, stage_card=card,
+                        frame_sha256=frame["frame_sha256"])
                 self._set_repository(state, payload)
                 stage["status"], next_stage = "completed", "radar"
             elif action == "select_plan":

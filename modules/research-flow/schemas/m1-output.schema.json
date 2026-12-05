@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "M1 problem-space output",
+  "title": "M1 problem-map output",
   "type": "object",
   "additionalProperties": false,
-  "required": ["screening", "coverage_gap", "problems", "repository_matches"],
+  "required": ["screening", "coverage_gap", "problem_map", "repository_matches"],
   "properties": {
     "screening": {
       "type": "array",
@@ -27,27 +27,7 @@
         "query": {"type": "string", "maxLength": 1000}
       }
     },
-    "problems": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["statement", "problem_stage", "stage_card", "evidence"],
-        "properties": {
-          "statement": {"type": "string", "minLength": 1, "maxLength": 2000},
-          "problem_stage": {"type": "string", "minLength": 1, "maxLength": 200},
-          "stage_card": {"$ref": "#/$defs/stage_card"},
-          "evidence": {
-            "type": "array",
-            "minItems": 1,
-            "items": {"$ref": "#/$defs/evidence"}
-          },
-          "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
-          "research_need": {"type": "string", "maxLength": 2000},
-          "minimum_validation": {"type": "string", "maxLength": 2000}
-        }
-      }
-    },
+    "problem_map": {"$ref": "#/$defs/problem_map"},
     "repository_matches": {
       "type": "array",
       "items": {
@@ -64,6 +44,16 @@
     }
   },
   "$defs": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["span_id", "role", "rationale"],
+      "properties": {
+        "span_id": {"type": "string", "minLength": 1},
+        "role": {"type": "string", "enum": ["supporting", "limitation", "counter"]},
+        "rationale": {"type": "string", "minLength": 1, "maxLength": 2000}
+      }
+    },
     "stage_card": {
       "type": "object",
       "additionalProperties": false,
@@ -75,14 +65,94 @@
         "constraints": {"type": "array", "minItems": 0, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 160}}
       }
     },
-    "evidence": {
+    "direction": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["span_id", "role", "rationale"],
+      "required": ["id", "title", "summary", "problem_ids", "evidence"],
       "properties": {
-        "span_id": {"type": "string", "minLength": 1},
-        "role": {"type": "string", "enum": ["supporting", "limitation", "counter"]},
-        "rationale": {"type": "string", "minLength": 1, "maxLength": 2000}
+        "id": {"type": "string", "minLength": 1, "maxLength": 100},
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "summary": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "problem_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidence"}},
+        "coverage_note": {"type": "string", "maxLength": 2000},
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
+      }
+    },
+    "problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "direction_id", "statement", "evidence"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 100},
+        "direction_id": {"type": "string", "minLength": 1},
+        "statement": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidence"}},
+        "counter_evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "research_need": {"type": "string", "maxLength": 2000},
+        "minimum_validation": {"type": "string", "maxLength": 2000},
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "origin": {"type": "string", "enum": ["paper_question", "model_inferred"]}
+      }
+    },
+    "pipeline_stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "description", "inputs", "outputs", "evidence", "status"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 100},
+        "label": {"type": "string", "minLength": 1, "maxLength": 200},
+        "description": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "inputs": {"type": "array", "minItems": 0, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 160}},
+        "outputs": {"type": "array", "minItems": 0, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 160}},
+        "evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidence"}},
+        "repository_refs": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1000}},
+        "status": {"type": "string", "enum": ["paper_implemented", "reported_limitation", "inferred_intervention"]}
+      }
+    },
+    "intervention_stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "domain_description", "cross_domain_function", "inputs", "outputs", "constraints", "pipeline_stage_ids", "evidence", "status"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 100},
+        "label": {"type": "string", "minLength": 1, "maxLength": 200},
+        "domain_description": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "cross_domain_function": {"type": "string", "minLength": 1, "maxLength": 500},
+        "inputs": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 160}},
+        "outputs": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 160}},
+        "constraints": {"type": "array", "minItems": 0, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 160}},
+        "pipeline_stage_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidence"}},
+        "status": {"type": "string", "enum": ["paper_implemented", "reported_limitation", "inferred_intervention"]}
+      }
+    },
+    "intervention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "problem_id", "stage_id", "intervention_reason", "expected_observation", "selection_evidence"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 100},
+        "problem_id": {"type": "string", "minLength": 1},
+        "stage_id": {"type": "string", "minLength": 1},
+        "intervention_reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "expected_observation": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "selection_evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidence"}},
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "basis": {"type": "string", "enum": ["paper_reported", "model_inferred"]}
+      }
+    },
+    "problem_map": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "directions", "problems", "pipeline_stages", "intervention_stages", "interventions"],
+      "properties": {
+        "domain": {"type": "string", "minLength": 1, "maxLength": 500},
+        "directions": {"type": "array", "items": {"$ref": "#/$defs/direction"}},
+        "problems": {"type": "array", "items": {"$ref": "#/$defs/problem"}},
+        "pipeline_stages": {"type": "array", "items": {"$ref": "#/$defs/pipeline_stage"}},
+        "intervention_stages": {"type": "array", "items": {"$ref": "#/$defs/intervention_stage"}},
+        "interventions": {"type": "array", "items": {"$ref": "#/$defs/intervention"}}
       }
     }
   }
