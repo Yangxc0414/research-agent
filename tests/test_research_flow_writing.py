@@ -616,12 +616,52 @@ class ResearchFlowPaperTest(unittest.TestCase):
             with self.subTest(phrase=phrase), self.assertRaises(ValueError):
                 artifacts(FakePaperModel(edit))
 
+    def test_unregistered_number_repairs_only_the_affected_section(self):
+        def edit(payload, reply):
+            if payload["section_id"] == "introduction" and "repair" not in payload:
+                reply["contributions"] = ["We observe a gain of 987654 points."]
+
+        model = FakePaperModel(edit)
+        _, _, paper = artifacts(model)
+        intro = [call for call in model.payloads if call.get("section_id") == "introduction"]
+        self.assertEqual(len(intro), 2)
+        self.assertIn("introduction.contributions[1]", intro[1]["repair"]["error"])
+        self.assertIn("987654", intro[1]["repair"]["error"])
+        self.assertEqual(sum(call.get("section_id") == "abstract" for call in model.payloads), 1)
+        self.assertNotIn("987654", paper["markdown"])
+
+    def test_repeated_unregistered_number_identifies_the_field_and_stops(self):
+        def edit(payload, reply):
+            if payload["section_id"] == "abstract":
+                reply["text"] += " We measured 27.5% accuracy."
+
+        model = FakePaperModel(edit)
+        with self.assertRaisesRegex(ValueError, r"abstract\.text.*27\.5%"):
+            artifacts(model)
+        self.assertEqual([call["section_id"] for call in model.payloads], ["abstract", "abstract"])
+
     def test_design_seed_numbers_remain_usable(self):
         def edit(payload, reply):
             if payload["section_id"] == "experiments":
                 reply["text"] += " The protocol uses 3 and 7 as seeds."
         _, _, paper = artifacts(FakePaperModel(edit))
         self.assertIn("uses 3 and 7 as seeds", paper["markdown"])
+
+    def test_cited_source_number_remains_usable_without_repair(self):
+        source = literature()
+        source["spans"][0]["text"] += " The authors evaluated 37 queries."
+        rq = generate_rq_matrix(source, PROBLEM, SOLUTION, HARNESS, model=FakeRQModel())
+        plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
+
+        def edit(payload, reply):
+            if payload["section_id"] == "introduction":
+                reply["contributions"] = ["The earlier study evaluated 37 queries [REF-01]."]
+
+        model = FakePaperModel(edit)
+        paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
+                                            layout={"language": "en"}, model=model)
+        self.assertIn("37 queries [REF-01]", paper["markdown"])
+        self.assertFalse(any("repair" in call for call in model.payloads))
 
     def test_evaluation_question_is_not_a_preclaimed_effect(self):
         def edit(payload, reply):

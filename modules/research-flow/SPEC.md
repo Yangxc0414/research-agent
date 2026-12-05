@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.21.0
+version: 0.21.1
 status: pilot
 owner: research-agent
 inputs:
@@ -204,6 +204,7 @@ M4 优先使用 M1 保存的正文页段，证据引用保留正文页码。阅�
 
 ## Changelog
 
+- 2026-12-05 · v0.21.1 · status=pilot · M5 数字校验失败时定点修订当节一次。仍失败时显示章节、字段和未登记数字，实测结果继续由 M6 回填。
 - 2026-12-04 · v0.21.0 · status=pilot · 将论文叙事、审阅指南和篇幅配置移出 Python，保留证据及数字核对，冻结每份工作稿使用的模板版本。
 - 2026-12-04 · v0.20.0 · status=pilot · M5/M6 新工作稿采用 ACM sigconf 匿名双栏审阅模板，通过本地 XeLaTeX 编译 PDF 并登记编译状态。
 - 2026-12-03 · v0.19.0 · M4 从保存的正文取证，按覆盖状态确定频次分母。

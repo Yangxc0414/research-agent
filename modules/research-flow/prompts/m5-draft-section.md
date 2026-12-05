@@ -4,4 +4,6 @@ Lead with the study's most defensible contribution. Let the specific challenge, 
 
 Use the confirmed problem, implementation facts, design and full-text sources as data. Cite the relevant sources with the supplied [REF-xx] references. Return one JSON object with title and text. Put any requested contributions or comparisons in their own JSON fields. Keep the combined section in budget. Avoid filler, inline tables, HTML, links and placeholders. The renderer handles titles, citations, tables, figures and result slots.
 
-The work is at the pre-experiment stage. Explain planned evaluation and expectations as questions. Reserve measured outcomes for verified data. Use quantities from the registered design or attributable literature.
+The work is at the pre-experiment stage. Explain planned evaluation and expectations as questions. Reserve measured outcomes for verified data. In the method and experiments, use numeric design values only for seeds, the time budget and counts of seeds, questions, datasets, methods or metrics. For quantities from prior work, cite a source containing the same quantity in the same sentence, before the sentence's final punctuation. Omit unsupported quantities and leave section numbering to the renderer.
+
+When a repair is requested, return the complete section JSON within its budget. Resolve the reported issue and preserve supported text. For a numeric error, retain the quantity only with its valid source or registered design role. Rewrite unsupported quantities and any claims of measured outcomes as planned evaluation.
