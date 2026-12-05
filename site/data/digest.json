@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-04T02:02:00.165Z",
+  "generated_at": "2026-12-05T09:09:18.041Z",
   "source": "OpenAlex /works",
   "mode": "CACHED",
   "license": "OpenAlex metadata; respect source licenses and attribution",
@@ -9,7 +9,7 @@
       "label": "钙钛矿太阳能电池稳定性",
       "query": "perovskite solar cell stability",
       "from_year": 2020,
-      "total_hits": 16554,
+      "total_hits": 16567,
       "returned": 6,
       "works": [
         {
@@ -17,7 +17,7 @@
           "doi": "https://doi.org/10.1038/s41586-021-03406-5",
           "title": "Pseudo-halide anion engineering for α-FAPbI3 perovskite solar cells",
           "year": 2021,
-          "cited_by": 3282,
+          "cited_by": 3286,
           "venue": "Nature",
           "authors": [
             "Jaeki Jeong",
@@ -32,7 +32,7 @@
           "doi": "https://doi.org/10.1038/s41560-019-0529-5",
           "title": "Consensus statement for stability assessment and reporting for perovskite photovoltaics based on ISOS procedures",
           "year": 2020,
-          "cited_by": 2136,
+          "cited_by": 2143,
           "venue": "Nature Energy",
           "authors": [
             "Mark Khenkin",
@@ -58,26 +58,11 @@
           "abstract": "Further improvement and stabilization of perovskite solar cell (PSC) performance are essential to achieve the commercial viability of next-generation photovoltaics. Considering the benefits of fluorination to conjugated materials for energy levels, hydrophobicity, and noncovalent interactions, two fluorinated isomeric analogs of the well-known hole-transporting material (HTM) Spiro-OMeTAD are developed and used as HTMs in PSCs. The structure-property relationship induced by constitutional isomerism is investigated through experimental, atomistic, and theoretical analyses, and the fabricated PS"
         },
         {
-          "openalex_id": "https://openalex.org/W4394728226",
-          "doi": "https://doi.org/10.1126/science.adm9474",
-          "title": "Improved charge extraction in inverted perovskite solar cells with dual-site-binding ligands",
-          "year": 2024,
-          "cited_by": 1499,
-          "venue": "Science",
-          "authors": [
-            "Hao Chen",
-            "Cheng Liu",
-            "Jian Xu"
-          ],
-          "open_access": true,
-          "abstract": "Inverted (pin) perovskite solar cells (PSCs) afford improved operating stability in comparison to their nip counterparts but have lagged in power conversion efficiency (PCE). The energetic losses responsible for this PCE deficit in pin PSCs occur primarily at the interfaces between the perovskite and the charge-transport layers. Additive and surface treatments that use passivating ligands usually bind to a single active binding site: This dense packing of electrically resistive passivants perpendicular to the surface may limit the fill factor in pin PSCs. We identified ligands that bind two ne"
-        },
-        {
           "openalex_id": "https://openalex.org/W4288425348",
           "doi": "https://doi.org/10.1126/science.abp8873",
           "title": "Inactive (PbI 2) 2 RbCl stabilizes perovskite films for efficient solar cells",
           "year": 2022,
-          "cited_by": 1499,
+          "cited_by": 1501,
           "venue": "Science",
           "authors": [
             "Yang Zhao",
@@ -88,11 +73,26 @@
           "abstract": "In halide perovskite solar cells the formation of secondary-phase excess lead iodide (PbI2) has some positive effects on power conversion efficiency (PCE) but can be detrimental to device stability and lead to large hysteresis effects in voltage sweeps. We converted PbI2 into an inactive (PbI2)2RbCl compound by RbCl doping, which effectively stabilizes the perovskite phase. We obtained a certified PCE of 25.6% for FAPbI3 (FA, formamidinium) perovskite solar cells on the basis of this strategy. Devices retained 96% of their original PCE values after 1000 hours of shelf storage and 80% after 500"
         },
         {
+          "openalex_id": "https://openalex.org/W4394728226",
+          "doi": "https://doi.org/10.1126/science.adm9474",
+          "title": "Improved charge extraction in inverted perovskite solar cells with dual-site-binding ligands",
+          "year": 2024,
+          "cited_by": 1500,
+          "venue": "Science",
+          "authors": [
+            "Hao Chen",
+            "Cheng Liu",
+            "Jian Xu"
+          ],
+          "open_access": true,
+          "abstract": "Inverted (pin) perovskite solar cells (PSCs) afford improved operating stability in comparison to their nip counterparts but have lagged in power conversion efficiency (PCE). The energetic losses responsible for this PCE deficit in pin PSCs occur primarily at the interfaces between the perovskite and the charge-transport layers. Additive and surface treatments that use passivating ligands usually bind to a single active binding site: This dense packing of electrically resistive passivants perpendicular to the surface may limit the fill factor in pin PSCs. We identified ligands that bind two ne"
+        },
+        {
           "openalex_id": "https://openalex.org/W3089650593",
           "doi": "https://doi.org/10.1126/science.abc4417",
           "title": "Impact of strain relaxation on performance of α-formamidinium lead iodide perovskite solar cells",
           "year": 2020,
-          "cited_by": 1401,
+          "cited_by": 1402,
           "venue": "Science",
           "authors": [
             "Gwisu Kim",
@@ -109,7 +109,7 @@
       "label": "固态电池界面",
       "query": "solid-state battery interface",
       "from_year": 2020,
-      "total_hits": 6641,
+      "total_hits": 6645,
       "returned": 4,
       "works": [
         {
@@ -117,7 +117,7 @@
           "doi": "https://doi.org/10.1002/aenm.202203307",
           "title": "Lithium Batteries and the Solid Electrolyte Interphase (SEI)—Progress and Outlook",
           "year": 2023,
-          "cited_by": 947,
+          "cited_by": 948,
           "venue": "Advanced Energy Materials",
           "authors": [
             "Henry Adenusi",
@@ -147,7 +147,7 @@
           "doi": "https://doi.org/10.1038/s41586-021-03486-3",
           "title": "A dynamic stability design strategy for lithium metal solid state batteries",
           "year": 2021,
-          "cited_by": 808,
+          "cited_by": 809,
           "venue": "Nature",
           "authors": [
             "Luhan Ye",
