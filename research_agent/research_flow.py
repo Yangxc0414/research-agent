@@ -183,29 +183,110 @@ def _whole_paper_context(documents, complete_sources, byte_budget=None):
                       "paper_budget_bytes": byte_budget}
 
 
+def _resolve_context_ref(raw_ref, by_ref):
+    raw = str(raw_ref or "").strip()
+    if not raw:
+        raise ResearchFlowError("模型引文缺少来源编号")
+    candidates = [raw]
+    patterns = (
+        r"\s*[,;:#/]\s*(?:section|sec\.?|chapter|page|p\.?)\s*.*$",
+        r"\s+(?:section|sec\.?|chapter|page|p\.?)\s*.*$",
+        r"\s*[（(]\s*(?:section|sec\.?|chapter|page|p\.?|第)\s*.*$",
+        r"\s*§\s*.*$",
+    )
+    for pattern in patterns:
+        base = re.sub(pattern, "", raw, flags=re.IGNORECASE).strip()
+        if base and base not in candidates:
+            candidates.append(base)
+    matches = [candidate for candidate in candidates if candidate in by_ref]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ResearchFlowError("模型引文的来源编号存在歧义：%s" % raw[:120])
+    raise ResearchFlowError("模型引用的来源编号不在本轮阅读材料中：%s" % raw[:120])
+
+
+_PDF_HYPHEN_BREAK = re.compile(r"(?<=[A-Za-z])-[ \t]*(?:\r?\n|\r)[ \t]*(?=[A-Za-z])")
+
+
+def _normalize_pdf_quote_text(value, drop_hyphen):
+    chars, offsets = [], []
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "-" and index > 0 and value[index - 1].isalpha():
+            following = index + 1
+            while following < len(value) and value[following] in " \t\r\n":
+                following += 1
+            if following < len(value) and value[following].isalpha():
+                if not drop_hyphen:
+                    chars.append("-")
+                    offsets.append(index)
+                index = following
+                continue
+        if char.isspace():
+            if chars and chars[-1] != " ":
+                chars.append(" ")
+                offsets.append(index)
+            index += 1
+            continue
+        chars.append(char)
+        offsets.append(index)
+        index += 1
+    if chars and chars[-1] == " ":
+        chars.pop()
+        offsets.pop()
+    return "".join(chars), offsets
+
+
+def _find_quote_match(quote, source, normalized_cache):
+    original = source["text"]
+    position = original.find(quote)
+    if position >= 0:
+        return position, quote
+    pattern = r"\s+".join(re.escape(part) for part in quote.split())
+    match = re.search(pattern, original)
+    if match is not None:
+        return match.start(), match.group()
+    if _PDF_HYPHEN_BREAK.search(original) is None:
+        return None
+    ref = source["ref"]
+    if ref not in normalized_cache:
+        normalized_cache[ref] = {
+            True: _normalize_pdf_quote_text(original, True),
+            False: _normalize_pdf_quote_text(original, False),
+        }
+    normalized_quote = " ".join(quote.split())
+    for drop_hyphen in (True, False):
+        normalized_source, offsets = normalized_cache[ref][drop_hyphen]
+        position = normalized_source.find(normalized_quote)
+        if position < 0:
+            continue
+        start = offsets[position]
+        end = offsets[position + len(normalized_quote) - 1] + 1
+        return start, original[start:end]
+    return None
+
+
 def _quote_spans(quotes, context, prefix):
     _require(isinstance(quotes, list) and quotes, "模型需要给出可核对的原文引句")
     by_ref = {row["ref"]: row for row in context}
+    normalized_cache = {}
     spans = []
     for quote in quotes:
         _require(isinstance(quote, dict), "原文引用格式不正确")
-        source = by_ref.get(str(quote.get("ref") or ""))
+        ref = _resolve_context_ref(quote.get("ref"), by_ref)
+        source = by_ref[ref]
         text = str(quote.get("quote") or "").strip()
-        _require(source is not None, "模型引用的来源编号不在本轮阅读材料中")
         _require(len(" ".join(text.split())) >= 12, "模型引用的引文不足 12 个字符")
-        original = source["text"]
-        position = original.find(text)
-        if position == -1:
-            # PDF extraction can leave line breaks where the model copies a space.
-            pattern = r"\s+".join(re.escape(part) for part in text.split())
-            match = re.search(pattern, original)
-            _require(match is not None, "模型引文未在指定来源的已读文本中找到")
-            position, text = match.start(), match.group()
+        match = _find_quote_match(text, source, normalized_cache)
+        _require(match is not None, "模型引文未在指定来源的已读文本中找到")
+        position, text = match
         location = next((section for section in reversed(source.get("sections", []))
                          if section["offset"] <= position), source)
-        span_id = prefix + canonical_sha256({"ref": source["ref"], "quote": text})[:16]
+        span_id = prefix + canonical_sha256({"ref": ref, "quote": text})[:16]
         spans.append({"span_id": span_id, "source_id": source["source_id"], "section": location["section"],
-                      "page": location["page"], "text": text, "context_ref": source["ref"],
+                      "page": location["page"], "text": text, "context_ref": ref,
                       "text_start": position, "origin_kind": source["kind"]})
     return spans
 
@@ -597,6 +678,7 @@ class ResearchFlowService:
     def _problem(self, state):
         from .adapters.research_models import _complete_json
         from .research_frame_generic import compile_generic_research_frame
+        from .research_flow_m1 import audit_and_repair, compact_spans, evidence_spans, load_m1_schema, resolve_candidate_evidence
         from .research_flow_radar import solution_stage_card
         from .research_flow_reading import model_input_budget, repository_context, repository_matches
         model = self._model("literature", "M1 domain problems from experimental/discussion context")
@@ -615,17 +697,22 @@ class ResearchFlowService:
                      and self.project not in root.parents, "请选择独立的原论文仓库目录")
             _require(root.is_dir(), "用于论文核对的本地仓库路径不存在")
             reading, excerpts = repository_context(root, context, model, byte_budget=repo_budget)
+        available_spans = evidence_spans(context)
+        span_by_id = {row["span_id"]: row for row in available_spans}
+        schema = load_m1_schema()
         response = _complete_json(model,
             (_PROMPTS / "m1-problem-space.md").read_text(encoding="utf-8"),
-            {"domain": state["domain"], "contexts": context, "coverage": coverage,
+            {"task": "m1_problem_space", "domain": state["domain"], "contexts": context,
+             "available_spans": compact_spans(available_spans), "coverage": coverage,
              "repository_files": excerpts,
              "repository_notes": reading.get("notes", ""),
              "revision_feedback": state["config"].get("feedback", {}).get("problem", "")}, strict=True)
+        candidate, validation, model_trace = audit_and_repair(model, response, span_by_id, schema, _PROMPTS)
         readable = {row["ref"]: row for row in context if row["kind"] == "literature"}
         refs_by_id = {row["source_id"]: ref for ref, row in readable.items()}
         decisions = {}
         duplicated = set()
-        screen_rows = response.get("screening")
+        screen_rows = candidate.get("screening")
         _require(isinstance(screen_rows, list) or not readable, "模型未返回领域语料筛选表")
         for row in screen_rows or []:
             if not isinstance(row, dict) or not isinstance(row.get("ref"), str):
@@ -642,9 +729,9 @@ class ResearchFlowService:
             if ref not in decisions or ref in duplicated:
                 decisions[ref] = {"decision": "undecided", "reason": "模型未给出唯一且可核对的筛选决定"}
         included = {ref for ref, row in decisions.items() if row["decision"] == "include"}
-        gap = response.get("coverage_gap")
-        _require(isinstance(gap, dict) and all(isinstance(gap.get(key), str) for key in ("missing", "query")),
-                 "模型未提供有效的领域覆盖说明")
+        gap = candidate.get("coverage_gap")
+        if not isinstance(gap, dict) or not all(isinstance(gap.get(key), str) for key in ("missing", "query")):
+            gap = {"missing": "", "query": ""}
         publications_by_title = {row["title"]: row.get("publication", {})
                                  for row in literature.get("retrieval_receipt", {}).get("downloaded", [])}
         by_source = {row["source_id"]: row for row in readable.values()}
@@ -672,43 +759,30 @@ class ResearchFlowService:
                 literature[key] = [row for row in literature[key] if row["source_id"] in selected_ids]
         literature["corpus_screening"] = {"papers": screened, "coverage_gap": gap}
         if excerpts:
-            reading["matches"] = repository_matches(response.get("repository_matches", []), excerpts, context)
-        rows = (response or {}).get("problems")
-        _require(isinstance(rows, list), "模型未返回有效问题卡列表")
-        spans, problems, stage_descriptions = [], [], {}
-        rejected_citations = []
-        rejected_stages = 0
-        for row in rows[:5]:
-            if not isinstance(row, dict) or not row.get("statement") or not row.get("problem_stage"):
-                rejected_stages += 1
-                continue
-            try:
-                selected = _quote_spans(row.get("quotes"), context, "MODEL-")
-            except ResearchFlowError as exc:
-                rejected_citations.append(str(exc))
-                continue
-            refs = ["P:" + item["span_id"] for item in selected]
-            statement, label = str(row["statement"]).strip(), str(row["problem_stage"]).strip()
-            try:
-                _require(row.get("stage_card") is not None, "问题卡缺少解决阶段的功能与接口")
-                solution_stage_card(label, row["stage_card"], "", refs)
-            except ValueError:
-                rejected_stages += 1
-                continue
-            spans.extend(selected)
-            stage_descriptions[(statement, label)] = row["stage_card"]
-            problems.append({"statement": statement, "problem_stage": label, "evidence_refs": refs})
-        coverage["rejected_problem_citations"] = len(rejected_citations)
-        coverage["rejected_problem_stages"] = rejected_stages
-        anchored = dict(literature, spans=spans)
+            reading["matches"] = repository_matches(candidate.get("repository_matches", []), excerpts, context)
+        problems, selected_spans, unresolved_evidence, incomplete_stages = resolve_candidate_evidence(
+            candidate, span_by_id, included)
+        coverage["rejected_problem_citations"] = unresolved_evidence
+        coverage["rejected_problem_stages"] = incomplete_stages
+        model_issues = validation.get("issues")
+        coverage["m1_validation_errors"] = sum(
+            isinstance(item, dict) and item.get("severity") == "error"
+            for item in model_issues
+        ) if isinstance(model_issues, list) else 0
+        anchored = dict(literature, spans=selected_spans)
         if state["config"]["observations"]:
             anchored["hits"] = list(literature.get("hits") or []) + [{"source_id": "OBS-USER", "title": "用户实验与讨论观察", "full_text": True}]
         frame = compile_generic_research_frame(state["domain"], anchored, state["session_id"],
                                               problem_proposer=lambda _payload: problems, language="zh")
+        problem_by_key = {(row["statement"], row["problem_stage"]): row for row in problems}
         for card in frame["problem_space"]["problems"]:
-            description = stage_descriptions[(card["statement"], card["problem_stage"])]
-            card["stage_card"] = solution_stage_card(card["problem_stage"], description, card["id"], card["evidence_refs"])
+            problem = problem_by_key[(card["statement"], card["problem_stage"])]
+            card["stage_card"] = solution_stage_card(card["problem_stage"], problem["stage_card"], card["id"], card["evidence_refs"])
+            for key in ("confidence", "research_need", "minimum_validation", "evidence"):
+                if key in problem:
+                    card[key] = problem[key]
         frame["reading_coverage"] = coverage
+        frame["m1_validation"] = validation
         frame["problem_literature_sha256"] = canonical_sha256(literature)
         frame["frame_sha256"] = canonical_sha256({key: value for key, value in frame.items() if key != "frame_sha256"})
         repositories = _repositories(context, "domain_baseline")
@@ -717,10 +791,15 @@ class ResearchFlowService:
         publications = [dict(row["publication"], title=row["title"])
                         for row in literature.get("retrieval_receipt", {}).get("downloaded", []) if row.get("publication")]
         return {"frame": frame, "literature_summary": {"source_count": len(literature.get("hits") or []),
-                 "span_count": len(literature.get("spans") or [])}, "repositories": repositories,
+                 "span_count": len(selected_spans)}, "repositories": repositories,
                 "repository_reading": reading, "publications": publications,
                 "corpus_screening": literature["corpus_screening"],
-                "local_retrieval": _local_retrieval(literature)}, {"problem_literature": literature}
+                "validation": validation,
+                 "local_retrieval": _local_retrieval(literature)}, {
+                     "problem_literature": literature,
+                     "problem_validation": validation,
+                     "problem_model_trace": model_trace,
+                 }
 
     def _radar_indexes(self, session_id, fixture):
         indexes = {}
@@ -784,33 +863,57 @@ class ResearchFlowService:
         extraction = RadarModelCall(model, activity, "从已读文献提取技术",
                                     {"解决阶段": stage_card["label"], "阅读材料": list(dict.fromkeys(
                                         row.get("title") or row["source_id"] for row in context))})
-        indexed = _complete_json(extraction,
-            (_PROMPTS / "m2-radar-index.md").read_text(encoding="utf-8"),
-            {"problem_stage": decision["problem_stage"], "stage_card": stage_card, "contexts": context, "coverage": coverage}, strict=True)
+        prompt = (_PROMPTS / "m2-radar-index.md").read_text(encoding="utf-8")
+        payload = {"problem_stage": decision["problem_stage"], "stage_card": stage_card,
+                   "contexts": context, "coverage": coverage,
+                   "available_refs": [row["ref"] for row in context]}
+        indexed = _complete_json(extraction, prompt, payload, strict=True)
         components = (indexed or {}).get("components")
         _require(isinstance(components, list) and components, "没有找到与所选解决阶段相关的技术部件")
-        spans, stage_index = [], []
-        for index, component in enumerate(components[:8]):
-            if not isinstance(component, dict) or not all(
-                isinstance(component.get(key), str) and component[key].strip()
-                for key in ("name", "input", "output", "mechanism", "prerequisites", "change_point", "required_data", "minimum_validation")
-            ):
-                activity.report("技术卡字段校验失败", detail="技术卡缺少机制、接口或迁移验证说明", inputs={"candidate": index + 1})
-                continue
-            quotes = component.get("quotes", component.get("evidence"))
-            activity.report("核验技术引文", detail=component["name"], inputs=quotes)
-            try:
-                anchors = _quote_spans(quotes, context, "TECH-")
-            except ResearchFlowError as exc:
-                activity.report("技术引文校验失败", detail=str(exc), inputs=component["name"])
-                continue
-            activity.report("技术引文已核验", detail=component["name"], inputs=anchors)
-            spans.extend(anchors)
-            details = ("prerequisites", "change_point", "required_data", "minimum_validation")
-            stage_index.append({key: component[key] for key in ("name", "input", "output", "mechanism") + details})
-            stage_index[-1].update({"id": "TECH-%02d" % (index + 1), "problem_stage": decision["problem_stage"],
-                                   "source_domain": str(component.get("source_domain") or "").strip()[:150],
-                                   "evidence_refs": ["T:" + item["span_id"] for item in anchors]})
+
+        def collect_components(items):
+            collected_spans, collected_index, errors = [], [], []
+            for index, component in enumerate(items[:8]):
+                if not isinstance(component, dict) or not all(
+                    isinstance(component.get(key), str) and component[key].strip()
+                    for key in ("name", "input", "output", "mechanism", "prerequisites", "change_point", "required_data", "minimum_validation")
+                ):
+                    activity.report("技术卡字段校验失败", detail="技术卡缺少机制、接口或迁移验证说明", inputs={"candidate": index + 1})
+                    errors.append({"component": index + 1, "detail": "missing required text fields"})
+                    continue
+                quotes = component.get("quotes", component.get("evidence"))
+                activity.report("核验技术引文", detail=component["name"], inputs=quotes)
+                try:
+                    anchors = _quote_spans(quotes, context, "TECH-")
+                except ResearchFlowError as exc:
+                    activity.report("技术引文校验失败", detail=str(exc), inputs=component["name"])
+                    errors.append({"component": component["name"], "detail": str(exc)})
+                    continue
+                activity.report("技术引文已核验", detail=component["name"], inputs=anchors)
+                collected_spans.extend(anchors)
+                details = ("prerequisites", "change_point", "required_data", "minimum_validation")
+                collected_index.append({key: component[key] for key in ("name", "input", "output", "mechanism") + details})
+                collected_index[-1].update({"id": "TECH-%02d" % (index + 1), "problem_stage": decision["problem_stage"],
+                                           "source_domain": str(component.get("source_domain") or "").strip()[:150],
+                                           "evidence_refs": ["T:" + item["span_id"] for item in anchors]})
+            return collected_spans, collected_index, errors
+
+        spans, stage_index, errors = collect_components(components)
+        if not stage_index:
+            activity.report("修复技术卡引文格式", detail="首轮技术卡未通过核验，按原来源允许一次格式修复",
+                            inputs={"errors": errors[:8]})
+            repair_instruction = (
+                "The previous components did not pass source-reference validation. Repair the JSON once. "
+                "Every quotes.ref must exactly equal one of available_refs; never append section, page, "
+                "or location suffixes. Keep quotes verbatim and do not invent new sources. Drop cards whose "
+                "source is unavailable. Return the same components JSON shape."
+            )
+            repair_payload = dict(payload, previous_components=components, validation_errors=errors[:8],
+                                  repair_instruction=repair_instruction)
+            indexed = _complete_json(extraction, prompt + "\n\n" + repair_instruction, repair_payload, strict=True)
+            components = (indexed or {}).get("components")
+            _require(isinstance(components, list) and components, "修复后的技术卡格式仍不正确")
+            spans, stage_index, errors = collect_components(components)
         _require(stage_index, "技术卡未通过字段或原文引文核验，请查看本轮记录")
         proposal_model = RadarModelCall(model, activity, "生成改进方案",
                                        {"研究问题": selected["statement"], "解决阶段": stage_card, "技术索引": stage_index})

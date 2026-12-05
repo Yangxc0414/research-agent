@@ -1,69 +1,8 @@
 {
   "schema_version": "custom-agents-0.1",
-  "generated_at": "2026-12-02T13:15:27+00:00",
-  "count": 2,
-  "agents": [
-    {
-      "id": "CAG-20261024T154502Z-72ba99",
-      "name": "协议前置审阅",
-      "role": "methodologist",
-      "role_label": "方法学家",
-      "purpose": "在 S4 检查 baseline、主指标、对照与 seeds；当前编排 stop point 之外，明确 deferred。",
-      "enabled": true,
-      "advisory_only": true,
-      "writes": [],
-      "created_at": "2026-10-24T15:45:02+00:00",
-      "updated_at": "2026-10-24T15:45:02+00:00",
-      "checks": [
-        "protocol"
-      ],
-      "check_labels": [
-        "协议审阅"
-      ],
-      "stages": [
-        "S4"
-      ],
-      "stage": "S4",
-      "tools": [
-        "protocol.inspect"
-      ],
-      "outputs": [
-        "ProtocolAdvisory"
-      ]
-    },
-    {
-      "id": "CAG-20261024T154502Z-7b0ba5",
-      "name": "覆盖与引用审稿人",
-      "role": "reviewer",
-      "role_label": "审稿人",
-      "purpose": "检查全文覆盖与候选引用是否落在合并 span 中，提醒摘要-only 与引用断链。",
-      "enabled": true,
-      "advisory_only": true,
-      "writes": [],
-      "created_at": "2026-10-24T15:45:02+00:00",
-      "updated_at": "2026-10-24T15:45:02+00:00",
-      "checks": [
-        "coverage",
-        "citation"
-      ],
-      "check_labels": [
-        "覆盖审计",
-        "引用对齐"
-      ],
-      "stages": [
-        "S1"
-      ],
-      "stage": "S1",
-      "tools": [
-        "coverage.inspect",
-        "citation.inspect"
-      ],
-      "outputs": [
-        "CoverageAdvisory",
-        "CitationAdvisory"
-      ]
-    }
-  ],
+  "generated_at": "2026-12-05T11:12:55+00:00",
+  "count": 0,
+  "agents": [],
   "checks": [
     {
       "id": "coverage",

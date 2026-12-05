@@ -31,10 +31,15 @@ class FlowModel:
         self.paper = FakePaperModel()
         self.tasks = []
         self.force_radar_supplement = False
+        self.radar_ref_suffix = ""
 
     def complete(self, messages, json_mode=True):
         payload = json.loads(messages[-1]["content"])
         self.tasks.append(payload)
+        if payload.get("task") == "m1_validate":
+            return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "M1 candidate passed"})
+        if payload.get("task") == "m1_repair":
+            return json.dumps(payload["candidate"])
         if payload.get("task") == "radar_search_plan":
             reuse_ids = [row["id"] for row in payload["local_indexes"][:1]]
             supplement = not reuse_ids or self.force_radar_supplement
@@ -77,10 +82,14 @@ class FlowModel:
                                                 "required_data": "Queries and known relevant records.",
                                                 "minimum_validation": "Compare recall on matched queries.",
                                                 "quotes": [quote]}]})
+        span = payload["available_spans"][0]
+        evidence = [{"span_id": span["span_id"], "role": "supporting",
+                     "rationale": "This span directly describes the archive retrieval setting."}]
         result = {"problems": [{"statement": "Which archive retrieval conditions explain failures?",
-                                "problem_stage": "retrieval", "quotes": [quote],
+                                "problem_stage": "retrieval", "evidence": evidence,
                                 "stage_card": {"purpose": "Rank candidate records", "inputs": ["candidate records"],
-                                               "outputs": ["ranked records"], "constraints": ["fixed budget"]}}]}
+                                               "outputs": ["ranked records"], "constraints": ["fixed budget"]}}],
+                  "repository_matches": []}
         result["screening"] = [
             {"ref": row["ref"], "decision": "include", "reason": "This paper evaluates the selected domain."}
             for row in payload["contexts"] if row["kind"] == "literature"
@@ -585,7 +594,9 @@ for cell in plan['cells']:
         with mock.patch.object(self.service, "_retrieve", return_value=literature_input):
             state = self.service.create({"domain": "Archive retrieval", "reading_repository_path": "input-repository"})
         self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation")
-        initial_read, directory, read_result, paper_read_result, extraction = self.model.tasks
+        read_tasks = [task for task in self.model.tasks if task.get("task") == "m1_repository_reading"]
+        initial_read, directory, read_result, paper_read_result = read_tasks
+        extraction = next(task for task in self.model.tasks if task.get("task") == "m1_problem_space")
         paper = extraction["contexts"][0]
         self.assertEqual(paper["text"], introduction + "\n\n" + discussion)
         self.assertEqual(len(extraction["contexts"]), 1)
@@ -626,10 +637,51 @@ for cell in plan['cells']:
         self.assertEqual(len(context[0]["text"]), 210000)
         self.assertEqual(coverage["omitted_refs"], [])
 
+    def test_m1_whole_paper_budget_converts_tokens_to_conservative_bytes(self):
+        model = mock.Mock(profile_id="step5")
+        profile = model.gateway.store.profile.return_value
+        profile.context_window, profile.max_tokens = 1048576, 65536
+        budget = model_input_budget(model)
+        self.assertEqual(budget, (1048576 - 65536 - 32768) * 3)
+        literature_input = {"documents": [
+            {"source_id": "P%d" % index, "sections": [{"name": "Methods", "text": "x" * 100000}]}
+            for index in range(16)
+        ]}
+        context, coverage = _source_context(literature_input, whole_papers=True, byte_budget=budget)
+        self.assertEqual(len(context), 16)
+        self.assertEqual(coverage["omitted_refs"], [])
+
+        profile.context_window, profile.max_tokens = 8192, 4096
+        small_budget = model_input_budget(model)
+        context, coverage = _source_context(literature_input, whole_papers=True, byte_budget=small_budget)
+        self.assertEqual(context, [])
+        self.assertEqual(len(coverage["omitted_refs"]), 16)
+
+    def test_quote_spans_matches_pdf_line_break_hyphenation_and_keeps_original_span(self):
+        original = "The model can trans-\nlate programs and avoid comprehen-\nsive semantic errors."
+        context = [{"ref": "P1-FULL", "source_id": "P1", "text": original,
+                    "sections": [{"section": "Discussion", "page": 5, "offset": 0}],
+                    "kind": "literature"}]
+        quotes = [
+            {"ref": "P1-FULL", "quote": "The model can translate programs"},
+            {"ref": "P1-FULL", "quote": "avoid comprehensive semantic errors"},
+            {"ref": "P1-FULL", "quote": "trans-late programs"},
+        ]
+        spans = _quote_spans(quotes, context, "MODEL-")
+        self.assertEqual(spans[0]["text"], "The model can trans-\nlate programs")
+        self.assertEqual(spans[1]["text"], "avoid comprehen-\nsive semantic errors")
+        self.assertEqual(spans[2]["text"], "trans-\nlate programs")
+        for span in spans:
+            self.assertEqual(span["page"], 5)
+            self.assertEqual(context[0]["text"][span["text_start"]:][:len(span["text"])], span["text"])
+
     def test_m1_keeps_screening_report_when_no_papers_are_in_scope(self):
         complete = self.model.complete
 
         def exclude_adjacent_papers(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_validate":
+                return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "screening only"})
             reply = json.loads(complete(messages, json_mode=json_mode))
             for row in reply["screening"]:
                 row.update(decision="exclude", reason="Adjacent domain only.")
@@ -645,50 +697,144 @@ for cell in plan['cells']:
         self.assertEqual(artifact["literature_summary"]["source_count"], 0)
         self.assertEqual(artifact["frame"]["problem_space"]["problems"], [])
 
-    def test_m1_preserves_grounded_problems_and_pdf_quote_locations(self):
+    def test_m1_preserves_grounded_problems_and_span_locations(self):
         original = "The test selection policy\nmisses some review-time changes."
         literature = {"hits": [{"source_id": "P1", "title": "Review", "full_text": True}],
                       "documents": [{"source_id": "P1", "sections": [
                           {"name": "Methods", "page": 2, "text": "The study examines review history."},
                           {"name": "Discussion", "page": 5, "text": original},
                       ]}]}
-        card = {"problem_stage": "test selection",
-                "stage_card": {"purpose": "Select relevant tests", "inputs": ["code changes"],
-                               "outputs": ["test subset"], "constraints": ["review budget"]}}
-        problems = [
-            dict(card, statement="Incorrect source", quotes=[{"ref": "P9-FULL", "quote": original}]),
-            dict(card, statement="Changed wording", quotes=[
-                {"ref": "P1-FULL", "quote": original.replace("misses", "includes")}]),
-            dict(card, statement="Which review changes are missed?", quotes=[
-                {"ref": "P1-FULL", "quote": original.replace("\n", " ")}]),
-        ]
         literature["hits"].append({"source_id": "P2", "title": "Adjacent field", "full_text": True})
         literature["documents"].append({"source_id": "P2", "sections": [
             {"name": "Methods", "page": 1, "text": "This paper only mentions the target domain as background."},
         ]})
-        response = {"problems": problems + [dict(card, statement="Out-of-domain evidence", quotes=[
-            {"ref": "P2-FULL", "quote": "This paper only mentions the target domain as background."},
-        ])], "screening": [
-            {"ref": "P1-FULL", "decision": "include", "reason": "Direct review evidence"},
-            {"ref": "P2-FULL", "decision": "exclude", "reason": "Mentioned only as background"},
-        ], "coverage_gap": {"missing": "Industrial review studies", "query": "industrial test selection"}}
+        captured = {}
+
+        def candidate_reply(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_validate":
+                return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "identity checked by program"})
+            captured["spans"] = payload["available_spans"]
+            p1 = next(row for row in captured["spans"] if row["ref"] == "P1-FULL" and row["page"] == 5)
+            p2 = next(row for row in captured["spans"] if row["ref"] == "P2-FULL")
+            card = {"problem_stage": "test selection",
+                    "stage_card": {"purpose": "Select relevant tests", "inputs": ["code changes"],
+                                   "outputs": ["test subset"], "constraints": ["review budget"]}}
+            problems = [
+                dict(card, statement="Which review changes are missed?", evidence=[
+                    {"span_id": p1["span_id"], "role": "supporting", "rationale": "Direct limitation evidence."}]),
+                dict(card, statement="Unknown evidence source", evidence=[
+                    {"span_id": "M1-unknown", "role": "supporting", "rationale": "Invalid source."}]),
+                dict(card, statement="Out-of-domain evidence", evidence=[
+                    {"span_id": p2["span_id"], "role": "supporting", "rationale": "Excluded paper."}]),
+            ]
+            return json.dumps({"problems": problems, "screening": [
+                {"ref": "P1-FULL", "decision": "include", "reason": "Direct review evidence"},
+                {"ref": "P2-FULL", "decision": "exclude", "reason": "Mentioned only as background"},
+            ], "coverage_gap": {"missing": "Industrial review studies", "query": "industrial test selection"},
+                "repository_matches": []})
+
         with mock.patch.object(self.service, "_retrieve", return_value=literature):
-            with mock.patch.object(self.model, "complete", return_value=json.dumps(response)):
+            with mock.patch.object(self.model, "complete", side_effect=candidate_reply):
                 state = self.create()
-        screen = self.artifact(state, "problem")["corpus_screening"]
+        artifact = self.artifact(state, "problem")
+        screen = artifact["corpus_screening"]
         self.assertEqual([row["decision"] for row in screen["papers"]], ["include", "exclude"])
         self.assertEqual(screen["papers"][0]["pages"], [2, 5])
         self.assertEqual(screen["coverage_gap"]["query"], "industrial test selection")
-        self.assertEqual(self.artifact(state, "problem")["literature_summary"]["source_count"], 1)
+        self.assertEqual(artifact["literature_summary"]["source_count"], 1)
         self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation", state["stages"][0]["error"])
-        frame = self.artifact(state, "problem")["frame"]
+        frame = artifact["frame"]
         self.assertEqual([row["statement"] for row in frame["problem_space"]["problems"]],
                          ["Which review changes are missed?"])
-        self.assertEqual(frame["reading_coverage"]["rejected_problem_citations"], 3)
-        context, _ = _source_context(literature, whole_papers=True)
-        span = _quote_spans(problems[-1]["quotes"], context, "MODEL-")[0]
+        self.assertEqual(frame["reading_coverage"]["rejected_problem_citations"], 2)
+        span = artifact["frame"]["problem_evidence"][0]
         self.assertEqual((span["text"], span["page"]), (original, 5))
-        self.assertEqual(context[0]["text"][span["text_start"]:][:len(original)], original)
+        self.assertTrue(artifact["validation"]["ok"])
+        self.assertIn("problem_model_trace", self.service._load(state["session_id"])["input_refs"])
+
+    def test_m1_keeps_grounded_cards_with_model_advice_and_extra_fields(self):
+        original = self.model.complete
+
+        def reviewed(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            task = payload.get("task")
+            if task == "m1_validate":
+                return json.dumps({"ok": False, "issues": [{"path": "problems[0]", "severity": "error",
+                                   "reason": "Check whether the evidence is sufficient."}], "warnings": []})
+            if task == "m1_repair":
+                return json.dumps(payload["candidate"])
+            reply = json.loads(original(messages, json_mode=json_mode))
+            if task == "m1_problem_space":
+                reply["problems"][0]["editorial_note"] = "Refresh the wording."
+                evidence = reply["problems"][0]["evidence"]
+                evidence.append({"span_id": "unknown", "role": "supporting", "rationale": "Unresolved."})
+            return json.dumps(reply)
+
+        with mock.patch.object(self.model, "complete", side_effect=reviewed):
+            state = self.create()
+        artifact = self.artifact(state, "problem")
+        self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation")
+        self.assertFalse(artifact["validation"]["ok"])
+        self.assertEqual(len(artifact["frame"]["problem_space"]["problems"]), 1)
+        self.assertEqual(len(artifact["frame"]["problem_space"]["problems"][0]["evidence"]), 1)
+
+    def test_m1_model_review_outage_keeps_generated_candidates(self):
+        original = self.model.complete
+
+        def unavailable_review(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_validate":
+                raise RuntimeError("Model temporarily unavailable.")
+            return original(messages, json_mode=json_mode)
+
+        with mock.patch.object(self.model, "complete", side_effect=unavailable_review):
+            state = self.create()
+        artifact = self.artifact(state, "problem")
+        self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation")
+        self.assertEqual(artifact["validation"]["status"], "review_incomplete")
+        self.assertTrue(artifact["frame"]["problem_space"]["problems"])
+
+    def test_m1_llm_validator_repairs_once_and_saves_report(self):
+        literature = {"hits": [{"source_id": "P1", "title": "Review", "full_text": True}],
+                      "documents": [{"source_id": "P1", "sections": [
+                          {"name": "Discussion", "page": 5, "text": "The test selection policy misses some review-time changes."},
+                      ]}]}
+        calls = []
+
+        def repair_reply(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            calls.append(payload.get("task"))
+            if payload.get("task") == "m1_validate":
+                if len([item for item in calls if item == "m1_validate"]) == 1:
+                    return json.dumps({"ok": False, "issues": [{
+                        "path": "problems[0].stage_card.purpose", "severity": "error",
+                        "reason": "purpose must be a string", "suggested_fix": "merge the purpose list"}],
+                        "warnings": [], "summary": "one schema error"})
+                return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "repaired"})
+            if payload.get("task") == "m1_repair":
+                candidate = payload["candidate"]
+                candidate["problems"][0]["stage_card"]["purpose"] = "Select relevant tests"
+                return json.dumps(candidate)
+            span = payload["available_spans"][0]
+            return json.dumps({"problems": [{
+                "statement": "Which review changes are missed?", "problem_stage": "test selection",
+                "stage_card": {"purpose": ["Select relevant tests"], "inputs": ["code changes"],
+                               "outputs": ["test subset"], "constraints": ["review budget"]},
+                "evidence": [{"span_id": span["span_id"], "role": "supporting", "rationale": "Direct evidence."}],
+            }], "screening": [{"ref": "P1-FULL", "decision": "include", "reason": "Direct review evidence"}],
+                "coverage_gap": {"missing": "", "query": ""}, "repository_matches": []})
+
+        with mock.patch.object(self.service, "_retrieve", return_value=literature):
+            with mock.patch.object(self.model, "complete", side_effect=repair_reply):
+                state = self.create()
+        self.assertEqual(calls, ["m1_problem_space", "m1_validate", "m1_repair", "m1_validate"])
+        artifact = self.artifact(state, "problem")
+        self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation")
+        self.assertTrue(artifact["validation"]["ok"])
+        self.assertEqual(artifact["frame"]["problem_space"]["problems"][0]["stage_card"]["purpose"], "Select relevant tests")
+        trace = self.service._load(state["session_id"])["input_refs"]["problem_model_trace"]
+        self.assertIsNotNone(self.service._read_ref(self.service._load(state["session_id"]), trace)["repair_response"])
 
 
 if __name__ == "__main__":

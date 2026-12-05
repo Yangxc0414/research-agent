@@ -76,6 +76,14 @@ export function ProblemStep({ artifact, session, disabled, act }: { artifact: St
       {problemId && !problems.some((problem) => problem.id === problemId) && <p className="rf-notice">原问题选择已不在当前版本中。阶段草稿已保留，请重新选择问题。</p>}
       {!recorded && <button className="rf-primary" type="submit" disabled={!selected || !problemStage.trim()}>采用问题与阶段，搜索技术</button>}
     </fieldset>
+    {artifact.validation && <details className="rf-source">
+      <summary>DeepSeek 审阅意见</summary>
+      {typeof artifact.validation.summary === "string" && <p>{artifact.validation.summary}</p>}
+      <ul>{Array.isArray(artifact.validation.issues) && artifact.validation.issues.map((item, index) =>
+        item && typeof item.reason === "string" ? <li key={index}>{item.reason}</li> : null)}</ul>
+      <ul>{Array.isArray(artifact.validation.warnings) && artifact.validation.warnings.map((item, index) =>
+        item && typeof item.message === "string" ? <li key={index}>{item.message}</li> : null)}</ul>
+    </details>}
     <LocalRetrievalDetails receipt={artifact.local_retrieval} />
     {artifact.corpus_screening && <details className="rf-source" open>
       <summary>语料筛选与覆盖（{artifact.corpus_screening.papers.length} 篇）</summary>

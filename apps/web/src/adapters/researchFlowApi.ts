@@ -101,6 +101,8 @@ export interface StageArtifacts {
     literature_summary: { source_count: number; span_count: number }; repositories: RepositoryReference[];
     publications?: Array<{ status: string; title: string; venue?: string; doi?: string }>;
     local_retrieval?: LocalRetrieval | null;
+    validation?: { ok?: boolean; summary?: string; issues?: Array<{ path: string; reason: string }>;
+      warnings?: Array<{ path: string; message: string }> };
     corpus_screening?: {
       papers: Array<{ source_id: string; title: string; decision: "include" | "exclude" | "undecided";
         reason: string; reading: "full" | "partial" | "omitted" | "unavailable"; characters: number; pages: number[];
