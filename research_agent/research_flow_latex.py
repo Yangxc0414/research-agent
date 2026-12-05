@@ -201,6 +201,21 @@ def render_working_latex(paper):
                 if figure["kind"] == "schematic":
                     lines.extend(_method_figure(figure, zh))
         if sid == "experiments":
+            settings = paper.get("experiment_settings")
+            if settings:
+                title = "实验设定" if zh else "Experiment settings"
+                seeds = ", ".join(map(str, settings["seeds"]))
+                timing = ("随机种子 %s；运行预算 %d 秒。" if zh else "Seeds %s. Runtime budget %d s.")
+                lines.extend([_text(timing % (seeds, settings["budget_seconds"])), ""])
+                rows = []
+                for design in settings["rq_designs"]:
+                    cells = [design["rq_id"], ", ".join(design["methods"]), ", ".join(design["datasets"]),
+                             ", ".join(design["conditions"]) + " / " + ", ".join(design["splits"]),
+                             ", ".join(metric["id"] + " (" + metric["unit"] + ")" for metric in design["metrics"])]
+                    rows.append(list(map(_text, cells)))
+                lines.extend(_table(title, ("RQ", "方法", "数据集", "条件 / 切分", "指标") if zh
+                                    else ("RQ", "Methods", "Datasets", "Conditions / splits", "Metrics"),
+                                    rows, r"p{.14\linewidth}p{.24\linewidth}p{.16\linewidth}p{.15\linewidth}p{.19\linewidth}", acm=acm))
             for table in paper["tables"]:
                 rq = table["rq_id"]
                 detail = paper.get("rq_details", {}).get(rq)
@@ -209,13 +224,12 @@ def render_working_latex(paper):
                 rows = []
                 for cell_id in table["cell_ids"]:
                     slot = slots[cell_id]
-                    placeholder = "待测量" if zh else "Pending"
+                    placeholder = "xxx"
                     if acm and "display" not in slot:
                         lines.append("% Result slot: " + slot["cell_id"])
                     rows.append([_text(slot["dataset"] + " / " + slot["condition"] + " / " + slot["split_id"]),
                                  _text(slot["method"]), _text(slot["metric"] + " (" + slot["unit"] + ")"),
-                                 _text(slot.get("display", placeholder) + (
-                                     " [" + slot["cell_id"] + "]" if "display" not in slot and not acm else ""))])
+                                 _text(slot.get("display", placeholder))])
                 lines.extend(_table(rq, ("数据 / 条件 / 切分", "方法", "指标", "均值与标准差") if zh
                                     else ("Dataset / condition / split", "Method", "Metric", "Mean and SD"),
                                     rows, r"p{.27\linewidth}p{.2\linewidth}p{.18\linewidth}p{.22\linewidth}", acm=acm))

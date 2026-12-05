@@ -3,7 +3,7 @@
     "id": "literature",
     "name": "文献调研",
     "stage": "S1",
-    "version": "0.17.2",
+    "version": "0.18.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [
@@ -49,7 +49,7 @@
       "arXiv fetch 不把摘要当全文；下载失败/非 PDF/超限必须显式报错或记 skipped，不静默伪造来源",
       "顶会 fetch 只下载 arXiv 公开 PDF；venue 来自 arXiv comment，未独立核验；过滤 workshop/symposium/preprint/findings 与非 agent 标题；不是完整 proceedings 抓取",
       "查询扩展只做确定性同义词/短语改写（数据化词表），不联网、不调模型；只扩展检索串，不改 question/Claim/证据边界；展开串必须显式列出，用户可禁用",
-      "一键 harvest 只在显式 opt-in 时联网，按「扩展查询 → arXiv 检索 → 候选去重/预筛 → 下载公开 PDF → local PDF 解析 → S1 span」顺序编排；下载的 PDF 必须经 LocalDocumentRetriever 解析才成为 Span，摘要与候选标题始终 clue-only；harvest 不创建 Claim/EA/gate，不绕过 Q0；扩写词表、每路命中、下载与 skipped 必须在回执里可核对",
+      "一键 harvest 只在显式 opt-in 时联网，按「扩展查询 → arXiv 检索 → 候选去重/预筛 → 下载公开 PDF → local PDF 解析 → S1 span」顺序编排；上游可传入已规划的独立查询，统一去重及限制下载量；下载的 PDF 必须经 LocalDocumentRetriever 解析才成为 Span，摘要与候选标题始终 clue-only；harvest 不创建 Claim/EA/gate，不绕过 Q0；扩写词表、每路命中、下载与 skipped 必须在回执里可核对",
       "综合矩阵每个主题至少覆盖 2 篇不同来源；未使用来源必须显式列出；不得把单篇结论写成领域共识",
       "GLM-5.3-Flash 仅生成检索子查询：key 走环境变量，无 key/调用失败回退规则模板；输出只是查询串，不创建 Claim、不改证据边界",
       "覆盖不足必须显式进入 gap / brief.saturation；不能用摘要-only 或重复来源伪造“足够覆盖”",
@@ -1582,7 +1582,7 @@
     "id": "research-flow",
     "name": "六阶段科研主流程",
     "stage": "M1-M6",
-    "version": "0.21.0",
+    "version": "0.26.0",
     "status": "pilot",
     "owner": "research-agent",
     "outputs": [

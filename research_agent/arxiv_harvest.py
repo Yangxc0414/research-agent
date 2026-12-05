@@ -158,6 +158,7 @@ def harvest(
     max_sources: int = 6,
     max_results_per_query: int = 6,
     expand: bool = True,
+    planned_routes: Optional[List[Dict[str, str]]] = None,
     max_variants: int = 4,
     timeout: int = 30,
     sort_by: str = "submittedDate",
@@ -203,8 +204,11 @@ def harvest(
     # agent-memory-push and is what turns "web application firewall" from a
     # loose keyword soup into precise WAF papers. Unknown topics fall back to
     # per-term AND queries over the expanded variants.
-    topic_queries = build_topic_queries(base)
-    if topic_queries:
+    topic_queries = [] if planned_routes else build_topic_queries(base)
+    if planned_routes:
+        plan = [("route-%d" % index, build_all_query(row["query"]), False, [])
+                for index, row in enumerate(planned_routes, 1)]
+    elif topic_queries:
         plan = [
             (
                 str(row.get("query_id") or ""),
@@ -224,6 +228,10 @@ def harvest(
         for query_id, search_query, strict, _terms in plan
     ]
 
+    if planned_routes:
+        for row, route in zip(receipt.query_plan, planned_routes):
+            row.update(query=route["query"], purpose=route["purpose"])
+    query_receipts = {row["query_id"]: row for row in receipt.query_plan}
     client = fetcher or ArxivFetcher(timeout=timeout)
     found: List[Dict[str, Any]] = []
     for query_id, search_query, strict, strict_terms in plan:
@@ -241,6 +249,8 @@ def harvest(
         except Exception as exc:  # a source failure must not erase the other queries
             if on_progress:
                 on_progress("arXiv 查询失败", detail=str(exc))
+            if planned_routes:
+                query_receipts[query_id].update(status="failed", hits=0)
             receipt.errors.append(
                 "search failed for '%s': %s: %s"
                 % (query_id or search_query[:60], type(exc).__name__, exc)
@@ -248,7 +258,9 @@ def harvest(
             continue
         if on_progress:
             on_progress("arXiv 返回 %d 条记录" % len(hits), detail=search_query)
-        for hit in hits:
+        if planned_routes:
+            query_receipts[query_id].update(status="ok", hits=len(hits))
+        for rank, hit in enumerate(hits):
             if strict and not strict_relevant(hit, strict_terms):
                 receipt.recall_rejected += 1
                 continue
@@ -266,6 +278,7 @@ def harvest(
                     str(name) for name in (hit.get("authors") or []) if str(name).strip()
                 ],
                 "query_id": query_id,
+                **({"_route_rank": rank} if planned_routes else {}),
                 "_abstract": str(hit.get("abstract") or ""),  # in-memory filter only
                 "clue_only": True,
                 "span_eligible": False,
@@ -289,11 +302,15 @@ def harvest(
                 seen.add(term.lower())
                 terms.append(term)
         terms = sorted(terms, key=len, reverse=True)
+    if planned_routes:
+        found.sort(key=lambda row: row.pop("_route_rank"))
     deduped = _dedupe(found)
     for hit in deduped:
         hit["matched_terms"] = _relevance_hits(hit, terms)
         hit.pop("_abstract", None)  # never echo or persist the abstract
-    receipt.candidates = sorted(deduped, key=lambda h: _hotspot_key(h, terms), reverse=True)
+    receipt.candidates = deduped if planned_routes else sorted(
+        deduped, key=lambda h: _hotspot_key(h, terms), reverse=True
+    )
     if publication_lookup:
         shortlist = sorted(receipt.candidates, key=lambda h: bool(h["matched_terms"]), reverse=True)
         with_doi = [hit for hit in shortlist if hit.get("doi") and hit["matched_terms"]]
@@ -314,7 +331,8 @@ def harvest(
         return receipt
 
     budget = max(1, min(int(max_sources), 50))
-    download_candidates = receipt.candidates[:budget * (2 if publication_lookup else 1)]
+    attempt_budget = budget * (3 if planned_routes else 2 if publication_lookup else 1)
+    download_candidates = receipt.candidates[:attempt_budget]
     if on_progress:
         on_progress("检索到 %d 篇候选论文" % len(receipt.candidates))
     for hit in download_candidates:
@@ -330,6 +348,7 @@ def harvest(
                 "sha256": saved.get("sha256"),
                 "pdf": saved.get("pdf"),
                 "meta": saved.get("meta"),
+                **({"query_id": hit["query_id"]} if planned_routes else {}),
                 **({"publication": hit["publication"]} if "publication" in hit else {}),
             })
         except Exception as exc:  # one bad PDF must not drop the whole batch

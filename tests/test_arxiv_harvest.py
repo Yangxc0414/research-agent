@@ -118,6 +118,30 @@ class HarvestTest(unittest.TestCase):
         self.assertEqual(payload["literature"]["status"], "ok")
         self.assertIn("No Claim/EA/gate", payload["boundary"])
 
+    def test_planned_routes_deduplicate_and_share_downloads_despite_one_failure(self):
+        def paper(number):
+            return {"arxiv_id": "2401.%05dv1" % number, "title": "Method %d" % number, "year": 2024}
+
+        class RoutedFetcher(_FakeFetcher):
+            def search_query(self, query, max_results=4, sort_by="relevance"):
+                self.search_calls.append(query)
+                if "unknown" in query:
+                    raise OSError("temporary failure")
+                return [paper(1), paper(2)] if "first" in query else [paper(1), paper(3)]
+
+        fetcher = RoutedFetcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = harvest(
+                "test scope", Path(tmp), allow_network=True, max_sources=3,
+                planned_routes=[{"query": query, "purpose": "distinct evidence"}
+                                for query in ("first mechanism", "unknown route", "third mechanism")],
+                fetcher=fetcher, run_literature=lambda corpus, question, n: _fake_result(question),
+            )
+            self.assertEqual(len(list((Path(tmp) / "corpus").glob("*.pdf"))), 3)
+            self.assertEqual(len(set(fetcher.download_calls)), 3)
+            self.assertEqual([row["status"] for row in receipt.query_plan], ["ok", "failed", "ok"])
+            self.assertEqual({row["query_id"] for row in receipt.downloaded}, {"route-1", "route-3"})
+
     def test_hotspot_first_relevant_then_newest_get_the_download_budget(self):
         # raw feed order is deliberately oldest/relevant first, newest/off-topic last
         hits = [

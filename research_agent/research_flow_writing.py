@@ -671,7 +671,7 @@ def _md(value):
     return escape(str(value), quote=False).replace("|", "\\|").replace("\n", " ").replace("[", "\\[").replace("]", "\\]")
 
 
-def _tables(plan, slots):
+def _tables(plan, slots, *, visible_placeholders=False):
     tables = []
     by_cell = {slot["cell_id"]: slot for slot in slots}
     planned_cells = _cells(plan["rq_designs"])
@@ -681,7 +681,8 @@ def _tables(plan, slots):
                  "| --- | --- | --- | --- | --- | --- | --- | --- |"]
         for cell in cells:
             slot = by_cell[cell["cell_id"]]
-            value = slot.get("display", slot["token"])
+            pending = "xxx <!-- " + slot["token"] + " -->" if visible_placeholders else slot["token"]
+            value = slot.get("display", pending)
             lines.append("| " + " | ".join([_md(cell[key]) for key in ("rq_id", "dataset", "method", "condition", "split_id", "metric", "unit")] + [value]) + " |")
         tables.append({"table_id": "TABLE-" + rq, "rq_id": rq, "cell_ids": [c["cell_id"] for c in cells],
                        "markdown": "\n".join(lines)})
@@ -764,6 +765,20 @@ def _render(paper):
                 if figure["kind"] == "schematic":
                     lines.extend([figure["svg"], "", _md(figure["caption"]), ""])
         if section["id"] == "experiments":
+            settings = paper.get("experiment_settings")
+            if settings:
+                lines.extend([
+                    "### " + ("实验设定" if paper["layout"]["language"] == "zh" else "Experiment settings"), "",
+                    "Seeds: %s. Budget: %d s." % (", ".join(map(str, settings["seeds"])), settings["budget_seconds"]), "",
+                    "| RQ | Methods | Datasets | Conditions / splits | Metrics |",
+                    "| --- | --- | --- | --- | --- |",
+                ])
+                for design in settings["rq_designs"]:
+                    cells = [design["rq_id"], ", ".join(design["methods"]), ", ".join(design["datasets"]),
+                             ", ".join(design["conditions"]) + " / " + ", ".join(design["splits"]),
+                             ", ".join(metric["id"] + " (" + metric["unit"] + ")" for metric in design["metrics"])]
+                    lines.append("| " + " | ".join(map(_md, cells)) + " |")
+                lines.append("")
             rq_details = paper.get("rq_details", {})
             for table in paper["tables"]:
                 rq_id = table["rq_id"]
@@ -888,7 +903,10 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
               "title": _text(domain, "paper working title", 500), "contributions": contributions,
               "comparison_rows": comparisons, "rq_details": rq_details,
               "result_notes": {key: pending_note for key in ["abstract", "introduction", "conclusion"] + experiment_plan["rq_ids"]},
-              "sections": sections, "tables": _tables(experiment_plan, slots), "slots": slots, "figures": figures,
+              "experiment_settings": {key: copy.deepcopy(experiment_plan[key])
+                                      for key in ("rq_designs", "seeds", "budget_seconds")},
+              "sections": sections, "tables": _tables(experiment_plan, slots, visible_placeholders=True),
+              "slots": slots, "figures": figures,
               "references": references, "layout": layout,
               "audit": {"ok": True, "checks": {"section_budgets": True, "registered_citations": True,
                         "program_owned_slots": True, "no_prewritten_effects": True, "model_semantic_review": semantic},
@@ -1013,7 +1031,8 @@ def fill_working_draft(paper, experiment_plan, receipt) -> dict:
         if artifact.get("code_sha256") and artifact["code_sha256"] != receipt["code_sha256"]:
             raise ValueError("receipt code hash drift")
     expected_slots = _slots(experiment_plan)
-    if paper.get("slots") != expected_slots or paper.get("tables") != _tables(experiment_plan, expected_slots):
+    expected_tables = _tables(experiment_plan, expected_slots, visible_placeholders="experiment_settings" in paper)
+    if paper.get("slots") != expected_slots or paper.get("tables") != expected_tables:
         raise ValueError("paper slot/cell mapping drift")
     if paper.get("markdown") != _render(paper):
         raise ValueError("paper markdown diverges from registered sections/tables/figures")

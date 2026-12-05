@@ -4,7 +4,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, Literal
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -21,7 +21,8 @@ class ResearchFlowCreate(BaseModel):
     technology_source: Literal["local", "real", "arxiv", "fixture"] = "local"
     allow_network: bool = False
     allow_publication_lookup: bool = False
-    max_sources: int = Field(default=6, ge=1, le=12)
+    max_sources: Optional[int] = Field(default=None, ge=1, le=50, strict=True)
+    technology_max_sources: Optional[int] = Field(default=None, ge=1, le=50, strict=True)
     observations: str = Field(default="", max_length=20000)
     repository_url: str = Field(default="", max_length=500)
     reading_repository_path: str = Field(default="", max_length=500)

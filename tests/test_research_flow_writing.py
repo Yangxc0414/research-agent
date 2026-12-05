@@ -547,7 +547,11 @@ class ResearchFlowPaperTest(unittest.TestCase):
         self.assertNotIn(r"\begin{longtable}", paper["latex"])
         self.assertIn(r"\cite{REF-01}", paper["latex"])
         self.assertIn(r"\begin{tikzpicture}", paper["latex"])
-        self.assertIn("Pending", paper["latex"])
+        self.assertIn("Experiment settings", paper["latex"])
+        self.assertEqual(paper["experiment_settings"]["seeds"], plan["seeds"])
+        self.assertEqual(paper["experiment_settings"]["rq_designs"], plan["rq_designs"])
+        self.assertEqual(paper["latex"].count(" & xxx"), len(plan["cells"]))
+        self.assertEqual(paper["markdown"].count("xxx <!--"), len(plan["cells"]))
         self.assertIn("| RQ | Dataset | Method |", paper["markdown"])
         for slot in paper["slots"]:
             self.assertEqual(paper["markdown"].count(slot["token"]), 1)

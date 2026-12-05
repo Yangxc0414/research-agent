@@ -19,6 +19,18 @@ export function SourcePool({ title, pool }: { title: string; pool?: FrameSourceP
     {pool ? <><p>检索：{pool.query}</p><ul>{pool.sources?.map((source) => <li key={source.source_id}><b>{source.title}</b><small>{source.source_id} · {source.year ?? "年份未记录"} · {source.sections?.join(" / ")}</small></li>)}</ul></> : <p>尚未返回来源池。</p>}
   </details>;
 }
+function LocalRetrievalDetails({ receipt }: { receipt?: StageArtifacts["problem"]["local_retrieval"] }) {
+  if (!receipt) return null;
+  return <details className="rf-source">
+    <summary>检索与下载 · {receipt.candidate_count} 篇去重候选 · {receipt.downloaded_count} 篇本地 PDF</summary>
+    <p>本轮目录 <code>{receipt.corpus_path}</code></p>
+    <ul>{receipt.routes.map((route) => <li key={route.query_id}>
+      <b>{route.query || route.search_query}</b>
+      {route.purpose && <p>{route.purpose}</p>}
+      <small>{route.status === "failed" ? "检索失败" : `命中 ${route.hits ?? 0} 条 · 归属本路下载 ${route.downloaded} 篇`}</small>
+    </li>)}</ul>
+  </details>;
+}
 function RepositorySources({ title, repositories }: { title: string; repositories: RepositoryReference[] }) {
   return <details className="rf-source"><summary>{title}（{repositories.length}）</summary>
     {repositories.length ? <ul>{repositories.map((repo) => <li key={`${repo.url}-${repo.source_ref}`}>
@@ -64,6 +76,25 @@ export function ProblemStep({ artifact, session, disabled, act }: { artifact: St
       {problemId && !problems.some((problem) => problem.id === problemId) && <p className="rf-notice">原问题选择已不在当前版本中。阶段草稿已保留，请重新选择问题。</p>}
       {!recorded && <button className="rf-primary" type="submit" disabled={!selected || !problemStage.trim()}>采用问题与阶段，搜索技术</button>}
     </fieldset>
+    <LocalRetrievalDetails receipt={artifact.local_retrieval} />
+    {artifact.corpus_screening && <details className="rf-source" open>
+      <summary>语料筛选与覆盖（{artifact.corpus_screening.papers.length} 篇）</summary>
+      {artifact.corpus_screening.coverage_gap.missing && <p>覆盖缺口：{artifact.corpus_screening.coverage_gap.missing}</p>}
+      {artifact.corpus_screening.coverage_gap.query && <p>建议补查：{artifact.corpus_screening.coverage_gap.query}</p>}
+      <div className="rf-table-scroll" tabIndex={0}><table>
+        <thead><tr><th>论文</th><th>筛选与理由</th><th>阅读覆盖</th><th>发表核验</th><th>仓库线索</th></tr></thead>
+        <tbody>{artifact.corpus_screening.papers.map((paper) => <tr key={paper.source_id}>
+          <td>{paper.title}</td>
+          <td>{({ include: "纳入", exclude: "排除", undecided: "待核查" })[paper.decision]} · {paper.reason}</td>
+          <td>{({ full: "全文", partial: "部分正文", omitted: "未纳入阅读预算", unavailable: "无可用正文" })[paper.reading]}
+            {paper.pages.length > 0 && <small>页 {paper.pages.join("、")}</small>}</td>
+          <td>{paper.publication.status === "verified_ccf_a" ? "CCF-A 已核验" : "未核验为 CCF-A"}
+            <small>{paper.publication.venue ?? paper.publication.status}</small></td>
+          <td>{paper.repositories.length ? paper.repositories.map((repo) => <a key={repo.url} href={repo.url} target="_blank" rel="noreferrer">{repo.url}</a>) : "未发现"}</td>
+        </tr>)}</tbody>
+      </table></div>
+      <p className="rf-muted">仓库链接来自已读正文，实际可访问性和代码对应关系仍需核对。</p>
+    </details>}
     <SourcePool title="领域来源" pool={artifact.frame.source_pools?.problem} />
     {!!artifact.publications?.length && <details className="rf-source">
       <summary>发表来源核对（{artifact.publications.filter((paper) => paper.status === "verified_ccf_a").length} 篇已核验 A 类）</summary>
@@ -110,14 +141,25 @@ export function PlanStep({ artifact, session, disabled, act }: { artifact: Stage
       {artifact.retrieval_trace.query && <p>补查：{artifact.retrieval_trace.query}</p>}
       {artifact.retrieval_trace.gap && <p>补查原因：{artifact.retrieval_trace.gap}</p>}
     </details>}
+    <LocalRetrievalDetails receipt={artifact.local_retrieval} />
     {!!artifact.stage_index?.length && <details className="rf-source">
       <summary>阶段技术索引（{artifact.stage_index.length}）</summary>
       <ul>{artifact.stage_index.map((technique) => <li key={technique.id}>
         <b>{technique.name}</b>{technique.source_domain && <small>{technique.source_domain}</small>}<p>{technique.mechanism}</p>
         <small>输入 {technique.input} · 输出 {technique.output}</small>
+        {technique.prerequisites && <p>适配前提：{technique.prerequisites}</p>}
+        {technique.change_point && <p>改动点：{technique.change_point}</p>}
+        {technique.required_data && <p>所需数据：{technique.required_data}</p>}
+        {technique.minimum_validation && <p>最低验证：{technique.minimum_validation}</p>}
         <small>{technique.evidence_refs.join(" · ")}</small>
       </li>)}</ul>
     </details>}
+    {artifact.baseline_repository_clues && <section aria-label="基线仓库">
+      <h3>基线仓库</h3>
+      {artifact.baseline_local_path ? <p>已提供本地路径：{artifact.baseline_local_path}</p> :
+        <p className="rf-muted">{artifact.baseline_repository_clues.length ? "已找到所选问题的仓库链接线索，仍需核对权限和代码对应关系。" : "所选问题目前没有可核对的基线仓库线索，方法准备时需补充。"}</p>}
+      {!!artifact.baseline_repository_clues.length && <RepositorySources title="所选问题的仓库线索" repositories={artifact.baseline_repository_clues} />}
+    </section>}
     <fieldset disabled={disabled} className="rf-fields"><legend>选择改进方案</legend>
       {artifact.technical_combinations?.map((proposal) => <label className={`rf-choice${proposalId === proposal.proposal_id ? " is-selected" : ""}`} key={proposal.proposal_id}>
         <input type="radio" name="research-proposal" required checked={proposalId === proposal.proposal_id} onChange={() => setProposalId(proposal.proposal_id)} />

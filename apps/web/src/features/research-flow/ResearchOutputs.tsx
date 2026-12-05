@@ -130,17 +130,30 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
       </ol>}
     </section>)}</article>
     <h3 id="rf-paper-tables" tabIndex={-1}>{filled ? "实验结果表" : "表格与结果槽位"}</h3>
+    {paper.experiment_settings && <section aria-label="实验设定">
+      <h4>实验设定</h4>
+      <p>随机种子 {paper.experiment_settings.seeds.join("、")} · 运行预算 {paper.experiment_settings.budget_seconds} 秒</p>
+      <div className="rf-table-scroll" tabIndex={0}>
+        <table><thead><tr><th>RQ</th><th>方法</th><th>数据集</th><th>条件 / 切分</th><th>指标</th></tr></thead>
+          <tbody>{paper.experiment_settings.rq_designs.map((design) => <tr key={design.rq_id}>
+            <td>{design.rq_id}</td><td>{design.methods.join("、")}</td><td>{design.datasets.join("、")}</td>
+            <td>{design.conditions.join("、")} / {design.splits.join("、")}</td>
+            <td>{design.metrics.map((metric) => `${metric.id} (${metric.unit})`).join("、")}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </section>}
     {paper.tables?.map((table, index) => {
       const rq = typeof table.rq_id === "string" ? table.rq_id : "";
       const detail = paper.rq_details?.[rq];
       return <details key={index}><summary>{detail ? rq + " " + detail.question : display(table.table_id ?? table.title ?? `表 ${index + 1}`)}</summary>
         {detail && <p>{detail.rationale}</p>}
-        <pre>{display(table.markdown ?? table)}</pre>
+        <pre>{display(table.markdown ?? table).replace(/ <!-- [^\n]+? -->/g, "")}</pre>
         {paper.result_notes?.[rq] && <p>{paper.result_notes[rq]}</p>}
       </details>;
     })}
     <div className="rf-table-scroll" tabIndex={0} aria-label={filled ? "真实回填结果表" : "登记结果槽位表"}><table><thead><tr><th>RQ / 槽位</th><th>方法 / 数据集</th><th>条件</th><th>指标 / 单位</th><th>结果</th></tr></thead><tbody>
-      {paper.slots?.map((slot) => <tr key={slot.slot_id}><td>{display(slot.rq_id)}<small>{slot.slot_id}</small></td><td>{display(slot.method)} / {display(slot.dataset)}</td><td>{display(slot.condition)}</td><td>{slot.metric} / {display(slot.unit)}</td><td><code>{display(slot.display ?? slot.token)}</code></td></tr>)}
+      {paper.slots?.map((slot) => <tr key={slot.slot_id}><td>{display(slot.rq_id)}<small>{slot.slot_id}</small></td><td>{display(slot.method)} / {display(slot.dataset)}</td><td>{display(slot.condition)}</td><td>{slot.metric} / {display(slot.unit)}</td><td><code>{display(slot.display ?? "xxx")}</code></td></tr>)}
     </tbody></table></div>
     {paper.figures?.map((figure) => <figure key={figure.figure_id}>
       {figure.svg ? <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(figure.svg)}`} alt={figure.caption || figure.figure_id} /> : <div className="rf-figure-placeholder">结果图槽位 · 等待绑定数据</div>}

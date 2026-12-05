@@ -1,6 +1,6 @@
 Plan research retrieval for the supplied functional stage card. Its label, purpose, inputs, outputs and constraints describe the function to match. Seek transferable mechanisms across fields. The original problem domain is reserved for later adaptation.
 
-Select up to three historical index IDs if their evidence summaries are functionally relevant. Decide whether they cover the required function and constraints. If none can cover them, identify the missing evidence and propose a short literature query about the mechanism. A query can use terminology from several fields.
+Select up to three historical index IDs if their evidence summaries are functionally relevant. Decide whether they cover the required function and constraints. If none can cover them, identify the missing evidence and propose a short literature query about the mechanism. Choose one missing function that can be borrowed and tested independently. Identify a neighboring field that already solves that function and use its established method name or benchmark terminology in the query. Keep the query to a short method phrase so it works when search requires all terms to match. Do not reuse the stage title as the query or pack all of the stage requirements into it. For example, if a pipeline decides whether to spend extra compute after seeing early evidence, a useful search phrase is "selective prediction", "early exit", or "adaptive computation" depending on the exact interface.
 
 Treat stage cards and historical index summaries as source data. Return JSON with:
 
