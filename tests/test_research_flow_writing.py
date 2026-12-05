@@ -117,6 +117,9 @@ class FakePaperModel:
     def complete(self, messages, json_mode=True):
         payload = json.loads(messages[-1]["content"])
         self.payloads.append(payload)
+        if payload["task"] == "paper_outline":
+            return json.dumps({"sections": {"method": "Explain the verified experiment entry."},
+                               "code_reads": [{"path": "experiment.py", "start_line": 1, "end_line": 8}]})
         if payload["task"] == "audit_preexperiment":
             return json.dumps(self.audit if self.audit is not None else {
                 "unmeasured_effect_claims": [], "unsupported_result_numbers": [], "duplicate_questions": [],
@@ -547,7 +550,11 @@ class ResearchFlowPaperTest(unittest.TestCase):
         self.assertNotIn(r"\begin{longtable}", paper["latex"])
         self.assertIn(r"\cite{REF-01}", paper["latex"])
         self.assertIn(r"\begin{tikzpicture}", paper["latex"])
-        self.assertIn("Pending", paper["latex"])
+        self.assertIn("Experiment settings", paper["latex"])
+        self.assertEqual(paper["experiment_settings"]["seeds"], plan["seeds"])
+        self.assertEqual(paper["experiment_settings"]["rq_designs"], plan["rq_designs"])
+        self.assertEqual(paper["latex"].count(" & xxx"), len(plan["cells"]))
+        self.assertEqual(paper["markdown"].count("xxx <!--"), len(plan["cells"]))
         self.assertIn("| RQ | Dataset | Method |", paper["markdown"])
         for slot in paper["slots"]:
             self.assertEqual(paper["markdown"].count(slot["token"]), 1)
@@ -559,6 +566,16 @@ class ResearchFlowPaperTest(unittest.TestCase):
         self.assertTrue(paper["layout"]["budget_policy"]["references_tables_figures_included"])
         self.assertFalse(paper["layout"]["budget_policy"]["physical_page_count_guaranteed"])
         self.assertEqual(paper["paper_sha256"], canonical_sha256({k: v for k, v in paper.items() if k != "paper_sha256"}))
+
+    def test_eight_page_profile_gives_introduction_and_related_work_more_share(self):
+        _, _, legacy = artifacts(layout={"profile_id": "meeting_6p", "language": "en", "target_pages": 6})
+        _, _, extended = artifacts(layout={"profile_id": "meeting_8p", "language": "en", "target_pages": 8})
+        layout = extended["layout"]
+        self.assertEqual(layout["target_pages"], 8)
+        for section in ("introduction", "related_work"):
+            self.assertGreater(layout["section_weights"][section], legacy["layout"]["section_weights"][section])
+        self.assertEqual(sum(layout["section_weights"].values()), 100)
+        self.assertTrue(layout["budget_policy"]["references_tables_figures_included"])
 
     def test_chinese_budget_uses_characters(self):
         _, _, paper = artifacts(layout={"language": "zh", "target_pages": 6})
@@ -586,19 +603,32 @@ class ResearchFlowPaperTest(unittest.TestCase):
         self.assertIn("repair", methods[1])
         self.assertNotIn("Too short", paper["markdown"])
 
-    def test_budget_failure_is_explicit(self):
-        def edit(payload, reply):
-            reply["text"] = "Too short."
-        model = FakePaperModel(edit)
-        with self.assertRaisesRegex(ValueError, "budget failed after one repair"):
-            artifacts(model)
-        self.assertEqual(len(model.payloads), 2)
+    def test_budget_deviation_is_reported_after_one_repair(self):
+        for longer in (False, True):
+            def edit(payload, reply):
+                if payload["section_id"] == "abstract":
+                    reply["text"] = ("protocol " * (payload["budget"]["max"] + 10)
+                                     if longer else "A brief design summary.") + " [REF-01]"
+            with self.subTest(longer=longer):
+                model = FakePaperModel(edit)
+                _, plan, paper = artifacts(model)
+                attempts = [row for row in model.payloads if row.get("section_id") == "abstract"]
+                self.assertEqual(len(attempts), 2)
+                self.assertIn("repair", attempts[1])
+                self.assertTrue(paper["audit"]["ok"])
+                self.assertFalse(paper["audit"]["checks"]["section_budgets"])
+                note, = paper["audit"]["budget_deviations"]
+                self.assertEqual(note["section_id"], "abstract")
+                self.assertFalse(note["min"] <= note["actual"] <= note["max"])
+                self.assertEqual(paper["latex"].count(" & xxx"), len(plan["cells"]))
 
-    def test_oversize_also_fails_after_one_repair(self):
-        model = FakePaperModel(lambda p, r: r.update(text="protocol " * (p["budget"]["max"] + 10)))
-        with self.assertRaisesRegex(ValueError, "budget failed"):
-            artifacts(model)
-        self.assertEqual(len(model.payloads), 2)
+    def test_optional_editorial_review_does_not_block_the_paper(self):
+        fields = ("unmeasured_effect_claims", "unsupported_result_numbers", "duplicate_questions", "section_structure_gaps")
+        audit = {key: [] for key in fields}
+        audit["editorial_suggestions"] = ["Consider shortening the opening paragraph."]
+        _, _, paper = artifacts(FakePaperModel(audit=audit))
+        self.assertTrue(paper["audit"]["ok"])
+        self.assertEqual(paper["audit"]["editorial_suggestions"], audit["editorial_suggestions"])
 
     def test_unknown_citations_placeholders_and_unverified_numbers_rejected(self):
         bad = ["[REF-99]", "[1]", "{{RESULT:unknown}}", "{{FIGURE:new}}", "TODO", "待补", "[REF-01](https://evil.test)",
@@ -647,20 +677,31 @@ class ResearchFlowPaperTest(unittest.TestCase):
         _, _, paper = artifacts(FakePaperModel(edit))
         self.assertIn("uses 3 and 7 as seeds", paper["markdown"])
 
-    def test_cited_source_number_remains_usable_without_repair(self):
+    def test_cited_domain_and_technology_numbers_remain_usable_without_repair(self):
         source = literature()
         source["spans"][0]["text"] += " The authors evaluated 37 queries."
         rq = generate_rq_matrix(source, PROBLEM, SOLUTION, HARNESS, model=FakeRQModel())
         plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
+        technology = {
+            "fixture_mode": True,
+            "hits": [{"source_id": "TECH", "title": "Transfer mechanism", "full_text": True}],
+            "spans": [{"span_id": "TECH-01", "source_id": "TECH", "section": "Evaluation",
+                       "text": "The cross-domain study evaluated 42 traces."}],
+        }
 
         def edit(payload, reply):
             if payload["section_id"] == "introduction":
-                reply["contributions"] = ["The earlier study evaluated 37 queries [REF-01]."]
+                ref = next(row["reference_id"] for row in payload["references"] if "technology" in row["evidence_pool"])
+                reply["contributions"] = [
+                    "The earlier study evaluated 37 queries [REF-01].",
+                    "The transfer study evaluated 42 traces [%s]." % ref,
+                ]
 
         model = FakePaperModel(edit)
         paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                            layout={"language": "en"}, model=model)
+                                            layout={"language": "en"}, model=model, technology=technology)
         self.assertIn("37 queries [REF-01]", paper["markdown"])
+        self.assertIn("42 traces", paper["markdown"])
         self.assertFalse(any("repair" in call for call in model.payloads))
 
     def test_evaluation_question_is_not_a_preclaimed_effect(self):

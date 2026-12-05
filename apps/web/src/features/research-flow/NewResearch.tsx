@@ -13,7 +13,8 @@ export function NewResearch({ capabilities, busy, onCreate }: {
   const [source, setSource] = useState<FlowSource | "">(initialSource);
   const [technologySource, setTechnologySource] = useState<FlowSource | "">(initialSource);
   const [network, setNetwork] = useState(false);
-  const [maxSources, setMaxSources] = useState(8);
+  const [maxSources, setMaxSources] = useState(16);
+  const [technologyMaxSources, setTechnologyMaxSources] = useState(12);
   const [observations, setObservations] = useState("");
   const [repository, setRepository] = useState("");
   const [readingRepository, setReadingRepository] = useState("");
@@ -41,7 +42,7 @@ export function NewResearch({ capabilities, busy, onCreate }: {
     <form onSubmit={(event) => { event.preventDefault(); if (canStart && source && technologySource) onCreate({
       domain: domain.trim(), source, technology_source: technologySource, allow_network: needsNetwork && network,
       ...(source === "arxiv" && network ? { allow_publication_lookup: true } : {}),
-      max_sources: maxSources, ...(observations.trim() ? { observations: observations.trim() } : {}),
+      max_sources: maxSources, technology_max_sources: technologyMaxSources, ...(observations.trim() ? { observations: observations.trim() } : {}),
       ...(repository.trim() ? { repository_url: repository.trim() } : {}),
       ...(readingRepository.trim() ? { reading_repository_path: readingRepository.trim() } : {}),
       ...(reason.trim() ? { human_reason: reason.trim() } : {})
@@ -61,7 +62,11 @@ export function NewResearch({ capabilities, busy, onCreate }: {
           <label>已知 baseline 仓库 URL<input type="url" value={repository} onChange={(event) => setRepository(event.target.value)} /></label>
           <label>本地原论文仓库（可选）<input value={readingRepository} maxLength={500} onChange={(event) => setReadingRepository(event.target.value)} />
             <small>填写后，M1 使用的模型会根据论文只读核对相关代码文件。</small></label>
-          <label>最多全文来源<input type="number" min={1} max={12} required value={maxSources} onChange={(event) => setMaxSources(Number(event.target.value))} /></label>
+          <div className="rf-columns">
+            <label>第一步 · 领域全文上限<input type="number" min={1} max={50} required value={maxSources} onChange={(event) => setMaxSources(Number(event.target.value))} /></label>
+            <label>第二步 · 跨域新增全文上限<input type="number" min={1} max={50} required value={technologyMaxSources} onChange={(event) => setTechnologyMaxSources(Number(event.target.value))} /></label>
+          </div>
+          <p className="rf-muted">实际阅读数取决于可获得的全文和模型上下文。第二步也可复用已有技术索引。</p>
           <label>本次领域确认理由<textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="写明为何选择该领域；写入 H0 产品确认记录" /></label>
         </div></details>
         <div className="rf-actions"><button className="rf-primary" type="submit" disabled={!canStart}>{busy ? "正在提交…" : "确认领域，开始研究"}</button><span className="rf-muted">领域提交即首次研究确认</span></div>

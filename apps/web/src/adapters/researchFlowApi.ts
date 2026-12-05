@@ -12,6 +12,7 @@ interface ProblemExcerpt {
 }
 interface StageTechnique {
   id: string; name: string; input: string; output: string; mechanism: string; evidence_refs: string[]; source_domain?: string;
+  prerequisites?: string; change_point?: string; required_data?: string; minimum_validation?: string;
 }
 export interface SolutionStageCard {
   label: string; purpose: string; inputs: string[]; outputs: string[]; constraints: string[];
@@ -58,6 +59,18 @@ export interface PlanConfiguration {
 export interface WorkingPaper {
   phase: string; status: string;
   sections: Array<{ id: string; title: string; text: string; word_count: number; budget_min: number; budget_max: number }>;
+  writing_inputs?: {
+    outline: Record<string, string>; technology_reference_ids: string[]; warnings: string[];
+    code_excerpts: Array<{ path: string; start_line: number; end_line: number; sha256: string }>;
+    method_facts: { code_sha256: string; validation_mode: string; data_notes?: string };
+  };
+  experiment_settings?: {
+    seeds: number[]; budget_seconds: number;
+    rq_designs: Array<{
+      rq_id: string; methods: string[]; datasets: string[]; conditions: string[];
+      splits: string[]; metrics: Array<{ id: string; unit: string }>;
+    }>;
+  };
   tables: Array<Record<string, unknown>>;
   slots: Array<{ slot_id: string; token: string; metric: string; [key: string]: unknown }>;
   figures: Array<{ figure_id: string; kind: string; svg?: string; caption: string }>;
@@ -67,11 +80,19 @@ export interface WorkingPaper {
   comparison_rows?: Array<{ reference_id: string; approach: string; gap: string }>;
   result_notes?: Record<string, string>;
   rq_details?: Record<string, { question: string; rationale: string }>;
-  audit: { ok: boolean; checks: unknown };
+  audit: {
+    ok: boolean; checks: unknown; editorial_suggestions?: string[];
+    budget_deviations?: Array<{ section_id: string; actual: number; min: number; max: number }>;
+  };
   paper_sha256: string; submission_ready: false;
   bindings?: unknown;
   references?: Array<{ reference_id: string; title: string; paper_id: string }>;
   [key: string]: unknown;
+}
+interface LocalRetrieval {
+  corpus_path: string; candidate_count: number; downloaded_count: number;
+  routes: Array<{ query_id: string; query?: string; search_query: string; purpose?: string; hits?: number;
+    status?: string; downloaded: number }>;
 }
 export interface StageArtifacts {
   problem: { frame: Omit<ResearchFrame, "problem_space"> & { problem_evidence?: ProblemExcerpt[];
@@ -79,12 +100,21 @@ export interface StageArtifacts {
       reading_coverage?: { omitted_refs: string[]; incomplete_refs?: string[]; rejected_problem_citations?: number } };
     literature_summary: { source_count: number; span_count: number }; repositories: RepositoryReference[];
     publications?: Array<{ status: string; title: string; venue?: string; doi?: string }>;
+    local_retrieval?: LocalRetrieval | null;
+    corpus_screening?: {
+      papers: Array<{ source_id: string; title: string; decision: "include" | "exclude" | "undecided";
+        reason: string; reading: "full" | "partial" | "omitted" | "unavailable"; characters: number; pages: number[];
+        publication: { status: string; venue?: string }; repositories: RepositoryReference[] }>;
+      coverage_gap: { missing: string; query: string };
+    };
     repository_reading?: { status: string; files: Array<{ path: string; start_line?: number; end_line?: number }>;
       matches: Array<{ path: string; line: number; detail: string; paper_ref: string }>;
       omitted_paths?: string[]; file_list_limited?: boolean; budget_reached?: boolean;
       read_trace?: Array<{ op: string; ref?: string }> } };
   radar: SolutionSpaceResult & { repositories?: RepositoryReference[]; stage_index?: StageTechnique[];
+    local_retrieval?: LocalRetrieval | null;
     stage_card?: SolutionStageCard;
+    baseline_repository_clues?: RepositoryReference[]; baseline_local_path?: string;
     retrieval_trace?: { reused: Array<{ run_id: string; sha256: string }>; supplement: FlowSource | null; query: string; gap: string } };
   method: { execution_plan?: ExecutionPlan; receipt?: Record<string, unknown> };
   experiment: { matrix: { dimensions: RQDimension[]; [key: string]: unknown }; plan_config: PlanConfiguration };
@@ -107,7 +137,7 @@ export interface ResearchSession {
   schema_version: "research-session-0.1";
   session_id: string; domain: string; revision: number; status: string;
   current_stage: StageId; updated_at: string; stages: FlowStage[];
-  config: { source: FlowSource; technology_source: FlowSource; allow_network: boolean; max_sources: number;
+  config: { source: FlowSource; technology_source: FlowSource; allow_network: boolean; max_sources: number; technology_max_sources?: number;
     repository_url?: string; repository_path?: string; execution?: ExecutionConfiguration };
   decisions: Record<string, unknown>; artifacts: FlowArtifact[]; warnings: string[];
   pending_host_model?: unknown; pending_turn?: unknown; next_action?: unknown; interrupted?: boolean;
@@ -120,7 +150,7 @@ export interface FlowIndex {
 }
 export interface CreateFlow {
   domain: string; source: FlowSource; technology_source: FlowSource; allow_network: boolean;
-  max_sources: number; observations?: string; repository_url?: string; reading_repository_path?: string;
+  max_sources?: number; technology_max_sources?: number; observations?: string; repository_url?: string; reading_repository_path?: string;
   human_reason?: string; allow_publication_lookup?: boolean;
 }
 export type FlowAction = "select_problem" | "select_plan" | "ingest_execution" | "confirm_rqs" | "confirm_paper" | "retry" | "revise";

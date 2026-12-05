@@ -427,14 +427,14 @@ def gateway_problem_proposer(
 
 
 def solution_proposer_from_model(
-    model, strict: bool = False
+    model, strict: bool = False, *, guidance: str = ""
 ) -> Callable[[Dict[str, Any]], Optional[List[Dict[str, Any]]]]:
     """Wrap a ModelPort-like object as a solution-space combination proposer."""
 
     def propose(payload: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
         from ..models import ModelRequiredError
 
-        data = _complete_json(model, SOLUTION_SYSTEM, payload, strict=strict)
+        data = _complete_json(model, SOLUTION_SYSTEM + ("\n\n" + guidance if guidance else ""), payload, strict=strict)
         if data is None:
             return None
         combinations = data.get("combinations")

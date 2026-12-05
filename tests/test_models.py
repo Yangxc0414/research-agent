@@ -253,6 +253,20 @@ class ModelGatewayTest(unittest.TestCase):
         self.gateway.complete("p1", [{"role": "user", "content": "hi"}])
         self.assertEqual(_Handler.calls[-1]["body"]["thinking"], {"type": "disabled"})
 
+    def test_deepseek_json_mode_includes_explicit_instruction(self):
+        provider = ProviderConfig(
+            provider_id="test", kind="openai_compatible", label="DeepSeek",
+            base_url="https://api.deepseek.com",
+        )
+        profile = ModelProfile(profile_id="p1", provider_id="test", model="deepseek-flash")
+        messages = [{"role": "user", "content": "Return an object with a query field."}]
+        body, _, _ = self.gateway._build_body(profile, provider, messages, None, True)
+        self.assertEqual(body["messages"][0], {"role": "system", "content": "Return a JSON object."})
+        self.assertEqual(body["messages"][1:], messages)
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        plain, _, _ = self.gateway._build_body(profile, provider, messages, None, False)
+        self.assertEqual(plain["messages"], messages)
+
     def test_profile_declares_context_and_thinking_limits(self):
         self._provider("openai")
         with self.assertRaises(ModelConfigError):

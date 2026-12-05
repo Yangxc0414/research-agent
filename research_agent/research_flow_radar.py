@@ -56,7 +56,8 @@ def plan_search(model, stage_card, indexes):
 def make_index(literature, components, spans, fixture, repositories):
     cited_sources = {row["source_id"] for row in spans}
     return {"schema_version": "research-flow-technology-index-0.1", "fixture_mode": fixture,
-            "components": [{key: item[key] for key in ("name", "input", "output", "mechanism", "source_domain")}
+            "components": [{key: item[key] for key in ("name", "input", "output", "mechanism", "source_domain",
+                                                           "prerequisites", "change_point", "required_data", "minimum_validation")}
                            for item in components],
             "repositories": repositories,
             "literature": {"fixture_mode": fixture, "spans": spans,

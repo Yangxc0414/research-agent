@@ -226,6 +226,9 @@ class ModelGateway:
         if json_mode:
             if provider.kind == "anthropic":
                 return body, applied, False
+            if urllib.parse.urlsplit(provider.base_url).hostname == "api.deepseek.com":
+                # DeepSeek requires a JSON instruction alongside response_format.
+                body["messages"].insert(0, {"role": "system", "content": "Return a JSON object."})
             body["response_format"] = {"type": "json_object"}
             return body, applied, True
         body.pop("response_format", None)

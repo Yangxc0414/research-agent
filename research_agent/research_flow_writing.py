@@ -74,6 +74,10 @@ def _paper_policy():
     return json.loads((_PAPER_POLICY_ROOT / "paper-writing.json").read_text(encoding="utf-8"))
 
 
+def default_paper_layout():
+    return _paper_policy()["default_layout"]
+
+
 def _text(value: Any, name: str, limit: int = 500) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise ValueError("%s must be nonempty text (max %d)" % (name, limit))
@@ -607,10 +611,11 @@ def _layout(layout, references, plan, component_count, *, policy=None):
     layout = copy.deepcopy(layout or {})
     policy = _paper_policy() if policy is None else policy
     budget_policy = policy["budget"]
-    language = layout.get("language", "zh")
+    defaults = policy.get("default_layout", {})
+    language = layout.get("language", defaults.get("language", "zh"))
     if language not in ("zh", "en"):
         raise ValueError("layout language must be zh or en")
-    pages = _integer(layout.get("target_pages", 6), "target_pages", 30)
+    pages = _integer(layout.get("target_pages", defaults.get("target_pages", 8)), "target_pages", 30)
     if pages < 3:
         raise ValueError("a full seven-section paper needs at least 3 target pages")
     per_page = _integer(budget_policy["units_per_page"][language], "units_per_page", 30000)
@@ -628,7 +633,9 @@ def _layout(layout, references, plan, component_count, *, policy=None):
     supplied = layout.get("section_budgets", {})
     if not isinstance(supplied, dict) or set(supplied) - set(SECTIONS):
         raise ValueError("unknown section budget")
-    profile_id = str(layout.get("profile_id") or "").strip()
+    profile_id = str(layout.get("profile_id") or (
+        defaults.get("profile_id", "") if "target_pages" not in layout else ""
+    )).strip()
     profiles = policy["layout_profiles"]
     profile = profiles.get(profile_id, profiles["default"])
     weights = profile["weights"]
@@ -655,7 +662,7 @@ def _layout(layout, references, plan, component_count, *, policy=None):
         raise ValueError("primary sections must occupy the majority of the body")
     return {"language": language, "target_pages": pages, "section_budgets": budgets,
             "profile_id": profile_id or "default",
-            "profile_note": profile.get("note", ""),
+            "profile_note": profile.get("note", ""), "section_weights": dict(weights),
             "budget_policy": {"unit": "han_characters_plus_latin_words" if language == "zh" else "words",
                               "units_per_page": per_page, "total_capacity": capacity, "body_capacity": available,
                               "reserved_units": reserved, "references_tables_figures_included": True,
@@ -671,7 +678,7 @@ def _md(value):
     return escape(str(value), quote=False).replace("|", "\\|").replace("\n", " ").replace("[", "\\[").replace("]", "\\]")
 
 
-def _tables(plan, slots):
+def _tables(plan, slots, *, visible_placeholders=False):
     tables = []
     by_cell = {slot["cell_id"]: slot for slot in slots}
     planned_cells = _cells(plan["rq_designs"])
@@ -681,7 +688,8 @@ def _tables(plan, slots):
                  "| --- | --- | --- | --- | --- | --- | --- | --- |"]
         for cell in cells:
             slot = by_cell[cell["cell_id"]]
-            value = slot.get("display", slot["token"])
+            pending = "xxx <!-- " + slot["token"] + " -->" if visible_placeholders else slot["token"]
+            value = slot.get("display", pending)
             lines.append("| " + " | ".join([_md(cell[key]) for key in ("rq_id", "dataset", "method", "condition", "split_id", "metric", "unit")] + [value]) + " |")
         tables.append({"table_id": "TABLE-" + rq, "rq_id": rq, "cell_ids": [c["cell_id"] for c in cells],
                        "markdown": "\n".join(lines)})
@@ -812,6 +820,20 @@ def _render(paper):
                 if figure["kind"] == "schematic":
                     lines.extend([figure["svg"], "", _md(figure["caption"]), ""])
         if section["id"] == "experiments":
+            settings = paper.get("experiment_settings")
+            if settings:
+                lines.extend([
+                    "### " + ("实验设定" if paper["layout"]["language"] == "zh" else "Experiment settings"), "",
+                    "Seeds: %s. Budget: %d s." % (", ".join(map(str, settings["seeds"])), settings["budget_seconds"]), "",
+                    "| RQ | Methods | Datasets | Conditions / splits | Metrics |",
+                    "| --- | --- | --- | --- | --- |",
+                ])
+                for design in settings["rq_designs"]:
+                    cells = [design["rq_id"], ", ".join(design["methods"]), ", ".join(design["datasets"]),
+                             ", ".join(design["conditions"]) + " / " + ", ".join(design["splits"]),
+                             ", ".join(metric["id"] + " (" + metric["unit"] + ")" for metric in design["metrics"])]
+                    lines.append("| " + " | ".join(map(_md, cells)) + " |")
+                lines.append("")
             rq_details = paper.get("rq_details", {})
             for table in paper["tables"]:
                 rq_id = table["rq_id"]
@@ -839,7 +861,8 @@ def _check_tokens(markdown, slots):
         raise ValueError("unknown, missing or duplicate result slot token")
 
 
-def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *, layout=None, model=None) -> dict:
+def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *,
+                                 layout=None, model=None, technology=None, method_facts=None, read_code=None) -> dict:
     matrix_hash = _check_hash(matrix, "matrix_sha256")
     plan_hash = _validate_plan(experiment_plan)
     if experiment_plan["matrix_sha256"] != matrix_hash:
@@ -850,9 +873,28 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     for key, value in (("problem", problem), ("solution", solution)):
         if matrix.get("input_sha256", {}).get(key) != canonical_sha256(value):
             raise ValueError("%s changed after RQ generation" % key)
-    references = [{"reference_id": "REF-%02d" % (index + 1), "paper_id": row["paper_id"],
-                   "title": row["title"], "evidence_refs": row["evidence_refs"]}
-                  for index, row in enumerate(p for p in matrix["papers"] if p["evidence_refs"])]
+    papers = {row["paper_id"]: dict(row, evidence_pool=["domain"])
+              for row in matrix["papers"] if row["evidence_refs"]}
+    contexts = copy.deepcopy(matrix["contexts"])
+    if technology and technology.get("hits") and technology.get("spans"):
+        technical_papers, technical_contexts, _, _, fixture = _paper_contexts(technology)
+        if fixture != bool(matrix["fixture_mode"]):
+            raise ValueError("technology evidence and RQ matrix have different fixture modes")
+        for row in technical_papers:
+            paper_id = row["paper_id"]
+            if not row["evidence_refs"]:
+                continue
+            if paper_id in papers:
+                papers[paper_id]["evidence_pool"].append("technology")
+                papers[paper_id]["evidence_refs"] = list(dict.fromkeys(
+                    papers[paper_id]["evidence_refs"] + row["evidence_refs"]))
+                contexts[paper_id].extend(technical_contexts[paper_id])
+            else:
+                papers[paper_id] = dict(row, evidence_pool=["technology"])
+                contexts[paper_id] = technical_contexts[paper_id]
+    references = [{"reference_id": "REF-%02d" % index, "paper_id": row["paper_id"],
+                   "title": row["title"], "evidence_refs": row["evidence_refs"], "evidence_pool": row["evidence_pool"]}
+                  for index, row in enumerate(papers.values(), 1)]
     schematic = _schematic(solution)
     policy = _paper_policy()
     section_requirements = policy["section_requirements"]
@@ -862,20 +904,52 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     template = load_working_latex_template(template_id)
     layout = _layout(layout, references, experiment_plan, len(solution["components"]), policy=policy)
     model = _port(model, "paper", "M5 full pre-experiment working paper")
+    outline_prompt = ""
+    outline, code_excerpts, writing_warnings = {}, [], []
+    if method_facts is not None:
+        if method_facts["code_sha256"] != experiment_plan.get("code_sha256"):
+            raise ValueError("method writing inputs belong to different experiment code")
+        outline_prompt = (_PAPER_POLICY_ROOT / "prompts/m5-outline.md").read_text(encoding="utf-8")
+        if read_code:
+            entry_reads = [{"path": path, "start_line": 1, "end_line": 60}
+                           for path in method_facts.get("entry_paths", [])[:2]]
+            code_excerpts, writing_warnings = read_code(entry_reads)
+        reply = _complete_json(model, outline_prompt, {
+            "entry_code": code_excerpts, "task": "paper_outline", "domain": domain, "problem": problem, "solution": solution,
+            "references": references, "technology_contexts": {row["reference_id"]: contexts[row["paper_id"]]
+                for row in references if "technology" in row["evidence_pool"]},
+            "method_facts": method_facts, "experiment_plan": experiment_plan, "layout": layout,
+            "section_requirements": section_requirements,
+        }, strict=True)
+        guidance = reply.get("sections")
+        requests = reply.get("code_reads", [])
+        if not isinstance(guidance, dict) or not isinstance(requests, list):
+            raise ValueError("writing outline needs section guidance and a code-read list")
+        outline = {section: guidance[section].strip() for section in SECTIONS
+                   if isinstance(guidance.get(section), str) and guidance[section].strip()}
+        if not outline:
+            raise ValueError("writing outline contains no usable section guidance")
+        if read_code and requests:
+            extra_excerpts, warnings = read_code(requests)
+            writing_warnings.extend(warnings)
+            code_excerpts.extend(row for row in extra_excerpts if row not in code_excerpts)
+        method_facts = {key: value for key, value in method_facts.items() if key != "files"}
     sections = []
-    contributions, comparisons = [], []
+    contributions, comparisons, budget_deviations = [], [], []
     for section in SECTIONS:
         budget = layout["section_budgets"][section]
         payload = {"task": "paper_section", "section_id": section, "budget": budget, "language": layout["language"],
                    "layout": layout, "domain": domain, "problem": problem, "solution": solution,
-                   "references": references, "contexts": matrix["contexts"], "input_coverage": matrix["input_coverage"],
+                   "references": references, "contexts": contexts, "input_coverage": matrix["input_coverage"],
                    "experiment_plan": experiment_plan, "previous_sections": sections,
+                   "outline": outline.get(section, ""), "method_facts": method_facts,
+                   "code_excerpts": code_excerpts if section in ("method", "experiments", "discussion") else [],
                    "section_requirements": section_requirements[section]}
         for attempt in range(2):
             reply = _complete_json(model, draft_prompt, payload, strict=True, max_attempts=1)
             try:
                 title, text, section_contributions, section_comparisons = _section_content(
-                    reply, section, references, experiment_plan, matrix["contexts"]
+                    reply, section, references, experiment_plan, contexts
                 )
             except _ProseNumberError as exc:
                 if attempt:
@@ -897,7 +971,9 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
             if budget["min"] <= count <= budget["max"]:
                 break
             if attempt:
-                raise ValueError("section %s budget failed after one repair: %d not in %d..%d" % (section, count, budget["min"], budget["max"]))
+                budget_deviations.append({"section_id": section, "actual": count,
+                                          "min": budget["min"], "max": budget["max"]})
+                break
             payload["repair"] = {"previous_text": text, "word_count": count, "required_budget": budget,
                                  "instruction": "Revise this section only; preserve evidence and do not add padding."}
         sections.append({"id": section, "title": title, "text": text, "word_count": count,
@@ -908,10 +984,14 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                               "section_requirements": section_requirements, "contributions": contributions,
                               "comparisons": comparisons, "rq_details": rq_details,
                               "questions": experiment_plan["questions"], "references": references,
-                              "contexts": matrix["contexts"], "experiment_plan": experiment_plan}, strict=True, max_attempts=1)
+                              "contexts": contexts, "experiment_plan": experiment_plan, "outline": outline,
+                              "method_facts": method_facts, "code_excerpts": code_excerpts}, strict=True, max_attempts=1)
     for field in ("unmeasured_effect_claims", "unsupported_result_numbers", "duplicate_questions", "section_structure_gaps"):
         if not isinstance(semantic.get(field), list) or semantic[field]:
             raise ValueError("pre-experiment semantic audit failed: %s" % field)
+    suggestions = semantic.get("editorial_suggestions", [])
+    if not isinstance(suggestions, list) or any(not isinstance(item, str) for item in suggestions):
+        raise ValueError("pre-experiment semantic audit failed: editorial_suggestions")
     slots = _slots(experiment_plan)
     figures = [schematic] + [{"figure_id": "FIG-RESULT-" + rq, "kind": "result_placeholder", "rq_id": rq,
                              "cell_ids": [c["cell_id"] for c in _cells(experiment_plan["rq_designs"]) if c["rq_id"] == rq],
@@ -924,19 +1004,31 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
               "title": _text(domain, "paper working title", 500), "contributions": contributions,
               "comparison_rows": comparisons, "rq_details": rq_details,
               "result_notes": {key: pending_note for key in ["abstract", "introduction", "conclusion"] + experiment_plan["rq_ids"]},
-              "sections": sections, "tables": _tables(experiment_plan, slots), "slots": slots, "figures": figures,
+              "experiment_settings": {key: copy.deepcopy(experiment_plan[key])
+                                      for key in ("rq_designs", "seeds", "budget_seconds")},
+              "sections": sections, "tables": _tables(experiment_plan, slots, visible_placeholders=True),
+              "slots": slots, "figures": figures,
               "references": references, "layout": layout,
-              "audit": {"ok": True, "checks": {"section_budgets": True, "registered_citations": True,
+              "audit": {"ok": True, "checks": {"section_budgets": not budget_deviations, "registered_citations": True,
                         "program_owned_slots": True, "no_prewritten_effects": True, "model_semantic_review": semantic},
+                        "budget_deviations": budget_deviations, "editorial_suggestions": suggestions,
                         "limitations": ["semantic review is model-assisted, not a proof of entailment", "page target is a content budget, not physical pagination"]},
               "experiment_plan_sha256": plan_hash, "fixture_mode": bool(matrix["fixture_mode"]),
               "submission_ready": False, "warnings": list(matrix["warnings"])}
     if experiment_plan.get("code_sha256"):
         result["code_sha256"] = experiment_plan["code_sha256"]
+    if method_facts is not None:
+        result["writing_inputs"] = {
+            "outline": outline, "method_facts": method_facts,
+            "code_excerpts": [{key: row[key] for key in ("path", "start_line", "end_line", "sha256")}
+                              for row in code_excerpts],
+            "technology_reference_ids": [row["reference_id"] for row in references if "technology" in row["evidence_pool"]],
+            "warnings": writing_warnings,
+        }
     result["markdown"] = _render(result)
     result["latex_template"] = template_id
     result["latex_template_source"] = template
-    result["writing_policy_sha256"] = canonical_sha256({"policy": policy, "draft": draft_prompt, "review": audit_prompt})
+    result["writing_policy_sha256"] = canonical_sha256({"policy": policy, "draft": draft_prompt, "review": audit_prompt, "outline": outline_prompt})
     result["latex"] = render_working_latex(result)
     _check_tokens(result["markdown"], result["slots"])
     return _seal(result, "paper_sha256")
@@ -1049,7 +1141,8 @@ def fill_working_draft(paper, experiment_plan, receipt) -> dict:
         if artifact.get("code_sha256") and artifact["code_sha256"] != receipt["code_sha256"]:
             raise ValueError("receipt code hash drift")
     expected_slots = _slots(experiment_plan)
-    if paper.get("slots") != expected_slots or paper.get("tables") != _tables(experiment_plan, expected_slots):
+    expected_tables = _tables(experiment_plan, expected_slots, visible_placeholders="experiment_settings" in paper)
+    if paper.get("slots") != expected_slots or paper.get("tables") != expected_tables:
         raise ValueError("paper slot/cell mapping drift")
     if paper.get("markdown") != _render(paper):
         raise ValueError("paper markdown diverges from registered sections/tables/figures")
