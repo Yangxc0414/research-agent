@@ -82,6 +82,14 @@ def _legibility_pass(scene: Dict[str, Any]) -> Dict[str, Any]:
     """
     safe = json.loads(json.dumps(scene, ensure_ascii=False))
     objects = safe.get("objects") or []
+    used_ids = {str(obj.get("id")) for obj in objects}
+    for obj in objects:
+        if obj.get("id") in ("fig-title", "fig-desc", "fig-provenance"):
+            candidate = "scene-" + obj["id"]
+            while candidate in used_ids:
+                candidate += "-2"
+            used_ids.add(candidate)
+            obj["id"] = candidate
     canvas_width = float(safe.get("width") or 0)
     floor = 12.0 if canvas_width >= 1200 else 11.0
     boxes = [

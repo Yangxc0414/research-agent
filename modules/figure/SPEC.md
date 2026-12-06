@@ -2,7 +2,7 @@
 id: figure
 name: 科研绘图
 stage: S6
-version: 0.5.1
+version: 0.6.1
 status: pilot
 owner: research-agent
 inputs:
@@ -12,12 +12,16 @@ inputs:
   - edges
   - evidence_refs
   - SceneFile
+  - MethodText
+  - ArtworkCatalog
 outputs:
   - FigureScene
   - SVG
   - FigureManifest
   - FigurePreview
   - RenderAudit
+  - EditablePPTX
+  - CompositionReview
 tools:
   - astradraw.render
   - astradraw.render_scene
@@ -46,6 +50,7 @@ invariants:
 - 输出：`FigureScene`（AstraDraw schema v1）、`SVG`、`FigureManifest`（scene/svg SHA-256、evidence_refs、schematic=true、audit）；
 - SVG 必须通过：XML 可解析、root svg、width/height/viewBox、唯一 ID、非空文本、无 script/foreignObject、无外部 href、role=img、title/desc；
 - 失败则拒绝输出，不用“生成了一张图”掩盖校验失败。
+- `figure compose`：输入 M1–M5 运行目录或方法文本，以及本地素材目录和 DSH 补丁；平台提取方法段、启动 DSH、接收 AstraDraw scene、渲染预览并独立审阅科学内容。最多修订两轮，保存 SVG/PNG/PPTX 与审阅状态；未通过审阅时不得标为 ready。
 - `figure table --data <csv/xlsx> --spec <figures JSON> --output-dir <dir>`：数据表直出图。
   输入是使用者提供的数据表与 `{"figures": [...]}` 规格（`x`/`y`/`series`/`agg`/`where`），
   输出每张图的 PNG+SVG 路径与 `data_sha256`/`spec_sha256`/`output_sha256`、`schematic=false`
@@ -61,6 +66,9 @@ invariants:
 - `build_result_figure`：从 RunCapsule 的逐 seed 指标生成 method vs baseline 数据柱状图；manifest 记录 `schematic=false`、运行/数据集/指标、SVG 与数据哈希、EA refs；使用同一 SVG 审计；
 - 示意图与数据结果图分开：本模块的 `build_result_figure` 只绑定 RunCapsule/EA；revision 模块从用户表格生成的数据图由其 metric/figure manifest 绑定，二者不得互相冒充；
 - `research_agent/figure_workflow.py`：列出 vendored scene 模板；加载项目内 `.scene.json` 或模板，调用同一 renderer + audit，写 SVG/PNG/audit/manifest；
+- 本地无 LibreOffice 时，`figure render` 用 PyMuPDF 将 SVG 栅格化为 PNG；
+- `research_agent/figure_dsh.py`：DSH + AstraDraw + 素材库的有界方法图编排；DSH 生成和修订 scene，平台渲染并决定收尾。
+- `figure compose` 在控制台简要打印 DSH 绘图/审阅的开始、步骤和结束；完整事件仍保存在对应 JSONL。
 - CLI `figure templates|render`；MCP `research_figure_templates|research_figure_render`；
 - 模板：`calm-method`、`calm-survey`、`survey-framework`、`tracerl-method`、`role-guided-search`、`self-forcing`、`framework-example`；它们只作版式/风格参考；
 - `scripts/refresh_demo_figures.py` 与 `scripts/refresh_astradraw_figures.py` 从同一 scene 重建演示图与配图预览，避免手改 SVG 后被重新生成覆盖。
@@ -68,11 +76,11 @@ invariants:
 
 ## Boundaries
 
-- 不支持任意插图/照片/外部素材；不嵌入外部图片；
-- 本轮支持场景渲染为 SVG/PNG；可编辑 PPTX 导出仍依赖上游 Node/presentations 环境，不在 MCP 中承诺；
+- 基础 scene 渲染入口不主动检索外部素材；`figure compose` 从用户指定的本地素材目录选择视觉参考，可在场景中使用对应图形，并随产物保存许可说明；
+- 基础 `figure render` 支持 SVG/PNG；`figure compose` 使用 python-pptx 生成可编辑 PPTX，MCP 渲染入口不承诺 PPTX；
 - vendored 模板只作本地视觉参考，不能把示例中的机制或数字当成本文结论；
 - 不把示意图当实验图；
-- 不自动判断审美；风格选择与最终视觉由人确认；
+- 基础 `figure render` 不判断审美；`figure compose` 由独立 DSH 审阅图像，未解决问题标为 `needs_review`；
 - 上游 AstraDraw 无根许可证，本地使用、不再分发。
 
 ## Minimal Change Workflow
@@ -85,6 +93,8 @@ invariants:
 
 ## Changelog
 
+- 2026-12-06 · v0.6.1 · `figure compose` 实时打印简要阶段进度，保留原有 JSONL 日志。
+- 2026-12-06 · v0.6.0 · status=pilot · 增加 DSH 方法图合成入口、独立审阅与有界修订；保留现有场景渲染和数据结果图路径。
 - 2026-11-25 · v0.5.1 · status=pilot · 示意图文字可读性：节点标签在框内居中、字号提升到 20；边标签与图例放大；渲染适配器统一执行字号下限与框内居中，保证 pipeline/figure_workflow/模板同一口径
 - 2026-11-24 · v0.5.0 · status=pilot · 方法执行上下文：FigureRequest.method_context 的 context_sha256 进入 figure provenance；示意图仍非结果图。
 - 2026-11-01 · v0.4.1 · status=pilot · 示意图渲染器缺失时降级而不是失败：vendored AstraDraw 是可选第三方依赖，此前 research_agent/vendor 缺失会让 adapters/astradraw_renderer.py 抛 FileNotFoundError，一路炸穿 modules/figure.py → pipeline.py → runtime/jobs.py，使整条 S5/S6 job 失败——一个 advisory 产物拥有了否决主链的权力。现在 figure 在无渲染器时仍产出 scene 与 manifest，svg 为空、audit.errors=astradraw_renderer_missing、manifest.renderer_available=false，pipeline 的状态改为 scene_only 并追加 warning（不再谎称 SVG ready）。tests.test_pipeline 新增一项钉住该降级路径。

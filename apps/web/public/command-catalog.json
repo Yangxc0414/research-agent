@@ -1,8 +1,8 @@
 {
   "schema_version": "workspace-0.1",
-  "generated_at": "2026-12-02T13:15:27+00:00",
-  "count": 257,
-  "curated": 57,
+  "generated_at": "2026-12-06T08:09:44+00:00",
+  "count": 259,
+  "curated": 59,
   "derived": 200,
   "commands": [
     {
@@ -299,6 +299,24 @@
       "label": "渲染 AstraDraw 方法示意图",
       "syntax": "python -m research_agent figure render --template framework-example --output-dir runtime_data/figure-demo --title \"...\"",
       "description": "从项目 scene 或 vendored AstraDraw 模板生成 SVG/PNG/audit/manifest；模板仅视觉先验，schematic=true。",
+      "safety": "local_write",
+      "curated": true
+    },
+    {
+      "id": "figure.compose",
+      "group": "科研技能",
+      "label": "DSH + AstraDraw 方法／框架图",
+      "syntax": "python -m research_agent figure compose --run <RUN-dir> --kind method --dsh-patch <dsh.patch.yml> --output-dir <new-dir>",
+      "description": "DSH 选用素材并设计场景；平台渲染 SVG/PNG/PPTX、审阅科学内容并限制修订轮次。",
+      "safety": "network_opt_in",
+      "curated": true
+    },
+    {
+      "id": "paper_tables.style",
+      "group": "科研技能",
+      "label": "实验表格排版",
+      "syntax": "python -m research_agent.paper_tables --run <run-dir> --design <table-design.json> --output <new-dir>",
+      "description": "保留实验计划单元格与待测状态，输出论文 LaTeX 和 SVG 表格。",
       "safety": "local_write",
       "curated": true
     },

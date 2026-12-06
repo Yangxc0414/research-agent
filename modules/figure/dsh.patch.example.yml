@@ -1,0 +1,27 @@
+# Copy this file outside the repository, then replace the two paths/URLs below.
+# The API key is configured in DSH's local credentials, not in this patch.
+- id: credentials
+  disabled: false
+
+- id: skill-filesystem
+  config:
+    customSkillDirs:
+      - C:/ABSOLUTE/PATH/research-agent/research_agent/vendor/astradraw
+
+- id: llm-deepseek
+  config:
+    baseURL: https://relay.example.invalid/v1
+    models:
+      - id: deepseek-v4.1-flash
+        name: DeepSeek-V4.1-Flash
+        contextWindow: 1048576
+        systemPromptUpdate: in-history
+        toolUpdate: addition-only
+        inputModalities:
+          - text
+          - image
+
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-v4.1-flash

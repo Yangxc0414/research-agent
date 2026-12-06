@@ -2207,6 +2207,17 @@ def _cmd_figure_table(args: argparse.Namespace) -> int:
 
 
 def _cmd_figure(args: argparse.Namespace) -> int:
+    if args.figure_command == "compose":
+        from .figure_dsh import compose
+        from .figure_workflow import FigureWorkflowError
+        try:
+            result = compose(args.method, args.output_dir, args.dsh_patch,
+                             catalog_path=args.catalog, timeout=args.timeout, kind=args.kind,
+                             run_path=args.run, paper_width_mm=args.paper_width_mm)
+        except (FigureWorkflowError, OSError, ValueError) as exc:
+            raise SystemExit(str(exc))
+        _print_json(result)
+        return 0
     from .figure_workflow import FigureWorkflowError, list_templates, render_scene, render_template
 
     try:
@@ -6412,6 +6423,18 @@ def build_parser() -> argparse.ArgumentParser:
     figure_sub = figure_parser.add_subparsers(dest="figure_command", required=True)
     figure_templates = figure_sub.add_parser("templates", help="list bundled AstraDraw scene templates")
     figure_templates.set_defaults(func=_cmd_figure)
+    figure_compose = figure_sub.add_parser("compose", help="compose a method figure with DSH and AstraDraw")
+    figure_compose_source = figure_compose.add_mutually_exclusive_group(required=True)
+    figure_compose_source.add_argument("--method", help="scientific method text file")
+    figure_compose_source.add_argument("--run", help="M1–M5 research run directory")
+    figure_compose.add_argument("--output-dir", required=True, help="new figure work directory")
+    figure_compose.add_argument("--dsh-patch", required=True, help="local DSH headless model/skill patch")
+    figure_compose.add_argument("--catalog", default="", help="local visual asset catalog.json")
+    figure_compose.add_argument("--kind", choices=("method", "framework"), default="method")
+    figure_compose.add_argument("--timeout", type=int, default=900, help="seconds per DSH task")
+    figure_compose.add_argument("--paper-width-mm", type=float, default=183,
+                                help="target figure width in the paper (default 183 mm)")
+    figure_compose.set_defaults(func=_cmd_figure)
     figure_render = figure_sub.add_parser("render", help="render a project scene or vendored template")
     figure_source = figure_render.add_mutually_exclusive_group(required=True)
     figure_source.add_argument("--scene", default="", help="AstraDraw .scene.json file")

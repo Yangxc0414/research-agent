@@ -123,7 +123,17 @@ def template_path(template_id: str) -> Path:
 def _convert_svg_to_png(svg_path: Path, output_dir: Path) -> tuple:
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
-        return None, "LibreOffice/soffice not found; SVG created, PNG skipped"
+        try:
+            import fitz
+            with fitz.open(str(svg_path)) as doc:
+                page = doc[0]
+                zoom = min(3, 1800 / page.rect.width)
+                raw = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False).tobytes("png")
+            target = output_dir / (svg_path.stem + ".png")
+            target.write_bytes(raw)
+            return target, ""
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            return None, "PNG conversion failed: %s" % exc
     profile = Path(tempfile.mkdtemp(prefix="astradraw-png-"))
     command = [
         soffice, "--headless", "--norestore",

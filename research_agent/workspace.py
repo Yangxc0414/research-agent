@@ -409,6 +409,22 @@ COMMANDS: List[Dict[str, Any]] = [
         "safety": "local_write",
     },
     {
+        "id": "figure.compose",
+        "group": "科研技能",
+        "label": "DSH + AstraDraw 方法／框架图",
+        "syntax": "python -m research_agent figure compose --run <RUN-dir> --kind method --dsh-patch <dsh.patch.yml> --output-dir <new-dir>",
+        "description": "DSH 选用素材并设计场景；平台渲染 SVG/PNG/PPTX、审阅科学内容并限制修订轮次。",
+        "safety": "network_opt_in",
+    },
+    {
+        "id": "paper_tables.style",
+        "group": "科研技能",
+        "label": "实验表格排版",
+        "syntax": "python -m research_agent.paper_tables --run <run-dir> --design <table-design.json> --output <new-dir>",
+        "description": "保留实验计划单元格与待测状态，输出论文 LaTeX 和 SVG 表格。",
+        "safety": "local_write",
+    },
+    {
         "id": "rsi.policy",
         "group": "受治理 RSI",
         "label": "查看/切换自进化策略",
