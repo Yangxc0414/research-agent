@@ -33,12 +33,15 @@ def solution_stage_card(label, description, problem_id, refs):
     return card
 
 
-def plan_search(model, stage_card, indexes):
+def plan_search(model, stage_card, indexes, retrieval_target=None):
     prompt = _PROMPT_PATH.read_text(encoding="utf-8")
-    plan = _complete_json(model, prompt, {
+    payload = {
         "task": "radar_search_plan", "stage_card": {key: stage_card[key] for key in _CARD_FIELDS},
         "local_indexes": [{"id": key, "components": item["index"]["components"]} for key, item in indexes.items()],
-    }, strict=True)
+    }
+    if retrieval_target is not None:
+        payload["retrieval_target"] = retrieval_target
+    plan = _complete_json(model, prompt, payload, strict=True)
     chosen = plan.get("reuse_ids")
     query, gap = plan.get("query"), plan.get("gap")
     if (not isinstance(chosen, list) or len(chosen) > 3 or

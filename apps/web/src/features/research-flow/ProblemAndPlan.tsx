@@ -1,5 +1,6 @@
 import { useFlowDraft } from "./drafts";
-import type { FlowAction, RepositoryReference, ResearchSession, SolutionStageCard, StageArtifacts } from "../../adapters/researchFlowApi";
+import type { FlowAction, ProblemMap, ProblemMapEvidence, ProblemMapIntervention, ProblemMapInterventionStage,
+  ProblemMapPipelineStage, RepositoryReference, ResearchSession, SolutionStageCard, StageArtifacts } from "../../adapters/researchFlowApi";
 import type { FrameSourcePool } from "../../adapters/runtimeApi";
 export type Act = (action: FlowAction, payload?: Record<string, unknown>) => Promise<ResearchSession | null>;
 
@@ -12,6 +13,162 @@ function StageCardDetails({ card }: { card: SolutionStageCard }) {
       <div><b>输出</b><p>{card.outputs.join("、")}</p></div></div>
     {!!card.constraints.length && <p>约束：{card.constraints.join("、")}</p>}
   </details>;
+}
+
+type ProblemExcerpt = NonNullable<StageArtifacts["problem"]["frame"]["problem_evidence"]>[number];
+const evidenceRoleLabels: Record<ProblemMapEvidence["role"], string> = {
+  supporting: "支持证据", limitation: "局限证据", counter: "反证"
+};
+const mapStatusLabels: Record<ProblemMapInterventionStage["status"], string> = {
+  paper_implemented: "论文已实现", reported_limitation: "文献报告局限", inferred_intervention: "推测介入位置"
+};
+const mapBasisLabels: Record<NonNullable<ProblemMapIntervention["basis"]>, string> = {
+  paper_reported: "论文报告", model_inferred: "模型推测"
+};
+
+function excerptForEvidence(excerpts: ProblemExcerpt[] | undefined, spanId: string) {
+  return excerpts?.find((excerpt) => excerpt.ref === spanId || excerpt.ref === `P:${spanId}`);
+}
+function ProblemMapEvidenceList({ title, evidence, excerpts, open }: {
+  title: string; evidence: ProblemMapEvidence[]; excerpts?: ProblemExcerpt[]; open?: boolean;
+}) {
+  if (!evidence.length) return null;
+  return <details className="rf-source" open={open}>
+    <summary>{title}（{evidence.length}）</summary>
+    <ul>{evidence.map((item, index) => {
+      const excerpt = excerptForEvidence(excerpts, item.span_id);
+      return <li key={`${item.span_id}:${item.role}:${index}`}>
+        <b>{evidenceRoleLabels[item.role]} · <code>{item.span_id}</code></b>
+        <p>{item.rationale}</p>
+        {excerpt && <figure>
+          <blockquote>{excerpt.text}</blockquote>
+          <figcaption>{[excerpt.source_id === "OBS-USER" ? "用户观察 · 待核实" : excerpt.source_id,
+            excerpt.section, excerpt.page == null ? "" : `第 ${excerpt.page} 页`, excerpt.ref,
+            excerpt.truncated ? "节选" : ""].filter(Boolean).join(" · ")}</figcaption>
+        </figure>}
+      </li>;
+    })}</ul>
+  </details>;
+}
+function ProblemMapStageDetails({ stage, relation, pipelineStages, excerpts, selected = false }: {
+  stage: ProblemMapInterventionStage; relation?: ProblemMapIntervention; pipelineStages: ProblemMapPipelineStage[];
+  excerpts?: ProblemExcerpt[]; selected?: boolean;
+}) {
+  const linkedStages = stage.pipeline_stage_ids.map((id) => pipelineStages.find((item) => item.id === id))
+    .filter((item): item is ProblemMapPipelineStage => Boolean(item));
+  return <details className="rf-source" open={selected || undefined}>
+    <summary>阶段卡与关系依据 · {stage.label} · {mapStatusLabels[stage.status] || stage.status}</summary>
+    <p><b>原领域中的位置：</b>{stage.domain_description}</p>
+    <p><b>跨域功能：</b>{stage.cross_domain_function}</p>
+    <div className="rf-io">
+      <div><span>输入</span><p>{stage.inputs.join("、") || "未提供"}</p></div>
+      <div><span>输出</span><p>{stage.outputs.join("、") || "未提供"}</p></div>
+      <div><span>约束</span><p>{stage.constraints.join("、") || "未提供额外约束"}</p></div>
+    </div>
+    {!!linkedStages.length && <div>
+      <b>原论文流程阶段</b>
+      <ul>{linkedStages.map((pipelineStage) => <li key={pipelineStage.id}>
+        <b>{pipelineStage.label}</b><span className="rf-status">{mapStatusLabels[pipelineStage.status] || pipelineStage.status}</span>
+        <p>{pipelineStage.description}</p>
+        {!!pipelineStage.repository_refs?.length && <small>仓库定位：{pipelineStage.repository_refs.join("、")}</small>}
+      </li>)}</ul>
+    </div>}
+    {relation ? <>
+      <p><b>介入理由：</b>{relation.intervention_reason}</p>
+      <p><b>预期观察（待验证）：</b>{relation.expected_observation}</p>
+      {(relation.confidence || relation.basis) && <small>关系置信度：{relation.confidence || "未提供"}
+        {relation.basis ? ` · 依据：${mapBasisLabels[relation.basis]}` : ""}</small>}
+      <ProblemMapEvidenceList title="选择证据" evidence={relation.selection_evidence} excerpts={excerpts}
+        open={selected || undefined} />
+    </> : <p className="rf-muted">该阶段尚未与具体问题建立关系，保留供审阅但不能确认。</p>}
+    <ProblemMapEvidenceList title="阶段证据" evidence={stage.evidence} excerpts={excerpts} />
+  </details>;
+}
+function problemRoutes(map: ProblemMap, problemId: string) {
+  const stages = new Map(map.intervention_stages.map((stage) => [stage.id, stage]));
+  const seen = new Set<string>();
+  const routes: Array<{ stage: ProblemMapInterventionStage; relation: ProblemMapIntervention }> = [];
+  for (const relation of map.interventions) {
+    if (relation.problem_id !== problemId || seen.has(relation.stage_id)) continue;
+    const stage = stages.get(relation.stage_id);
+    if (!stage) continue;
+    seen.add(stage.id);
+    routes.push({ stage, relation });
+  }
+  return routes;
+}
+function ProblemMapRoutes({ map, problemId, stageId, excerpts, onProblem, onRoute }: {
+  map: ProblemMap; problemId: string; stageId: string; excerpts?: ProblemExcerpt[];
+  onProblem: (id: string) => void; onRoute: (problemId: string, stageId: string) => void;
+}) {
+  const linkedStageIds = new Set(map.interventions.map((relation) => relation.stage_id));
+  const orphanStages = map.intervention_stages.filter((stage) => !linkedStageIds.has(stage.id));
+  return <>
+    <section aria-label="研究领域">
+      <p className="rf-kicker">研究领域</p>
+      <h3>{map.domain}</h3>
+      <p className="rf-muted">按方向、具体问题和介入阶段审阅问题地图。未选路线会保留；本次只推进一条主线。</p>
+      <small>地图指纹 <code>{map.sha256}</code></small>
+    </section>
+    {!map.directions.length && <p className="rf-notice">尚无可选问题方向。请先补充全文或模型配置，再重试本步。</p>}
+    {map.directions.map((direction) => {
+      const directionProblems = direction.problem_ids.flatMap((id) => {
+        const problem = map.problems.find((item) => item.id === id);
+        return problem ? [problem] : [];
+      });
+      return <section key={direction.id} aria-label={`问题方向：${direction.title}`}>
+        <h3>{direction.title}</h3>
+        <p>{direction.summary}</p>
+        <p className="rf-muted">去重来源 {direction.deduplicated_source_count ?? "未记录"} 篇 · {directionProblems.length} 个具体问题</p>
+        {direction.deduplicated_source_count === 1 && <p className="rf-notice">
+          覆盖提醒：该方向目前仅来自 1 篇论文，不能视为跨论文复现或独立验证。
+        </p>}
+        {direction.coverage_note && <p>覆盖说明：{direction.coverage_note}</p>}
+        {direction.confidence && <small>方向置信度：{direction.confidence}</small>}
+        <ProblemMapEvidenceList title="方向证据" evidence={direction.evidence} excerpts={excerpts} />
+        {directionProblems.length ? directionProblems.map((problem) => {
+          const routes = problemRoutes(map, problem.id);
+          return <section key={problem.id} aria-label={`具体问题：${problem.statement}`}>
+            <p className="rf-kicker">具体问题</p>
+            <label className={`rf-choice${problem.id === problemId ? " is-selected" : ""}`}>
+              <input type="radio" name="research-map-problem" required checked={problem.id === problemId}
+                onChange={() => onProblem(problem.id)} />
+              <span><b>{problem.statement}</b>
+                {problem.research_need && <p>研究需求：{problem.research_need}</p>}
+                {problem.minimum_validation && <p>最低验证：{problem.minimum_validation}</p>}
+                <small>问题 {problem.id}{problem.confidence ? ` · 置信度：${problem.confidence}` : ""}
+                  {problem.origin ? ` · 来源：${problem.origin}` : ""}</small>
+              </span>
+            </label>
+            <ProblemMapEvidenceList title="问题支持证据" evidence={problem.evidence} excerpts={excerpts} />
+            <ProblemMapEvidenceList title="问题反证" evidence={problem.counter_evidence ?? []} excerpts={excerpts} />
+            <p className="rf-muted">介入阶段</p>
+            {routes.length ? routes.map(({ stage, relation }) => {
+              const selected = problem.id === problemId && stage.id === stageId;
+              return <div key={stage.id}>
+                <label className={`rf-choice${selected ? " is-selected" : ""}`}>
+                  <input type="radio" name="research-map-stage" required checked={selected}
+                    onChange={() => onRoute(problem.id, stage.id)} />
+                  <span><b>{stage.label}</b><span className="rf-status">{mapStatusLabels[stage.status] || stage.status}</span>
+                    <small>{stage.cross_domain_function}</small>
+                    <small>介入理由：{relation.intervention_reason}</small>
+                  </span>
+                </label>
+                <ProblemMapStageDetails stage={stage} relation={relation} pipelineStages={map.pipeline_stages}
+                  excerpts={excerpts} selected={selected} />
+              </div>;
+            }) : <p className="rf-notice">该问题尚未关联可介入阶段，暂不能确认。</p>}
+          </section>;
+        }) : <p className="rf-muted">这个方向暂时没有通过证据校验的具体问题。</p>}
+      </section>;
+    })}
+    {!!orphanStages.length && <section aria-label="未关联问题的介入阶段">
+      <h3>未关联问题的介入阶段</h3>
+      <p className="rf-muted">以下阶段保留在地图中，尚未与具体问题建立关系。</p>
+      {orphanStages.map((stage) => <ProblemMapStageDetails key={stage.id} stage={stage}
+        pipelineStages={map.pipeline_stages} excerpts={excerpts} />)}
+    </section>}
+  </>;
 }
 
 export function SourcePool({ title, pool }: { title: string; pool?: FrameSourcePool }) {
@@ -40,42 +197,93 @@ function RepositorySources({ title, repositories }: { title: string; repositorie
 }
 export function ProblemStep({ artifact, session, disabled, act }: { artifact: StageArtifacts["problem"]; session: ResearchSession; disabled: boolean; act: Act }) {
   const key = `${session.session_id}:problem`;
-  const recorded = session.decisions.problem as { problem_id?: string; problem_stage?: string } | undefined;
+  const recorded = session.decisions.problem as { problem_id?: string; problem_stage?: string; stage_id?: string } | undefined;
   const [draftId, setProblemId] = useFlowDraft(`${key}:selection`, "");
   const [draftStage, setProblemStage] = useFlowDraft(`${key}:stage`, "");
+  const [draftMapProblemId, setMapProblemId] = useFlowDraft(`${key}:map-selection`, "");
+  const [draftMapStageId, setMapStageId] = useFlowDraft(`${key}:map-stage`, "");
+  const problemMap = artifact.frame.problem_map;
   const problemId = recorded?.problem_id ?? draftId;
   const problemStage = recorded?.problem_stage ?? draftStage;
   const problems = artifact.frame.problem_space?.problems ?? [];
   const selected = problems.find((problem) => problem.id === problemId);
-  const excerpts = artifact.frame.problem_evidence?.filter((excerpt) => selected?.evidence_refs?.includes(excerpt.ref)) ?? [];
+  const excerpts = artifact.frame.problem_evidence ?? [];
+  const legacyExcerpts = excerpts.filter((excerpt) => selected?.evidence_refs?.includes(excerpt.ref));
+  const recordedMapStageId = recorded?.stage_id ?? (recorded?.problem_stage
+    ? problemMap?.intervention_stages.find((stage) => stage.label === recorded.problem_stage)?.id : undefined);
+  const mapProblemId = recorded?.problem_id ?? draftMapProblemId;
+  const mapStageId = recordedMapStageId ?? draftMapStageId;
+  const selectedMapProblem = problemMap?.problems.find((problem) => problem.id === mapProblemId);
+  const selectedMapStage = problemMap?.intervention_stages.find((stage) => stage.id === mapStageId);
+  const selectedMapRelation = problemMap?.interventions.find((relation) =>
+    relation.problem_id === mapProblemId && relation.stage_id === mapStageId);
+  const chooseMapProblem = (id: string) => {
+    setMapProblemId(id);
+    if (!problemMap) return;
+    const keepStage = problemMap.interventions.some((relation) => relation.problem_id === id && relation.stage_id === mapStageId);
+    if (!keepStage) setMapStageId(problemMap.interventions.find((relation) => relation.problem_id === id)?.stage_id ?? "");
+  };
+  const chooseMapRoute = (nextProblemId: string, nextStageId: string) => {
+    setMapProblemId(nextProblemId);
+    setMapStageId(nextStageId);
+  };
   const coverage = artifact.frame.reading_coverage;
   const reading = artifact.repository_reading;
-  return <form onSubmit={(event) => { event.preventDefault(); void act("select_problem", { problem_id: problemId, problem_stage: problemStage.trim() }); }}>
+  return <form onSubmit={(event) => {
+    event.preventDefault();
+    if (problemMap) {
+      if (!selectedMapProblem || !selectedMapStage || !selectedMapRelation) return;
+      void act("select_problem", { problem_id: mapProblemId, stage_id: mapStageId });
+      return;
+    }
+    if (!selected || !problemStage.trim()) return;
+    void act("select_problem", { problem_id: problemId, problem_stage: problemStage.trim() });
+  }}>
     <fieldset disabled={disabled} className="rf-fields">
-      <legend>选择问题与解决阶段</legend>
-      <p className="rf-muted">领域来源 {artifact.literature_summary?.source_count ?? 0} 篇 · {artifact.literature_summary?.span_count ?? 0} 个可定位片段。解决阶段是被研究系统的环节，不是这六个步骤。</p>
-      {!problems.length && <p className="rf-notice">尚无可选问题。请先补充全文或模型配置，再重试本步。</p>}
-      {problems.map((problem) => <label className={`rf-choice${problem.id === problemId ? " is-selected" : ""}`} key={problem.id}>
-        <input type="radio" name="research-problem" required checked={problem.id === problemId} onChange={() => { setProblemId(problem.id); setProblemStage(problem.problem_stage ?? ""); }} />
-        <span><b>{problem.statement}</b><small>建议阶段：{problem.problem_stage || "请补充"}</small><small>领域证据：{problem.evidence_refs?.join(" · ") || "未提供"}</small></span>
-      </label>)}
-      {excerpts.length > 0 && <details className="rf-source" key={problemId} open>
-        <summary>所选问题的原文依据（{excerpts.length}）</summary>
-        {excerpts.map((excerpt) => {
-          const title = artifact.frame.source_pools?.problem.sources.find((source) => source.source_id === excerpt.source_id)?.title;
-          return <figure key={excerpt.ref}>
-            <blockquote>{excerpt.text}</blockquote>
-            <figcaption>{[excerpt.source_id === "OBS-USER" ? "用户观察 · 待核实" : title || excerpt.source_id,
-              excerpt.section, excerpt.page == null ? "" : `第 ${excerpt.page} 页`, excerpt.ref,
-              excerpt.truncated ? "节选" : ""].filter(Boolean).join(" · ")}</figcaption>
-          </figure>;
-        })}
-      </details>}
-      <label>问题解决阶段<input required value={problemStage} onChange={(event) => setProblemStage(event.target.value)} placeholder="选择问题后可修改其解决环节" /></label>
-      {selected?.stage_card && <StageCardDetails card={selected.stage_card} />}
-      {problemId && !problems.some((problem) => problem.id === problemId) && <p className="rf-notice">原问题选择已不在当前版本中。阶段草稿已保留，请重新选择问题。</p>}
-      {!recorded && <button className="rf-primary" type="submit" disabled={!selected || !problemStage.trim()}>采用问题与阶段，搜索技术</button>}
+      <legend>{problemMap ? "选择问题与介入阶段" : "选择问题与解决阶段"}</legend>
+      <p className="rf-muted">领域来源 {artifact.literature_summary?.source_count ?? 0} 篇 · {artifact.literature_summary?.span_count ?? 0} 个可定位片段。{problemMap
+        ? "介入阶段是被研究系统中的可改进环节，不是这六个步骤。"
+        : "解决阶段是被研究系统的环节，不是这六个步骤。"}</p>
+      {problemMap ? <>
+        <ProblemMapRoutes map={problemMap} problemId={mapProblemId} stageId={mapStageId} excerpts={excerpts}
+          onProblem={chooseMapProblem} onRoute={chooseMapRoute} />
+        {mapProblemId && !problemMap.problems.some((problem) => problem.id === mapProblemId) && <p className="rf-notice">原问题选择已不在当前问题地图中，请重新选择。</p>}
+        {mapStageId && !problemMap.interventions.some((relation) => relation.problem_id === mapProblemId && relation.stage_id === mapStageId) &&
+          <p className="rf-notice">原介入阶段选择已不在当前问题地图中，请重新选择问题与阶段。</p>}
+        {!recorded && <button className="rf-primary" type="submit"
+          disabled={!selectedMapProblem || !selectedMapStage || !selectedMapRelation}>采用问题与介入阶段，搜索技术</button>}
+      </> : <>
+        {!problems.length && <p className="rf-notice">尚无可选问题。请先补充全文或模型配置，再重试本步。</p>}
+        {problems.map((problem) => <label className={`rf-choice${problem.id === problemId ? " is-selected" : ""}`} key={problem.id}>
+          <input type="radio" name="research-problem" required checked={problem.id === problemId} onChange={() => { setProblemId(problem.id); setProblemStage(problem.problem_stage ?? ""); }} />
+          <span><b>{problem.statement}</b><small>建议阶段：{problem.problem_stage || "请补充"}</small><small>领域证据：{problem.evidence_refs?.join(" · ") || "未提供"}</small></span>
+        </label>)}
+        {legacyExcerpts.length > 0 && <details className="rf-source" key={problemId} open>
+          <summary>所选问题的原文依据（{legacyExcerpts.length}）</summary>
+          {legacyExcerpts.map((excerpt) => {
+            const title = artifact.frame.source_pools?.problem.sources.find((source) => source.source_id === excerpt.source_id)?.title;
+            return <figure key={excerpt.ref}>
+              <blockquote>{excerpt.text}</blockquote>
+              <figcaption>{[excerpt.source_id === "OBS-USER" ? "用户观察 · 待核实" : title || excerpt.source_id,
+                excerpt.section, excerpt.page == null ? "" : `第 ${excerpt.page} 页`, excerpt.ref,
+                excerpt.truncated ? "节选" : ""].filter(Boolean).join(" · ")}</figcaption>
+            </figure>;
+          })}
+        </details>}
+        <label>问题解决阶段<input required value={problemStage} onChange={(event) => setProblemStage(event.target.value)} placeholder="选择问题后可修改其解决环节" /></label>
+        {selected?.stage_card && <StageCardDetails card={selected.stage_card} />}
+        {problemId && !problems.some((problem) => problem.id === problemId) && <p className="rf-notice">原问题选择已不在当前版本中。阶段草稿已保留，请重新选择问题。</p>}
+        {!recorded && <button className="rf-primary" type="submit" disabled={!selected || !problemStage.trim()}>采用问题与阶段，搜索技术</button>}
+      </>}
     </fieldset>
+    {artifact.validation && <details className="rf-source">
+      <summary>DeepSeek 审阅意见</summary>
+      {typeof artifact.validation.summary === "string" && <p>{artifact.validation.summary}</p>}
+      <ul>{Array.isArray(artifact.validation.issues) && artifact.validation.issues.map((item, index) =>
+        item && typeof item.reason === "string" ? <li key={index}>{item.reason}</li> : null)}</ul>
+      <ul>{Array.isArray(artifact.validation.warnings) && artifact.validation.warnings.map((item, index) =>
+        item && typeof item.message === "string" ? <li key={index}>{item.message}</li> : null)}</ul>
+    </details>}
     <LocalRetrievalDetails receipt={artifact.local_retrieval} />
     {artifact.corpus_screening && <details className="rf-source" open>
       <summary>语料筛选与覆盖（{artifact.corpus_screening.papers.length} 篇）</summary>

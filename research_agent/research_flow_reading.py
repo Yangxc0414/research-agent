@@ -14,6 +14,7 @@ _MAX_FILE_BYTES = 2 * 1024 * 1024
 _PAGE_SIZE = 80
 
 _READING_PROMPT_PATH = REPO_ROOT / "modules" / "research-flow" / "prompts" / "m1-repository-reading.md"
+_MODEL_INPUT_BYTES_PER_TOKEN = 3
 
 
 def json_bytes(value):
@@ -22,13 +23,15 @@ def json_bytes(value):
 
 
 def model_input_budget(model):
+    """Return a conservative UTF-8 byte budget for the model context window."""
     gateway = getattr(model, "gateway", None)
     profile_id = getattr(model, "profile_id", None)
     if gateway is None or profile_id is None:
         return None
     profile = gateway.store.profile(profile_id)
     overhead = max(profile.context_window // 32, min(16384, profile.context_window // 8))
-    return max(0, profile.context_window - profile.max_tokens - overhead)
+    available_tokens = max(0, profile.context_window - profile.max_tokens - overhead)
+    return available_tokens * _MODEL_INPUT_BYTES_PER_TOKEN
 
 
 def _public_name(name):
