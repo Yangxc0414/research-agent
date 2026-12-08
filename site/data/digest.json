@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T09:53:38.249Z",
+  "generated_at": "2026-12-08T11:54:18.341Z",
   "source": "OpenAlex /works",
   "mode": "CACHED",
   "license": "OpenAlex metadata; respect source licenses and attribution",
@@ -32,7 +32,7 @@
           "doi": "https://doi.org/10.1038/s41560-019-0529-5",
           "title": "Consensus statement for stability assessment and reporting for perovskite photovoltaics based on ISOS procedures",
           "year": 2020,
-          "cited_by": 2150,
+          "cited_by": 2153,
           "venue": "Nature Energy",
           "authors": [
             "Mark Khenkin",
@@ -47,7 +47,7 @@
           "doi": "https://doi.org/10.1126/science.abb7167",
           "title": "Stable perovskite solar cells with efficiency exceeding 24.8% and 0.3-V voltage loss",
           "year": 2020,
-          "cited_by": 1604,
+          "cited_by": 1605,
           "venue": "Science",
           "authors": [
             "Mingyu Jeong",
@@ -88,19 +88,19 @@
           "abstract": "In halide perovskite solar cells the formation of secondary-phase excess lead iodide (PbI2) has some positive effects on power conversion efficiency (PCE) but can be detrimental to device stability and lead to large hysteresis effects in voltage sweeps. We converted PbI2 into an inactive (PbI2)2RbCl compound by RbCl doping, which effectively stabilizes the perovskite phase. We obtained a certified PCE of 25.6% for FAPbI3 (FA, formamidinium) perovskite solar cells on the basis of this strategy. Devices retained 96% of their original PCE values after 1000 hours of shelf storage and 80% after 500"
         },
         {
-          "openalex_id": "https://openalex.org/W3089650593",
-          "doi": "https://doi.org/10.1126/science.abc4417",
-          "title": "Impact of strain relaxation on performance of α-formamidinium lead iodide perovskite solar cells",
-          "year": 2020,
+          "openalex_id": "https://openalex.org/W4400038606",
+          "doi": "https://doi.org/10.1038/s41586-024-07723-3",
+          "title": "Buried interface molecular hybrid for inverted perovskite solar cells",
+          "year": 2024,
           "cited_by": 1403,
-          "venue": "Science",
+          "venue": "Nature",
           "authors": [
-            "Gwisu Kim",
-            "Hanul Min",
-            "Kyoung Su Lee"
+            "Sanwan Liu",
+            "Jingbai Li",
+            "Wenshan Xiao"
           ],
-          "open_access": false,
-          "abstract": "High-efficiency lead halide perovskite solar cells (PSCs) have been fabricated with α-phase formamidinium lead iodide (FAPbI3) stabilized with multiple cations. The alloyed cations greatly affect the bandgap, carrier dynamics, and stability, as well as lattice strain that creates unwanted carrier trap sites. We substituted cesium (Cs) and methylenediammonium (MDA) cations in FA sites of FAPbI3 and found that 0.03 mol fraction of both MDA and Cs cations lowered lattice strain, which increased carrier lifetime and reduced Urbach energy and defect concentration. The best-performing PSC exhibited "
+          "open_access": true,
+          "abstract": ""
         }
       ]
     },
@@ -109,7 +109,7 @@
       "label": "固态电池界面",
       "query": "solid-state battery interface",
       "from_year": 2020,
-      "total_hits": 6645,
+      "total_hits": 6642,
       "returned": 4,
       "works": [
         {
@@ -117,7 +117,7 @@
           "doi": "https://doi.org/10.1002/aenm.202203307",
           "title": "Lithium Batteries and the Solid Electrolyte Interphase (SEI)—Progress and Outlook",
           "year": 2023,
-          "cited_by": 950,
+          "cited_by": 951,
           "venue": "Advanced Energy Materials",
           "authors": [
             "Henry Adenusi",
