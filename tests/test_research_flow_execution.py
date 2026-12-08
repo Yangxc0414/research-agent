@@ -1,11 +1,13 @@
 """Execution contract tests: only temporary repositories and controlled Python scripts."""
 
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -132,11 +134,107 @@ print('experiment complete')
         self.assertTrue(formal["verified"], formal)
         self.assertTrue(formal["metrics"]["rows"])
 
+    def test_static_validation_records_present_but_unvalidated_data(self):
+        del self.harness["validation_command"]
+        del self.harness["validation_outputs"]
+        self.save_harness()
+        (self.repo / "data").mkdir()
+        (self.repo / "data" / "toy.json").write_text('{"records": []}\n', encoding="utf-8")
+        result = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
+        self.assertTrue(result["verified"], result)
+        readiness = result["data_readiness"]
+        self.assertFalse(readiness["ready"])
+        self.assertTrue(readiness["files_present"])
+        self.assertEqual(readiness["datasets"][0]["status"], "present_unvalidated")
+        self.assertEqual(readiness["datasets"][0]["contract_status"], "not_declared")
+        self.assertEqual(readiness["datasets"][0]["validation_status"], "not_checked")
+        self.assertEqual(result["static_checks"]["data_readiness"], readiness)
+
+    def test_static_revalidation_reuses_generated_workspace_without_coding(self):
+        del self.harness["validation_command"]
+        del self.harness["validation_outputs"]
+        self.save_harness()
+        external = self.root / "reuse-work"
+        workspace = external / "generated"
+        workspace.mkdir(parents=True)
+        (workspace / "harness.json").write_text(json.dumps(self.harness), encoding="utf-8")
+        (workspace / "experiment.py").write_text("print('static only')\n", encoding="utf-8")
+        digest = execution._tree(workspace)["sha256"]
+        config = dict(self.config, validation_mode="static", workspace_root=str(external), command=[],
+                      reuse_workspace={"path": str(workspace), "sha256": digest})
+        result = self.execute(self.prepare(config=config))
+        self.assertTrue(result["verified"], result)
+        self.assertTrue(result["reused_workspace"])
+        receipt = execution._json(self.project / result["paths"]["receipt"])
+        self.assertEqual(receipt["commands"], [])
+        self.assertEqual(result["static_checks"]["python_scripts_compiled"], ["experiment.py"])
+
+    def test_confirmatory_validates_declared_data_contract(self):
+        del self.harness["validation_command"]
+        del self.harness["validation_outputs"]
+        self.harness["data_contracts"] = {"toy": {"path": "data/toy.json", "required_fields": ["x", "split_id"],
+                                                     "split_field": "split_id", "required_splits": ["calibration", "evaluation"]}}
+        self.save_harness()
+        (self.repo / "data").mkdir()
+        (self.repo / "data" / "toy.json").write_text(json.dumps({"records": [
+            {"x": 1, "split_id": "calibration"}, {"x": 2, "split_id": "evaluation"}]}), encoding="utf-8")
+        static = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
+        self.assertTrue(static["verified"], static)
+        formal = self.execute(self.prepare("confirmatory"))
+        self.assertTrue(formal["verified"], formal)
+        self.assertTrue(formal["data_validation"]["ok"])
+        self.assertTrue(formal["data_readiness"]["ready"])
+        self.assertEqual(formal["data_readiness"]["datasets"][0]["contract_status"], "declared")
+
+    def test_confirmatory_rejects_invalid_data_contract_before_execution(self):
+        del self.harness["validation_command"]
+        del self.harness["validation_outputs"]
+        self.harness["data_contracts"] = {"toy": {"path": "data/toy.json", "required_fields": ["x", "split_id"],
+                                                     "split_field": "split_id", "required_splits": ["calibration", "evaluation"]}}
+        self.save_harness()
+        (self.repo / "data").mkdir()
+        (self.repo / "data" / "toy.json").write_text(json.dumps({"records": [{"x": 1}]}), encoding="utf-8")
+        static = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
+        self.assertTrue(static["verified"], static)
+        formal = self.execute(self.prepare("confirmatory"))
+        self.assertFalse(formal["verified"])
+        receipt = execution._json(self.project / formal["paths"]["receipt"])
+        self.assertFalse(receipt["data_validation"]["ok"])
+        self.assertEqual(receipt["commands"], [])
+
     def test_static_validation_rejects_an_invalid_python_entry(self):
         self.put("experiment.py", "def incomplete(")
         result = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
         self.assertFalse(result["verified"])
         self.assertTrue(any("Python entry syntax error" in warning for warning in result["warnings"]))
+
+    def test_static_validation_compiles_local_imports(self):
+        with (self.repo / "experiment.py").open("a", encoding="utf-8") as handle:
+            handle.write("\nfrom helper import VALUE\n")
+        self.put("helper.py", "VALUE = 1\n")
+        result = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
+        self.assertTrue(result["verified"], result)
+        self.assertEqual(result["static_checks"]["python_scripts_compiled"], ["experiment.py", "helper.py"])
+
+    def test_static_validation_compiles_relative_local_imports(self):
+        package = self.repo / "pkg"
+        package.mkdir()
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (package / "run.py").write_text("from .helper import VALUE\n", encoding="utf-8")
+        self.harness["experiment_command"] = [sys.executable, "pkg/run.py", "{output_dir}", "{experiment_plan}"]
+        self.save_harness()
+        result = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
+        self.assertTrue(result["verified"], result)
+        self.assertEqual(result["static_checks"]["python_scripts_compiled"], ["pkg/helper.py", "pkg/run.py"])
+
+    def test_static_validation_rejects_an_invalid_local_import(self):
+        with (self.repo / "experiment.py").open("a", encoding="utf-8") as handle:
+            handle.write("\nfrom helper import VALUE\n")
+        self.put("helper.py", "def incomplete(")
+        result = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
+        self.assertFalse(result["verified"])
+        self.assertTrue(any("Python module syntax error" in warning for warning in result["warnings"]))
 
     def test_external_workspace_is_bound_to_validation_and_reused_by_confirmatory(self):
         external = self.root / "experiments"
@@ -486,6 +584,28 @@ out=pathlib.Path(request['_execution']['output_dir']); out.mkdir()
             no_repo = self.prepare(config={"backend": "command", "command": [sys.executable, "--version"]})
             self.assertEqual(no_repo["status"], "needs_input")
             start.assert_not_called()
+
+    def test_github_clone_falls_back_to_codeload_zip(self):
+        attempt = self.root / "attempt"
+        attempt.mkdir()
+        workspace = self.root / "workspace"
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("repo-main/README.md", "fallback repository\n")
+            archive.writestr("repo-main/src/module.py", "VALUE = 1\n")
+        plan = {"repository": {"url": "https://github.com/example/repo"}, "allow_network": True}
+
+        def fail_clone(args, label):
+            raise execution.ResearchFlowExecutionError("simulated clone failure")
+
+        with patch.object(execution, "urlopen", return_value=io.BytesIO(payload.getvalue())):
+            commit, snapshot, mode = execution._checkout_github(self.project, attempt, plan, workspace, fail_clone)
+        self.assertEqual(commit, "")
+        self.assertEqual(mode, "codeload_zip:main")
+        self.assertTrue((workspace / "README.md").is_file())
+        self.assertTrue((workspace / "src" / "module.py").is_file())
+        self.assertEqual(json.loads((attempt / "github-download.json").read_text(encoding="utf-8"))["mode"], "codeload_zip")
+        self.assertTrue(snapshot)
 
     def test_explicit_github_only_and_no_prepare_clone(self):
         for url in ("https://user:token@github.com/a/b", "https://github.com/a/b?x=1", "https://github.com/a/b#main",

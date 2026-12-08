@@ -1,6 +1,6 @@
 {
   "schema_version": "evolution-policy-0.1",
-  "generated_at": "2026-12-02T13:15:27+00:00",
+  "generated_at": "2026-12-08T11:53:46+00:00",
   "enabled": true,
   "scopes": [
     {
@@ -100,6 +100,6 @@
       "reason": "未闭包/已过期时锁定"
     }
   ],
-  "updated_at": "2026-10-24T15:56:17+00:00",
+  "updated_at": "",
   "boundary": "local visibility gate for automatic process/skill candidates; never unlocks Claim/EA/gate/rubric/held-out/closure/signature/export"
 }

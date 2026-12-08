@@ -56,6 +56,10 @@ class HarvestReceipt:
     literature: Optional[Dict[str, Any]] = None
     errors: List[str] = field(default_factory=list)
     next_commands: List[str] = field(default_factory=list)
+    previous_candidate_count: int = 0
+    previous_downloaded_count: int = 0
+    new_downloaded_count: int = 0
+    reused_existing_count: int = 0
     created_at: str = field(default_factory=_now)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -73,6 +77,10 @@ class HarvestReceipt:
             "candidate_count": len(self.candidates),
             "downloaded": [dict(row) for row in self.downloaded],
             "downloaded_count": len(self.downloaded),
+            "previous_candidate_count": int(self.previous_candidate_count),
+            "previous_downloaded_count": int(self.previous_downloaded_count),
+            "new_downloaded_count": int(self.new_downloaded_count),
+            "reused_existing_count": int(self.reused_existing_count),
             "skipped": [dict(row) for row in self.skipped],
             "literature": self.literature,
             "errors": list(self.errors),
@@ -88,13 +96,17 @@ class HarvestReceipt:
         }
 
 
+def _identity(hit):
+    return canonical_arxiv_id(str(hit.get("arxiv_id") or "")) or (
+        "title:" + str(hit.get("title") or "").strip().lower()
+    )
+
+
 def _dedupe(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     seen = set()
     order: List[Dict[str, Any]] = []
     for hit in hits:
-        key = canonical_arxiv_id(str(hit.get("arxiv_id") or "")) or (
-            "title:" + str(hit.get("title") or "").strip().lower()
-        )
+        key = _identity(hit)
         if not key or key in seen:
             continue
         seen.add(key)
@@ -165,6 +177,7 @@ def harvest(
     fetcher: Optional[ArxivFetcher] = None,
     run_literature: Optional[Callable[[Path, str, int], LiteratureResult]] = None,
     publication_lookup: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+    previous_receipt: Optional[Dict[str, Any]] = None,
     on_progress: Optional[Callable[..., None]] = None,
 ) -> HarvestReceipt:
     """Run the one-click chain; injectable fetcher/runner keep tests offline.
@@ -187,6 +200,21 @@ def harvest(
             "network access is disabled; pass allow_network=true (or --allow-network) explicitly"
         )
         return receipt
+
+    previous_candidates = []
+    previous_downloaded = []
+    if isinstance(previous_receipt, dict):
+        raw_candidates = previous_receipt.get("candidates")
+        raw_downloaded = previous_receipt.get("downloaded")
+        if isinstance(raw_candidates, list):
+            previous_candidates = _dedupe([dict(row) for row in raw_candidates if isinstance(row, dict)])
+        if isinstance(raw_downloaded, list):
+            previous_downloaded = _dedupe([dict(row) for row in raw_downloaded if isinstance(row, dict)])[:max(1, min(int(max_sources), 50))]
+    receipt.previous_candidate_count = len(previous_candidates)
+    receipt.previous_downloaded_count = len(previous_downloaded)
+    receipt.reused_existing_count = len(previous_downloaded)
+    receipt.downloaded = [dict(row, reused_existing=True) for row in previous_downloaded]
+    existing_downloaded = {_identity(row) for row in previous_downloaded}
 
     try:
         expansion = expand_query(base, max_variants=max_variants) if expand else expand_query(
@@ -304,7 +332,7 @@ def harvest(
         terms = sorted(terms, key=len, reverse=True)
     if planned_routes:
         found.sort(key=lambda row: row.pop("_route_rank"))
-    deduped = _dedupe(found)
+    deduped = _dedupe(previous_candidates + found)
     for hit in deduped:
         hit["matched_terms"] = _relevance_hits(hit, terms)
         hit.pop("_abstract", None)  # never echo or persist the abstract
@@ -338,6 +366,8 @@ def harvest(
     for hit in download_candidates:
         if len(receipt.downloaded) >= budget:
             break
+        if _identity(hit) in existing_downloaded:
+            continue
         if on_progress:
             on_progress("下载论文", detail=hit["title"])
         try:
@@ -359,6 +389,8 @@ def harvest(
             if on_progress:
                 on_progress("论文下载失败", detail=hit["title"], inputs=str(exc))
         else:
+            existing_downloaded.add(_identity(hit))
+            receipt.new_downloaded_count += 1
             if on_progress:
                 on_progress("已下载 %d 篇" % len(receipt.downloaded), detail=hit["title"])
 

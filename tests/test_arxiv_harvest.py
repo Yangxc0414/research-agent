@@ -118,6 +118,31 @@ class HarvestTest(unittest.TestCase):
         self.assertEqual(payload["literature"]["status"], "ok")
         self.assertIn("No Claim/EA/gate", payload["boundary"])
 
+    def test_followup_harvest_reuses_pdfs_and_deducts_existing_budget(self):
+        def paper(number):
+            return {"arxiv_id": "2401.%05dv1" % number, "title": "Paper %d" % number, "year": 2024}
+
+        def runner(corpus_dir, question, budget):
+            return _fake_result(question)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            first_fetcher = _FakeFetcher(hits=[paper(1), paper(2)])
+            first = harvest("scope", Path(tmp), allow_network=True, max_sources=2,
+                            planned_routes=[{"query": "first route", "purpose": "first"}],
+                            fetcher=first_fetcher, run_literature=runner)
+            second_fetcher = _FakeFetcher(hits=[paper(2), paper(3)])
+            second = harvest("scope", Path(tmp), allow_network=True, max_sources=3,
+                             planned_routes=[{"query": "followup route", "purpose": "gap"}],
+                             fetcher=second_fetcher, run_literature=runner,
+                             previous_receipt=first.to_dict())
+        self.assertEqual(first_fetcher.download_calls, ["2401.00001v1", "2401.00002v1"])
+        self.assertEqual(second_fetcher.download_calls, ["2401.00003v1"])
+        self.assertEqual([row["arxiv_id"] for row in second.downloaded],
+                         ["2401.00001v1", "2401.00002v1", "2401.00003v1"])
+        self.assertEqual(second.to_dict()["candidate_count"], 3)
+        self.assertEqual(second.new_downloaded_count, 1)
+        self.assertEqual(second.reused_existing_count, 2)
+
     def test_planned_routes_deduplicate_and_share_downloads_despite_one_failure(self):
         def paper(number):
             return {"arxiv_id": "2401.%05dv1" % number, "title": "Method %d" % number, "year": 2024}

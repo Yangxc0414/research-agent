@@ -1,6 +1,8 @@
 """Hash-bound local execution receipts, not an OS sandbox or publication authority."""
 
+import ast
 import hashlib
+import io
 import json
 import math
 import os
@@ -12,9 +14,11 @@ import subprocess
 import threading
 import time
 import uuid
+import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from .canonical import canonical_sha256
 from .project import open_project, run_dir
@@ -131,6 +135,8 @@ def _plan_workspace(project: Path, plan: dict) -> Path:
     value = plan["paths"]["workspace"]
     if plan.get("workspace_root"):
         root = workspace_root_path(plan["workspace_root"])
+        if plan.get("reuse_workspace"):
+            return _inside(root, Path(value))
         owner = plan["attempt_id"] if plan["purpose"] == "validation" else plan["validation"]["attempt_id"]
         expected = _inside(root, root / plan["run_id"] / owner / "workspace")
         if Path(value) != expected:
@@ -311,27 +317,139 @@ def _harness(value: dict, *, legacy_validation: bool = True) -> dict:
     return value
 
 
+def _data_readiness(workspace: Path, harness: dict) -> dict:
+    declared = harness.get("dataset_paths") if isinstance(harness.get("dataset_paths"), dict) else {}
+    datasets = []
+    for dataset in harness.get("datasets", []):
+        relative = declared.get(dataset, "data/" + dataset + ".json")
+        try:
+            path = _inside(workspace, workspace / _relative(relative))
+        except ResearchFlowExecutionError:
+            datasets.append({"dataset_id": dataset, "path": str(relative), "present": False,
+                             "status": "invalid_path", "contract_status": "not_declared",
+                             "sha256": "", "bytes": 0})
+            continue
+        present = path.is_file()
+        contracts = harness.get("data_contracts") if isinstance(harness.get("data_contracts"), dict) else {}
+        datasets.append({"dataset_id": dataset, "path": path.relative_to(workspace).as_posix(),
+                         "present": present, "status": "present_unvalidated" if present else "missing",
+                         "contract_status": "declared" if isinstance(contracts.get(dataset), dict) else "not_declared",
+                         "validation_status": "not_checked", "sha256": _file_hash(path) if present else "",
+                         "bytes": path.stat().st_size if present else 0})
+    missing = [row["dataset_id"] for row in datasets if not row["present"]]
+    return {"datasets": datasets, "ready": False, "files_present": not missing,
+            "validation_status": "not_checked", "missing_dataset_ids": missing,
+            "impact": ("confirmatory execution is blocked for missing datasets" if missing else
+                       "files are present but fields, labels and splits still require validation before confirmatory execution"),
+            "experiment_executed": False}
+
+
+def _validate_data_contract(workspace: Path, harness: dict) -> dict:
+    contracts = harness.get("data_contracts")
+    if not isinstance(contracts, dict):
+        return {"status": "not_declared", "ok": True, "datasets": [], "errors": []}
+    results = []
+    for dataset in harness.get("datasets", []):
+        contract = contracts.get(dataset)
+        if not isinstance(contract, dict):
+            results.append({"dataset_id": dataset, "status": "missing_contract", "errors": ["data contract is not declared"]})
+            continue
+        relative = contract.get("path", "data/" + dataset + ".json")
+        try:
+            path = _inside(workspace, workspace / _relative(relative))
+            payload = _json(path)
+        except (ResearchFlowExecutionError, OSError, ValueError, TypeError) as exc:
+            results.append({"dataset_id": dataset, "status": "invalid", "errors": [str(exc)]})
+            continue
+        rows = payload.get("records") if isinstance(payload, dict) else payload
+        if not isinstance(rows, list) or not rows:
+            results.append({"dataset_id": dataset, "status": "invalid", "errors": ["dataset records must be a nonempty list"]})
+            continue
+        required_fields = contract.get("required_fields", [])
+        if not isinstance(required_fields, list) or any(not isinstance(item, str) or not item for item in required_fields):
+            results.append({"dataset_id": dataset, "status": "invalid", "errors": ["required_fields must be a string list"]})
+            continue
+        missing = sorted({field for row in rows if isinstance(row, dict) for field in required_fields if field not in row})
+        errors = ["missing required fields: " + ", ".join(missing)] if missing else []
+        split_field = contract.get("split_field", "split_id")
+        required_splits = contract.get("required_splits", [])
+        if not isinstance(required_splits, list) or any(not isinstance(item, str) or not item for item in required_splits):
+            errors.append("required_splits must be a string list")
+        else:
+            seen_splits = {row.get(split_field) for row in rows if isinstance(row, dict)}
+            absent = [split for split in required_splits if split not in seen_splits]
+            if absent:
+                errors.append("missing required splits: " + ", ".join(absent))
+        results.append({"dataset_id": dataset, "status": "invalid" if errors else "validated",
+                        "record_count": len(rows), "errors": errors})
+    errors = [error for row in results for error in row["errors"]]
+    return {"status": "validated" if not errors else "invalid", "ok": not errors,
+            "datasets": results, "errors": errors}
+
+
 def _harness_command_keys(plan):
     if plan["purpose"] == "validation" and plan.get("validation_mode") != "static":
         return ("validation_command", "experiment_command")
     return ("experiment_command",)
 
 
+def _local_python_imports(path, workspace):
+    tree = ast.parse(path.read_bytes(), filename=str(path))
+    modules = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = path.parent
+                for _ in range(node.level - 1):
+                    base = base.parent
+                try:
+                    prefix = base.relative_to(workspace).parts
+                except ValueError:
+                    continue
+                module_parts = prefix + tuple(node.module.split(".")) if node.module else prefix
+                modules.add(".".join(module_parts))
+                modules.update(".".join(module_parts + (alias.name,)) for alias in node.names)
+            else:
+                if node.module:
+                    modules.add(node.module)
+                modules.update((node.module + "." if node.module else "") + alias.name for alias in node.names)
+    found = []
+    for module in modules:
+        parts = module.split(".")
+        candidates = [workspace.joinpath(*parts).with_suffix(".py"), workspace.joinpath(*parts) / "__init__.py"]
+        for candidate in candidates:
+            if candidate.is_file():
+                found.append(_inside(workspace, candidate))
+                break
+    return found
+
+
 def _check_python_entries(argv, workspace):
-    checked = []
+    entries = []
     for argument in argv[1:]:
         if argument.startswith("-") or not argument.lower().endswith(".py"):
             continue
         path = _inside(workspace, workspace / argument)
-        relative = path.relative_to(workspace).as_posix()
         if not path.is_file() or path.stat().st_size > MAX_JSON_BYTES:
-            raise ResearchFlowExecutionError("Python entry script missing or too large: " + relative)
+            raise ResearchFlowExecutionError("Python entry script missing or too large: " + argument)
+        entries.append(path)
+    checked, queue, seen = [], list(entries), set()
+    while queue and len(seen) < 200:
+        path = queue.pop(0)
+        if path in seen:
+            continue
+        seen.add(path)
+        relative = path.relative_to(workspace).as_posix()
         try:
             compile(path.read_bytes(), relative, "exec", dont_inherit=True)
         except SyntaxError as exc:
-            raise ResearchFlowExecutionError("Python entry syntax error: %s:%s" % (relative, exc.lineno)) from None
+            label = "Python entry syntax error" if path in entries else "Python module syntax error"
+            raise ResearchFlowExecutionError("%s: %s:%s" % (label, relative, exc.lineno)) from None
         checked.append(relative)
-    return checked
+        queue.extend(_local_python_imports(path, workspace))
+    return sorted(checked)
 
 
 def _metrics(path: Path) -> dict:
@@ -424,7 +542,15 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
     output = attempt / "output"
     workspace = attempt / "workspace"
     workspace_root = None
-    if purpose == "validation" and config.get("workspace_root"):
+    reuse = config.get("reuse_workspace") if purpose == "validation" else None
+    if reuse is not None:
+        if not static_validation or not isinstance(reuse, dict) or not isinstance(reuse.get("path"), str) or not re.fullmatch(r"[0-9a-f]{64}", str(reuse.get("sha256", ""))):
+            raise ResearchFlowExecutionError("reuse_workspace requires a static validation path and sha256")
+        workspace_root = workspace_root_path(config.get("workspace_root"))
+        workspace = _inside(workspace_root, Path(reuse["path"]))
+        if _tree(workspace)["sha256"] != reuse["sha256"]:
+            raise ResearchFlowExecutionError("reuse_workspace fingerprint drift")
+    elif purpose == "validation" and config.get("workspace_root"):
         workspace_root = workspace_root_path(config["workspace_root"])
         workspace = _inside(workspace_root, workspace_root / run_id / attempt_id / "workspace")
     warnings = [BOUNDARY]
@@ -440,7 +566,20 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
         command, dsh_files = _dsh_launch(config["dsh"])
     if command:
         command = _argv(command)
-    if purpose == "validation":
+    if reuse is not None:
+        repository = {"kind": "reused", "path": str(workspace), "snapshot": _tree(workspace)}
+        harness_name = config.get("harness", "harness.json")
+        if not isinstance(harness_name, str):
+            raise ResearchFlowExecutionError("config.harness must name a real repository JSON file")
+        hint = _path(workspace, harness_name)
+        if hint.is_file():
+            harness = _harness(_json(hint), legacy_validation=False)
+        command = []
+        executable = _resolve_executable(config.get("python", "python"))
+        if not executable:
+            raise ResearchFlowExecutionError("python executable is unavailable for static revalidation")
+        preview = []
+    elif purpose == "validation":
         local = config.get("repository_path")
         remote = config.get("repository_url")
         if local and remote:
@@ -517,6 +656,10 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
             if status == "prepared":
                 status = "needs_environment"
             warnings.append(str(exc))
+    if reuse is not None:
+        executable = _resolve_executable(config.get("python", "python"))
+        if not executable:
+            raise ResearchFlowExecutionError("python executable is unavailable for static revalidation")
     if repository.get("kind") == "github":
         git = _resolve_executable("git")
         repository["git"] = git
@@ -568,6 +711,8 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
         "warnings": warnings}
     if workspace_root:
         plan["workspace_root"] = str(workspace_root)
+    if reuse is not None:
+        plan["reuse_workspace"] = True
     if static_validation:
         plan["validation_mode"] = "static"
     if dsh_files is not None:
@@ -620,7 +765,11 @@ def _dependencies(project: Path, attempt: Path, plan: dict) -> None:
     _broker_scope(project, source_root)
     if plan["purpose"] == "validation":
         repo = plan["repository"]
-        if repo.get("kind") == "local":
+        if repo.get("kind") == "reused":
+            source = _inside(Path(plan["workspace_root"]), Path(repo["path"]))
+            if _tree(source) != repo["snapshot"]:
+                raise ResearchFlowExecutionError("reused workspace drift after prepare")
+        elif repo.get("kind") == "local":
             source = _inside(source_root, Path(repo["path"]))
             if _tree(source) != repo["snapshot"]:
                 raise ResearchFlowExecutionError("source repository drift after prepare")
@@ -745,13 +894,68 @@ def _copy(source: Path, target: Path, snapshot: dict) -> None:
         raise ResearchFlowExecutionError("source/copy changed during snapshot")
 
 
+def _github_zip_candidates(repo_url):
+    parsed = urlsplit(repo_url)
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) != 2:
+        raise ResearchFlowExecutionError("GitHub repository URL must contain owner and repo")
+    owner, repo = parts
+    if repo.endswith(".git"):
+        repo = repo[:-4]
+    for branch in ("main", "master"):
+        yield branch, "https://codeload.github.com/%s/%s/zip/refs/heads/%s" % (owner, repo, branch)
+
+
+def _extract_github_zip(repo_url, workspace, attempt):
+    temporary = _inside(attempt, attempt / "github-zip")
+    temporary.mkdir(exist_ok=False)
+    last_error = None
+    for branch, zip_url in _github_zip_candidates(repo_url):
+        try:
+            request = Request(zip_url, headers={"User-Agent": "research-agent-workflow"})
+            with urlopen(request, timeout=60) as response:
+                payload = response.read(MAX_FILE_BYTES + 1)
+            if len(payload) > MAX_FILE_BYTES:
+                raise ResearchFlowExecutionError("GitHub ZIP archive exceeds the workflow size limit")
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                for info in archive.infolist():
+                    relative = PurePosixPath(info.filename)
+                    if relative.is_absolute() or ".." in relative.parts:
+                        raise ResearchFlowExecutionError("GitHub ZIP contains an unsafe path")
+                archive.extractall(temporary)
+            roots = [path for path in temporary.iterdir() if path.is_dir()]
+            if len(roots) != 1:
+                raise ResearchFlowExecutionError("GitHub ZIP must contain one top-level repository directory")
+            workspace.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(str(roots[0]), str(workspace), ignore=shutil.ignore_patterns(".git"))
+            write_json_atomic(attempt / "github-download.json", {
+                "mode": "codeload_zip", "repository_url": repo_url, "branch": branch,
+                "zip_url": zip_url, "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
+            })
+            return branch
+        except Exception as exc:
+            last_error = exc
+            for child in list(temporary.iterdir()):
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+    raise ResearchFlowExecutionError("Git clone and codeload ZIP fallback failed: %s" % last_error)
+
+
 def _checkout_github(project, attempt, plan, workspace, run_git):
     repo = plan["repository"]
     baseline = repo.get("baseline")
     if baseline is None:
-        run_git(["-c", "protocol.https.allow=always", "clone", "--depth", "1", "--",
-                 repo["url"], str(workspace)], "clone")
-        return "", _tree(workspace)["sha256"]
+        try:
+            run_git(["-c", "protocol.https.allow=always", "clone", "--depth", "1", "--",
+                     repo["url"], str(workspace)], "clone")
+            return "", _tree(workspace)["sha256"], "git"
+        except ResearchFlowExecutionError:
+            if plan.get("allow_network") is not True:
+                raise
+            branch = _extract_github_zip(repo["url"], workspace, attempt)
+            return "", _tree(workspace)["sha256"], "codeload_zip:" + branch
     root = Path(plan["workspace_root"]) if plan.get("workspace_root") else project
     cache = _baseline_cache(root, repo["url"])
     cached = baseline["mode"] == "cached"
@@ -763,12 +967,18 @@ def _checkout_github(project, attempt, plan, workspace, run_git):
     else:
         cache.mkdir(parents=True, exist_ok=True)
         source = _inside(cache, cache / plan["attempt_id"])
-        run_git(["-c", "protocol.https.allow=always", "clone", "--bare", "--depth", "1", "--",
-                 repo["url"], str(source)], "clone")
-        run_git(["--git-dir", str(source), "rev-parse", "--verify", "HEAD"], "baseline-revision")
-        commit = (attempt / "baseline-revision.stdout.log").read_text(encoding="utf-8").strip()
-        if not re.fullmatch(r"[0-9a-f]{40}", commit):
-            raise ResearchFlowExecutionError("Git baseline has no valid HEAD commit")
+        try:
+            run_git(["-c", "protocol.https.allow=always", "clone", "--bare", "--depth", "1", "--",
+                     repo["url"], str(source)], "clone")
+            run_git(["--git-dir", str(source), "rev-parse", "--verify", "HEAD"], "baseline-revision")
+            commit = (attempt / "baseline-revision.stdout.log").read_text(encoding="utf-8").strip()
+            if not re.fullmatch(r"[0-9a-f]{40}", commit):
+                raise ResearchFlowExecutionError("Git baseline has no valid HEAD commit")
+        except ResearchFlowExecutionError:
+            if plan.get("allow_network") is not True:
+                raise
+            branch = _extract_github_zip(repo["url"], workspace, attempt)
+            return "", _tree(workspace)["sha256"], "codeload_zip:" + branch
     run_git(["-c", "protocol.file.allow=always", "clone", "--no-hardlinks", "--no-checkout", "--",
              str(source), str(workspace)], "baseline-copy")
     run_git(["-C", str(workspace), "checkout", "--detach", commit], "baseline-checkout")
@@ -776,7 +986,7 @@ def _checkout_github(project, attempt, plan, workspace, run_git):
     snapshot = _tree(workspace)["sha256"]
     if not cached:
         write_json_atomic(cache / "current.json", {"id": plan["attempt_id"], "commit": commit})
-    return commit, snapshot
+    return commit, snapshot, "git"
 
 
 def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
@@ -834,7 +1044,10 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
                 receipt["status"] = record["status"]
                 raise ResearchFlowExecutionError(label + " command " + record["status"])
         static_validation = purpose == "validation" and plan.get("validation_mode") == "static"
-        if purpose == "validation":
+        if purpose == "validation" and plan.get("reuse_workspace"):
+            receipt["source_snapshot_sha256"] = plan["repository"]["snapshot"]["sha256"]
+            receipt["reused_workspace"] = True
+        elif purpose == "validation":
             repo = plan["repository"]
             if plan.get("workspace_root"):
                 workspace.parent.mkdir(parents=True, exist_ok=False)
@@ -849,9 +1062,11 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
                     run_command([repo["git"], "-c", "credential.helper=", "-c", "core.hooksPath=" + os.devnull,
                                  "-c", "http.followRedirects=false", "-c", "protocol.allow=never", *args],
                                 label, attempt, override_env=clone_env)
-                commit, snapshot = _checkout_github(project, attempt, plan, workspace, run_git)
+                commit, snapshot, download_mode = _checkout_github(project, attempt, plan, workspace, run_git)
                 if commit:
                     receipt["baseline_commit"] = commit
+                if download_mode != "git":
+                    receipt["repository_download"] = {"mode": download_mode}
                 receipt["source_snapshot_sha256"] = snapshot
             # Coding output is separate from actual verifier output, so a coding
             # agent cannot pre-populate the files later accepted as validation.
@@ -862,6 +1077,7 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
         harness = _harness(_json(_path(workspace, "harness.json")),
                            legacy_validation=purpose == "validation" and not static_validation)
         receipt["harness"] = harness
+        receipt["data_readiness"] = _data_readiness(workspace, harness)
         receipt["harness_executables"] = {}
         for command_key in _harness_command_keys(plan):
             resolved_command = _expand(harness[command_key], variables)
@@ -872,6 +1088,20 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
         receipt["code_sha256"] = before["sha256"]
         if purpose == "confirmatory" and before["sha256"] != plan["validation"]["code_sha256"]:
             raise ResearchFlowExecutionError("code drift before confirmatory execution")
+        if purpose == "confirmatory" and isinstance(harness.get("data_contracts"), dict):
+            validation = _validate_data_contract(workspace, harness)
+            receipt["data_validation"] = validation
+            by_dataset = {row["dataset_id"]: row for row in validation["datasets"]}
+            for dataset in receipt["data_readiness"]["datasets"]:
+                checked = by_dataset.get(dataset["dataset_id"], {})
+                dataset["validation_status"] = "passed" if checked.get("status") == "validated" else "failed"
+                if dataset["validation_status"] == "passed":
+                    dataset["status"] = "validated"
+            receipt["data_readiness"]["ready"] = validation["ok"]
+            receipt["data_readiness"]["validation_status"] = validation["status"]
+            receipt["data_readiness"]["impact"] = "data contract validated before confirmatory execution" if validation["ok"] else "data contract validation failed"
+            if not validation["ok"]:
+                raise ResearchFlowExecutionError("data contract validation failed: " + "; ".join(validation["errors"]))
         # Output must still be absent after coding; any pre-generated result fails.
         if output.exists():
             raise ResearchFlowExecutionError("output existed before actual validation/experiment")
@@ -880,7 +1110,8 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
             argv = _expand(harness["experiment_command"], variables)
             scripts = _check_python_entries(argv, workspace)
             write_json_atomic(output / "static-check.json", {"experiment_entry_checked": True,
-                              "python_scripts_compiled": scripts, "experiment_executed": False})
+                              "python_scripts_compiled": scripts, "experiment_executed": False,
+                              "data_readiness": receipt["data_readiness"]})
         else:
             key = "validation_command" if purpose == "validation" else "experiment_command"
             run_command(_expand(harness[key], variables), purpose, workspace)
@@ -932,6 +1163,11 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
                 receipt.get("purpose") != purpose or receipt.get("schema_version") != SCHEMA):
             raise ResearchFlowExecutionError("receipt hash/identity drift")
         result.update({"status": receipt["status"], "warnings": receipt["warnings"], "code_sha256": receipt["code_sha256"]})
+        result["data_readiness"] = receipt.get("data_readiness", {})
+        if "data_validation" in receipt:
+            result["data_validation"] = receipt["data_validation"]
+        if receipt.get("reused_workspace"):
+            result["reused_workspace"] = True
         if "baseline_commit" in receipt:
             result["baseline_commit"] = receipt["baseline_commit"]
         if not receipt["verified"] or receipt["status"] != "verified":
@@ -955,7 +1191,7 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
                     _file_hash(Path(executable["path"]), allow_hardlinks=True) != executable["sha256"]):
                 raise ResearchFlowExecutionError("harness interpreter/tool fingerprint drift")
         labels = [row["label"] for row in receipt["commands"]]
-        required = (["headless"] if static_validation else
+        required = ([] if plan.get("reuse_workspace") else ["headless"] if static_validation else
                     ["headless", "validation"] if purpose == "validation" else ["confirmatory"])
         if labels[-len(required):] != required:
             raise ResearchFlowExecutionError("missing actual command receipts")

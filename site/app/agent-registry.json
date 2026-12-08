@@ -1,8 +1,8 @@
 {
   "schema_version": "workspace-0.1",
   "source": "modules/*/SPEC.md",
-  "generated_at": "2026-12-05T12:12:55+00:00",
-  "count": 41,
+  "generated_at": "2026-12-08T11:53:46+00:00",
+  "count": 42,
   "agents": [
     {
       "id": "literature",
@@ -346,7 +346,7 @@
       "id": "figure",
       "name": "科研绘图",
       "stage": "S6",
-      "version": "0.5.1",
+      "version": "0.6.1",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [
@@ -354,7 +354,9 @@
         "SVG",
         "FigureManifest",
         "FigurePreview",
-        "RenderAudit"
+        "RenderAudit",
+        "EditablePPTX",
+        "CompositionReview"
       ],
       "tools": [
         "astradraw.render",
@@ -374,6 +376,30 @@
         "AstraDraw 只产方法/框架示意图（`schematic=true`），不产实验数据结果图；数据结果图走 experiment_figures 的 verified-evidence 管线"
       ],
       "spec": "modules/figure/SPEC.md"
+    },
+    {
+      "id": "paper-tables",
+      "name": "实验表格排版",
+      "stage": "S6",
+      "version": "0.1.0",
+      "status": "pilot",
+      "owner": "research-agent",
+      "outputs": [
+        "TableLayout",
+        "LaTeX",
+        "SVG"
+      ],
+      "tools": [
+        "paper_tables"
+      ],
+      "gates": [
+        "G3"
+      ],
+      "invariants": [
+        "单元格数值来自已注册实验计划和写作槽位",
+        "排版不生成测量值"
+      ],
+      "spec": "modules/paper-tables/SPEC.md"
     },
     {
       "id": "manuscript",
@@ -823,7 +849,7 @@
       "id": "integration",
       "name": "通用 MCP 与项目目录",
       "stage": "META",
-      "version": "0.80.0",
+      "version": "0.81.0",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [
@@ -1587,7 +1613,7 @@
       "id": "research-flow",
       "name": "六阶段科研主流程",
       "stage": "M1-M6",
-      "version": "0.32.0",
+      "version": "0.35.0",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [

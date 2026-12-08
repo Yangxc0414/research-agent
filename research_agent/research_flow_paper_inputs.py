@@ -38,6 +38,7 @@ def method_writing_material(receipt, verified_workspace):
         "result_file": harness["result_file"], "methods": harness["methods"],
         "datasets": harness["datasets"], "metrics": harness["metrics"],
         "conditions": harness.get("conditions", []), "data_notes": harness.get("notes", ""),
+        "data_readiness": receipt.get("data_readiness", {"datasets": [], "ready": False, "missing_dataset_ids": []}),
         "files": catalogue, "catalogue_truncated": len(files) > len(catalogue),
         "entry_paths": sorted(entry_paths.intersection(catalogue)),
     }

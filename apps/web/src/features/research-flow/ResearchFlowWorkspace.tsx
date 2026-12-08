@@ -40,6 +40,7 @@ export function ResearchFlowWorkspace() {
   const [reviseStage, setReviseStage] = useState<StageId | "">("");
   const [revisedDomain, setRevisedDomain] = useState("");
   const [revisionFeedback, setRevisionFeedback] = useState("");
+  const [rewriteSections, setRewriteSections] = useState<string[]>([]);
   const [confirmationReason, setConfirmationReason] = useState("");
   const [hostOpen, setHostOpen] = useState(false);
   const actions = useWorkspaceStore((state) => state.actions);
@@ -283,16 +284,25 @@ export function ResearchFlowWorkspace() {
           </div>}
           {stage?.status !== "pending" && <div className="rf-recovery">
             {stage?.id === session.current_stage && (session.interrupted || (viewedStage !== "method" && ["failed", "needs_model", "needs_input", "needs_execution"].includes(stage?.status ?? ""))) && <button type="button" disabled={locked || readError} onClick={() => void act("retry")}>重试当前步骤</button>}
-            <button type="button" disabled={locked || running} onClick={() => { setReviseStage(viewedStage); setRevisedDomain(session.domain); setRevisionFeedback(""); }}>返回修改此步</button>
+            {viewedStage === "method" && ["failed", "needs_input"].includes(stage?.status ?? "") && method?.execution_plan &&
+              <button type="button" disabled={locked || readError} onClick={() => void act("retry", { reuse_workspace: true })}>复用已生成工作副本重验</button>}
+            <button type="button" disabled={locked || running} onClick={() => { setReviseStage(viewedStage); setRevisedDomain(session.domain); setRevisionFeedback(""); setRewriteSections([]); }}>返回修改此步</button>
             {reviseStage && <form className="rf-notice rf-fields" onSubmit={(event) => {
               event.preventDefault();
               const changes = reviseStage === "problem" ? { domain: revisedDomain.trim(), feedback: revisionFeedback } :
-                ["radar", "method"].includes(reviseStage) ? { feedback: revisionFeedback } : {};
+                ["radar", "method"].includes(reviseStage) ? { feedback: revisionFeedback } :
+                reviseStage === "paper" ? { feedback: revisionFeedback, sections: rewriteSections } : {};
               void act("revise", { from_stage: reviseStage, ...changes });
             }}>
               <p>重新运行「{step.label}」会使本步和下游的确认失效，历史产物仍可下载。</p>
               {reviseStage === "problem" && <label>研究领域<input required minLength={2} maxLength={500} value={revisedDomain} onChange={(event) => setRevisedDomain(event.target.value)} /></label>}
-              {["problem", "radar", "method"].includes(reviseStage) && <label>修改意见（可选）<textarea rows={2} maxLength={4000} value={revisionFeedback} onChange={(event) => setRevisionFeedback(event.target.value)} /></label>}
+              {["problem", "radar", "method", "paper"].includes(reviseStage) && <label>修改意见（可选）<textarea rows={2} maxLength={4000} value={revisionFeedback} onChange={(event) => setRevisionFeedback(event.target.value)} /></label>}
+              {reviseStage === "paper" && <fieldset className="rf-fields"><legend>只重写以下章节（不选则整稿重写）</legend>
+                {paper?.sections.map((section) => <label key={section.id} className="rf-check"><input type="checkbox"
+                  checked={rewriteSections.includes(section.id)}
+                  onChange={(event) => setRewriteSections((current) => event.target.checked ? [...current, section.id] : current.filter((id) => id !== section.id))} />
+                  {section.title}</label>)}
+              </fieldset>}
               <div className="rf-actions"><button type="submit" disabled={locked || readError || (reviseStage === "problem" && revisedDomain.trim().length < 2)}>按修改重新运行</button><button type="button" onClick={() => setReviseStage("")}>取消修改</button></div>
             </form>}
           </div>}

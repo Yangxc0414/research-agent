@@ -49,7 +49,8 @@ SOLUTION_SYSTEM = (
     "problem_evidence_refs 必须引用 problem_evidence.ref（P: 前缀），"
     "technology_evidence_refs 必须引用 technology_evidence.ref（T: 前缀），两类都不可缺。"
     "只能引用提供的 ref；无支持方案则返回空列表，禁止摘要冒充全文、编造来源或仓库链接。"
-    "不输出 repository 字段；步骤中的链接必须能回指引用的技术原文。"
+    "不要在任何字段写 URL；problem_evidence_refs 与 technology_evidence_refs 必须逐字复制 payload 中的 ref，不得缩写或追加位置后缀。"
+    "不输出 repository 字段。"
     "输出语言必须与 payload.language 一致，最多 min(5, payload.max_combinations) 个方案。"
     '只返回 JSON：{"combinations":[{"components":["..."],'
     '"mechanism":"...","expected_observation":"...","baselines":["..."],'

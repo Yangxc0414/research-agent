@@ -112,6 +112,8 @@ def audit_and_repair(model, candidate, span_by_id, schema, prompt_dir):
                 "schema": schema,
             }
             repaired = _complete_json(model, repair_prompt, repair_payload, strict=True)
+            if isinstance(repaired, dict) and isinstance(repaired.get("candidate"), dict):
+                repaired = repaired["candidate"]
             trace["repair_response"] = deepcopy(repaired)
             report = audit(repaired)
             candidate = repaired
@@ -170,6 +172,14 @@ def resolve_candidate_evidence(candidate, span_by_id, included_refs):
     return problems, list(selected.values()), unresolved_evidence, incomplete_stages
 
 
+def _as_string_list(value):
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if isinstance(item, str) and str(item).strip()]
+    if isinstance(value, str):
+        return [item.strip() for item in re.split(r"[,，;；\n]", value) if item.strip()]
+    return []
+
+
 def _resolve_evidence_items(items, span_by_id, included_refs, path, selected, stats):
     resolved = []
     for index, item in enumerate(items if isinstance(items, list) else []):
@@ -204,7 +214,7 @@ def _rows_with_ids(rows, stats):
 def resolve_problem_map(candidate, span_by_id, included_refs):
     raw = candidate.get("problem_map") if isinstance(candidate, dict) else None
     stats = {"unresolved_evidence": 0, "incomplete_objects": 0, "duplicate_ids": 0,
-             "relationship_errors": 0, "incomplete_stages": 0}
+             "relationship_errors": 0, "incomplete_stages": 0, "basis_corrections": 0}
     if not isinstance(raw, dict):
         return None, [], stats
     problem_map = deepcopy(raw)
@@ -285,6 +295,8 @@ def resolve_problem_map(candidate, span_by_id, included_refs):
             continue
         item = deepcopy(row)
         item["evidence"] = evidence
+        item["inputs"] = _as_string_list(row.get("inputs"))
+        item["outputs"] = _as_string_list(row.get("outputs"))
         if item["id"] in seen_pipeline_ids:
             stats["duplicate_ids"] += 1
             continue
@@ -300,10 +312,13 @@ def resolve_problem_map(candidate, span_by_id, included_refs):
         if not isinstance(row, dict) or not all(isinstance(row.get(key), str) and row[key].strip() for key in required):
             stats["incomplete_stages"] += 1
             continue
+        inputs = _as_string_list(row.get("inputs"))
+        outputs = _as_string_list(row.get("outputs"))
+        constraints = _as_string_list(row.get("constraints"))
         try:
             solution_stage_card(row["label"], {"purpose": row["cross_domain_function"],
-                                               "inputs": row.get("inputs"), "outputs": row.get("outputs"),
-                                               "constraints": row.get("constraints")}, "", [])
+                                               "inputs": inputs, "outputs": outputs,
+                                               "constraints": constraints}, "", [])
         except ValueError:
             stats["incomplete_stages"] += 1
             continue
@@ -318,6 +333,9 @@ def resolve_problem_map(candidate, span_by_id, included_refs):
             continue
         item = deepcopy(row)
         item["evidence"] = evidence
+        item["inputs"] = inputs
+        item["outputs"] = outputs
+        item["constraints"] = constraints
         if item["id"] in seen_stage_ids:
             stats["duplicate_ids"] += 1
             continue
@@ -329,6 +347,7 @@ def resolve_problem_map(candidate, span_by_id, included_refs):
     interventions = []
     relation_pairs = set()
     seen_relation_ids = set()
+    stage_status = {row["id"]: row.get("status") for row in intervention_stages}
     for row in collections["interventions"]:
         required = ("id", "problem_id", "stage_id", "intervention_reason", "expected_observation")
         if not isinstance(row, dict) or not all(isinstance(row.get(key), str) and row[key].strip() for key in required):
@@ -350,6 +369,10 @@ def resolve_problem_map(candidate, span_by_id, included_refs):
         relation_pairs.add(pair)
         item = deepcopy(row)
         item["selection_evidence"] = evidence
+        expected_basis = "model_inferred" if stage_status.get(row["stage_id"]) == "inferred_intervention" else "paper_reported"
+        if item.get("basis") != expected_basis:
+            stats["basis_corrections"] += 1
+        item["basis"] = expected_basis
         selected.update(temp_selected)
         interventions.append(item)
 

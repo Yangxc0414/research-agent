@@ -32,10 +32,16 @@ class FlowModel:
         self.tasks = []
         self.force_radar_supplement = False
         self.radar_ref_suffix = ""
+        self.omit_screening_once = False
 
     def complete(self, messages, json_mode=True):
         payload = json.loads(messages[-1]["content"])
         self.tasks.append(payload)
+        if payload.get("task") == "m1_screening_repair":
+            return json.dumps({"screening": [
+                {"ref": ref, "decision": "include", "reason": "This paper directly evaluates the selected domain."}
+                for ref in payload["readable_refs"]
+            ]})
         if payload.get("task") == "m1_validate":
             return json.dumps({"ok": True, "issues": [], "warnings": [], "summary": "M1 candidate passed"})
         if payload.get("task") == "m1_repair":
@@ -120,6 +126,9 @@ class FlowModel:
             result["repository_matches"] = [{"paper_ref": context["ref"], "path": file["path"],
                                              "detail": "Repository exposes the entry point.",
                                              "quote": file["text"].splitlines()[0]}]
+        if self.omit_screening_once:
+            result.pop("screening", None)
+            self.omit_screening_once = False
         return json.dumps(result)
 
 
@@ -252,7 +261,7 @@ for cell in plan['cells']:
         frame = self.artifact(state, "problem")["frame"]
         card = frame["problem_space"]["problems"][0]
         with mock.patch.object(self.service, "_retrieve", side_effect=AssertionError("already covered by local index")):
-            state = self.act(state, "select_problem", {"problem_id": card["id"], "stage_id": "STG-01"})
+            state = self.act(state, "select_problem", {"problem_id": card["id"], "problem_stage": "STG-01"})
         self.assertEqual(state["stages"][1]["status"], "ready")
         artifact = self.artifact(state, "radar")
         self.assertEqual(artifact["stage_card"]["inputs"], ["candidate records"])
@@ -311,7 +320,7 @@ for cell in plan['cells']:
         state = self.act(state, "retry")
         history = self.service.get(session_id)["stages"][1]["activity"]
         self.assertEqual([item["attempt"] for item in history], [1, 2])
-        self.assertIn("阶段模型调用失败", history[0]["error"])
+        self.assertIn("model call failed: ValueError", history[0]["error"])
         self.assertEqual(history[-1]["status"], "completed")
         replies = [event["reply"] for event in history[-1]["events"] if "reply" in event]
         self.assertTrue(any("needs_supplement" in text for text in replies))
@@ -342,10 +351,45 @@ for cell in plan['cells']:
         self.assertEqual(state["current_stage"], "paper")
         return state
 
+    def test_paper_audit_failure_keeps_draft_and_blocks_confirmation(self):
+        state = self.through_rqs()
+        state = self.service._load(state["session_id"])
+        state["generation_token"] = "test-paper-audit-token"
+        self.service._commit(state, "test.paper_audit")
+        snapshot = copy.deepcopy(state)
+        with mock.patch.object(self.service, "_generate", return_value=({"audit": {"ok": False}, "status": "needs_input"}, {})):
+            self.service._work(snapshot, "paper")
+        saved = self.service.get(state["session_id"])
+        self.assertEqual(saved["stages"][4]["status"], "needs_input")
+        self.assertIsNotNone(saved["stages"][4].get("artifact"))
+        self.assertIn("草稿已保留", saved["stages"][4]["error"])
+
+    def test_model_required_error_detail_is_preserved(self):
+        state = self.through_paper()
+        state = self.service._load(state["session_id"])
+        state["generation_token"] = "test-model-error-token"
+        self.service._commit(state, "test.model_error")
+        with mock.patch.object(self.service, "_generate", side_effect=ModelRequiredError("model reply is not a JSON object")):
+            self.service._work(copy.deepcopy(state), "paper")
+        saved = self.service.get(state["session_id"])
+        self.assertEqual(saved["stages"][4]["status"], "needs_model")
+        self.assertEqual(saved["stages"][4]["error"], "model reply is not a JSON object")
+
+    def test_paper_revise_can_rewrite_only_selected_sections(self):
+        state = self.through_paper()
+        before = self.artifact(state, "paper")
+        self.model.paper.payloads = []
+        state = self.act(state, "revise", {"from_stage": "paper", "sections": ["introduction"],
+                                           "feedback": "Rewrite only the introduction.", "human_reason": "定点修订引言。"})
+        after = self.artifact(state, "paper")
+        drafted = [payload["section_id"] for payload in self.model.paper.payloads if payload.get("task") == "paper_section"]
+        self.assertEqual(drafted, ["introduction"])
+        self.assertEqual(after["sections"][1]["text"], before["sections"][1]["text"])
+
     def test_retrieval_budgets_use_separate_defaults_and_keep_legacy_value(self):
         state = self.create()
-        self.assertEqual(state["config"]["max_sources"], 16)
-        self.assertEqual(state["config"]["technology_max_sources"], 12)
+        self.assertEqual(state["config"]["max_sources"], 32)
+        self.assertEqual(state["config"]["technology_max_sources"], 24)
         self.assertEqual(state["config"]["layout"]["target_pages"], 8)
         self.assertEqual(state["config"]["layout"]["profile_id"], "meeting_8p")
 
@@ -385,6 +429,167 @@ for cell in plan['cells']:
         self.assertEqual(result["documents"], [full_paper])
         self.assertEqual(result["local_corpus"], "inputs/technology/attempt-2/corpus")
         self.assertTrue((target / "harvest-receipt.json").is_file())
+
+    def test_m2_arxiv_accepts_established_long_method_query(self):
+        from research_agent.arxiv_harvest import HarvestReceipt
+
+        state = self.create()
+        self.source_patch.stop()
+        state["config"].update(technology_source="arxiv", allow_network=True, technology_max_sources=18)
+        state["stages"][1]["attempt"] = 2
+        target = self.project / "runs" / state["session_id"] / "inputs" / "technology" / "attempt-2"
+        (target / "corpus").mkdir(parents=True)
+        (target / "corpus" / "paper.txt").write_text("Complete methods.", encoding="utf-8")
+        query = "false positive rate upper confidence bound binomial proportion clopper pearson distribution shift"
+        routes = [{"query": query, "purpose": "Estimate bounded false-positive risk"}]
+        receipt = HarvestReceipt(status="ok", question=query, literature=literature(),
+                                 query_plan=[{"query": query, "hits": 4, "status": "ok"}])
+        with mock.patch.object(self.model, "complete", return_value=json.dumps({"routes": routes})) as complete:
+            with mock.patch("research_agent.arxiv_harvest.harvest", return_value=receipt) as harvest:
+                with mock.patch.object(self.service, "_full_documents", return_value=[]):
+                    self.service._retrieve(state, "technology", "statistical methods", self.model)
+        self.assertEqual(complete.call_count, 1)
+        harvest.assert_called_once()
+        self.assertEqual(harvest.call_args.kwargs["planned_routes"], routes)
+
+    def test_m2_arxiv_adapts_zero_hit_routes(self):
+        from research_agent.arxiv_harvest import HarvestReceipt
+
+        state = self.create()
+        self.source_patch.stop()
+        state["config"].update(technology_source="arxiv", allow_network=True, technology_max_sources=18)
+        state["stages"][1]["attempt"] = 2
+        target = self.project / "runs" / state["session_id"] / "inputs" / "technology" / "attempt-2"
+        (target / "corpus").mkdir(parents=True)
+        (target / "corpus" / "paper.txt").write_text("Complete methods.", encoding="utf-8")
+        initial_routes = [{"query": "rare method name evaluation", "purpose": "Specific method"},
+                          {"query": "risk control", "purpose": "Broader mechanism"}]
+        repaired_routes = [{"query": "conformal risk control", "purpose": "Bounded risk control"},
+                           {"query": "sequential testing", "purpose": "Alternative mechanism"}]
+        initial = HarvestReceipt(status="ok", question=initial_routes[0]["query"], literature=literature(),
+                                 query_plan=[{"query": initial_routes[0]["query"], "hits": 0, "status": "ok"},
+                                             {"query": initial_routes[1]["query"], "hits": 5, "status": "ok"}])
+        final = HarvestReceipt(status="ok", question=repaired_routes[0]["query"], literature=literature(),
+                               candidates=[{"title": "New conformal paper", "arxiv_id": "arXiv:2601.00001"}],
+                               query_plan=[{"query": repaired_routes[0]["query"], "hits": 8, "status": "ok"},
+                                           {"query": repaired_routes[1]["query"], "hits": 6, "status": "ok"}])
+        with mock.patch.object(self.model, "complete", side_effect=[json.dumps({"routes": initial_routes}),
+                                                                      json.dumps({"routes": repaired_routes})]) as complete:
+            with mock.patch("research_agent.arxiv_harvest.harvest", side_effect=[initial, final]) as harvest:
+                with mock.patch.object(self.service, "_full_documents", return_value=[]):
+                    result = self.service._retrieve(state, "technology", "statistical methods", self.model)
+        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(harvest.call_count, 2)
+        self.assertEqual(harvest.call_args.kwargs["planned_routes"], repaired_routes)
+        self.assertEqual(result["retrieval_adaptation"]["reasons"], ["zero_hit_routes", "model_gap_audit"])
+        self.assertEqual(result["retrieval_adaptation"]["new_candidate_titles"], ["New conformal paper"])
+        self.assertTrue((target / "harvest-receipt-initial.json").is_file())
+
+    def test_m2_arxiv_adapts_partial_search_failures(self):
+        from research_agent.arxiv_harvest import HarvestReceipt
+
+        state = self.create()
+        self.source_patch.stop()
+        state["config"].update(technology_source="arxiv", allow_network=True, technology_max_sources=18)
+        state["stages"][1]["attempt"] = 2
+        target = self.project / "runs" / state["session_id"] / "inputs" / "technology" / "attempt-2"
+        (target / "corpus").mkdir(parents=True)
+        (target / "corpus" / "paper.txt").write_text("Complete methods.", encoding="utf-8")
+        initial_routes = [{"query": "narrow query", "purpose": "Narrow"}, {"query": "stable retrieval", "purpose": "Stable"}]
+        repaired_routes = [{"query": "broad query reformulation", "purpose": "Broad"}, {"query": "stable retrieval", "purpose": "Stable"}]
+        initial = HarvestReceipt(status="ok", question=initial_routes[0]["query"], literature=literature(),
+                                 candidates=[{"title": "Existing paper", "arxiv_id": "arXiv:2601.00001"}],
+                                 query_plan=[{"query": initial_routes[0]["query"], "hits": 0, "status": "failed"},
+                                             {"query": initial_routes[1]["query"], "hits": 5, "status": "ok"}],
+                                 errors=["search failed for 'route-1': HTTP 429"])
+        final = HarvestReceipt(status="ok", question=repaired_routes[0]["query"], literature=literature(),
+                               candidates=[{"title": "Existing paper", "arxiv_id": "arXiv:2601.00001"},
+                                           {"title": "New paper", "arxiv_id": "arXiv:2601.00002"}],
+                               query_plan=[{"query": repaired_routes[0]["query"], "hits": 8, "status": "ok"},
+                                           {"query": repaired_routes[1]["query"], "hits": 5, "status": "ok"}])
+        with mock.patch.object(self.model, "complete", side_effect=[json.dumps({"routes": initial_routes}),
+                                                                      json.dumps({"needs_followup": True, "reason": "broaden failed route", "routes": repaired_routes})]):
+            with mock.patch("research_agent.arxiv_harvest.harvest", side_effect=[initial, final]) as harvest:
+                with mock.patch.object(self.service, "_full_documents", return_value=[]):
+                    result = self.service._retrieve(state, "technology", "statistical methods", self.model)
+        self.assertEqual(harvest.call_count, 2)
+        self.assertIn("partial_search_failure", result["retrieval_adaptation"]["reasons"])
+        self.assertEqual(result["retrieval_adaptation"]["final_candidate_count"], 2)
+
+    def test_m2_arxiv_adapts_homogeneous_routes(self):
+        from research_agent.arxiv_harvest import HarvestReceipt
+
+        state = self.create()
+        self.source_patch.stop()
+        state["config"].update(technology_source="arxiv", allow_network=True, technology_max_sources=18)
+        state["stages"][1]["attempt"] = 2
+        target = self.project / "runs" / state["session_id"] / "inputs" / "technology" / "attempt-2"
+        (target / "corpus").mkdir(parents=True)
+        (target / "corpus" / "paper.txt").write_text("Complete methods.", encoding="utf-8")
+        initial_routes = [{"query": "conformal risk control calibration", "purpose": "Calibration"},
+                          {"query": "conformal risk control inference", "purpose": "Inference"}]
+        repaired_routes = [{"query": "sequential testing", "purpose": "Alternative mechanism"},
+                           {"query": "distribution free calibration", "purpose": "Alternative evaluation"}]
+        initial = HarvestReceipt(status="ok", question=initial_routes[0]["query"], literature=literature(),
+                                 candidates=[{"query_id": "route-1", "title": "Conformal calibration"},
+                                             {"query_id": "route-2", "title": "Conformal inference"}],
+                                 query_plan=[{"query": row["query"], "hits": 5, "status": "ok"} for row in initial_routes])
+        final = HarvestReceipt(status="ok", question=repaired_routes[0]["query"], literature=literature(),
+                               query_plan=[{"query": row["query"], "hits": 5, "status": "ok"} for row in repaired_routes])
+        with mock.patch.object(self.model, "complete", side_effect=[json.dumps({"routes": initial_routes}),
+                                                                      json.dumps({"needs_followup": True, "reason": "Both routes return the same mechanism family.", "routes": repaired_routes})]):
+            with mock.patch("research_agent.arxiv_harvest.harvest", side_effect=[initial, final]) as harvest:
+                with mock.patch.object(self.service, "_full_documents", return_value=[]):
+                    result = self.service._retrieve(state, "technology", "statistical methods", self.model)
+        self.assertEqual(harvest.call_count, 2)
+        self.assertEqual(result["retrieval_adaptation"]["reasons"], ["model_gap_audit"])
+        self.assertEqual(harvest.call_args.kwargs["planned_routes"], repaired_routes)
+
+    def test_m2_arxiv_model_can_reject_lexical_followup(self):
+        from research_agent.arxiv_harvest import HarvestReceipt
+
+        state = self.create()
+        self.source_patch.stop()
+        state["config"].update(technology_source="arxiv", allow_network=True, technology_max_sources=18)
+        state["stages"][1]["attempt"] = 2
+        target = self.project / "runs" / state["session_id"] / "inputs" / "technology" / "attempt-2"
+        (target / "corpus").mkdir(parents=True)
+        (target / "corpus" / "paper.txt").write_text("Complete methods.", encoding="utf-8")
+        routes = [{"query": "conformal risk control calibration", "purpose": "Calibration"},
+                  {"query": "conformal risk control inference", "purpose": "Inference"}]
+        receipt = HarvestReceipt(status="ok", question=routes[0]["query"], literature=literature(),
+                                 candidates=[{"query_id": "route-1", "title": "Distribution-free calibration"},
+                                             {"query_id": "route-2", "title": "Sequential inference"}],
+                                 query_plan=[{"query": row["query"], "hits": 5, "status": "ok"} for row in routes])
+        with mock.patch.object(self.model, "complete", side_effect=[json.dumps({"routes": routes}),
+                                                                      json.dumps({"needs_followup": False, "reason": "The hit papers cover distinct mechanisms.", "routes": routes})]):
+            with mock.patch("research_agent.arxiv_harvest.harvest", return_value=receipt) as harvest:
+                with mock.patch.object(self.service, "_full_documents", return_value=[]):
+                    result = self.service._retrieve(state, "technology", "statistical methods", self.model)
+        self.assertEqual(harvest.call_count, 1)
+        self.assertFalse(result["retrieval_adaptation"]["needs_followup"])
+
+    def test_m2_arxiv_skips_gap_audit_for_high_yield_distinct_routes(self):
+        from research_agent.arxiv_harvest import HarvestReceipt
+
+        state = self.create()
+        self.source_patch.stop()
+        state["config"].update(technology_source="arxiv", allow_network=True, technology_max_sources=18)
+        state["stages"][1]["attempt"] = 2
+        target = self.project / "runs" / state["session_id"] / "inputs" / "technology" / "attempt-2"
+        (target / "corpus").mkdir(parents=True)
+        (target / "corpus" / "paper.txt").write_text("Complete methods.", encoding="utf-8")
+        routes = [{"query": "conformal risk control", "purpose": "Calibration"},
+                  {"query": "sequential testing", "purpose": "Inference"}]
+        candidates = [{"query_id": "route-%d" % (index % 2 + 1), "title": "Paper %d" % index} for index in range(10)]
+        receipt = HarvestReceipt(status="ok", question=routes[0]["query"], literature=literature(), candidates=candidates,
+                                 query_plan=[{"query": row["query"], "hits": 5, "status": "ok"} for row in routes])
+        with mock.patch.object(self.model, "complete", return_value=json.dumps({"routes": routes})) as complete:
+            with mock.patch("research_agent.arxiv_harvest.harvest", return_value=receipt) as harvest:
+                with mock.patch.object(self.service, "_full_documents", return_value=[]):
+                    self.service._retrieve(state, "technology", "statistical methods", self.model)
+        self.assertEqual(complete.call_count, 1)
+        self.assertEqual(harvest.call_count, 1)
 
     def test_paper_reuses_verified_workspace_scan_and_detects_later_file_edit(self):
         from research_agent import research_flow_execution as execution
@@ -696,6 +901,32 @@ for cell in plan['cells']:
             self.assertEqual(span["page"], 5)
             self.assertEqual(context[0]["text"][span["text_start"]:][:len(span["text"])], span["text"])
 
+    def test_m1_repairs_only_missing_screening_without_losing_problem_map(self):
+        self.model.omit_screening_once = True
+        state = self.create()
+        tasks = [task.get("task") for task in self.model.tasks]
+        self.assertIn("m1_screening_repair", tasks)
+        self.assertLess(tasks.index("m1_screening_repair"), tasks.index("m1_validate"))
+        artifact = self.artifact(state, "problem")
+        self.assertTrue(artifact["frame"]["problem_map"]["interventions"])
+        self.assertTrue(artifact["corpus_screening"]["papers"])
+
+    def test_m1_normalizes_relation_basis_from_stage_status(self):
+        original = self.model.complete
+
+        def wrong_basis(messages, json_mode=True):
+            reply = json.loads(original(messages, json_mode=json_mode))
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_problem_space":
+                reply["problem_map"]["interventions"][0]["basis"] = "paper_reported"
+            return json.dumps(reply)
+
+        with mock.patch.object(self.model, "complete", side_effect=wrong_basis):
+            state = self.create()
+        artifact = self.artifact(state, "problem")
+        self.assertEqual(artifact["frame"]["problem_map"]["interventions"][0]["basis"], "model_inferred")
+        self.assertEqual(artifact["frame"]["reading_coverage"]["m1_basis_corrections"], 1)
+
     def test_m1_keeps_screening_report_when_no_papers_are_in_scope(self):
         complete = self.model.complete
 
@@ -788,7 +1019,7 @@ for cell in plan['cells']:
             payload = json.loads(messages[-1]["content"])
             task = payload.get("task")
             if task == "m1_validate":
-                return json.dumps({"ok": False, "issues": [{"path": "problems[0]", "severity": "error",
+                return json.dumps({"ok": False, "issues": [{"path": "problems[0]", "severity": "warning",
                                    "reason": "Check whether the evidence is sufficient."}], "warnings": []})
             if task == "m1_repair":
                 return json.dumps(payload["candidate"])
@@ -806,6 +1037,26 @@ for cell in plan['cells']:
         self.assertFalse(artifact["validation"]["ok"])
         self.assertEqual(len(artifact["frame"]["problem_space"]["problems"]), 1)
         self.assertEqual(len(artifact["frame"]["problem_space"]["problems"][0]["evidence"]), 1)
+
+    def test_m1_validation_error_blocks_h1(self):
+        original = self.model.complete
+
+        def reviewed(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_validate":
+                return json.dumps({"ok": False, "issues": [{"path": "problem_map.problems[0]", "severity": "error",
+                                   "reason": "Evidence span does not support the claim."}], "warnings": []})
+            if payload.get("task") == "m1_repair":
+                return json.dumps(payload["candidate"])
+            return original(messages, json_mode=json_mode)
+
+        with mock.patch.object(self.model, "complete", side_effect=reviewed):
+            state = self.create()
+        self.assertEqual(state["stages"][0]["status"], "needs_input")
+        self.assertIn("error", state["stages"][0]["error"].lower())
+        problem_id = self.artifact(state, "problem")["frame"]["problem_space"]["problems"][0]["id"]
+        with self.assertRaisesRegex(ResearchFlowError, "M1 证据校验未通过"):
+            self.act(state, "select_problem", {"problem_id": problem_id, "problem_stage": "retrieval"})
 
     def test_m1_model_review_outage_keeps_generated_candidates(self):
         original = self.model.complete
@@ -1084,8 +1335,8 @@ for cell in plan['cells']:
                                  "status": "paper_implemented"}],
             "intervention_stages": [
                 {"id": "STG-01", "label": "Offline evaluation", "domain_description": "Evaluate fixed records.",
-                 "cross_domain_function": "Report group errors", "inputs": ["records"], "outputs": ["report"],
-                 "constraints": [], "pipeline_stage_ids": ["PIPE-01"], "evidence": valid,
+                 "cross_domain_function": "Report group errors", "inputs": "records, labels", "outputs": "report",
+                 "constraints": "fixed groups", "pipeline_stage_ids": ["PIPE-01"], "evidence": valid,
                  "status": "inferred_intervention"},
                 {"id": "STG-BAD", "label": "Malformed", "domain_description": "Bad stage.",
                  "cross_domain_function": "Bad function", "inputs": ["records"], "outputs": ["report"],
@@ -1104,6 +1355,9 @@ for cell in plan['cells']:
         self.assertEqual(len(resolved["problems"]), 1)
         self.assertEqual(resolved["problems"][0]["statement"], "Valid second")
         self.assertEqual(len(resolved["intervention_stages"]), 1)
+        self.assertEqual(resolved["intervention_stages"][0]["inputs"], ["records", "labels"])
+        self.assertEqual(resolved["intervention_stages"][0]["outputs"], ["report"])
+        self.assertEqual(resolved["intervention_stages"][0]["constraints"], ["fixed groups"])
         self.assertEqual(len(resolved["interventions"]), 1)
         self.assertEqual(resolved["interventions"][0]["id"], "REL-GOOD")
         self.assertEqual(len(selected), 1)

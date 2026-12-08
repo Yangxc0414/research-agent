@@ -1,6 +1,8 @@
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest.mock import patch
 
 from research_agent.adapters.arxiv_fetcher import (
     ArxivFetchError,
@@ -85,6 +87,21 @@ class ArxivFetcherTest(unittest.TestCase):
             "all:electron AND all:proton",
         ):
             self.assertEqual(build_all_query(raw), raw)
+
+    def test_429_retries_after_backoff(self):
+        calls = {"count": 0}
+
+        def transport(request):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise urllib.error.HTTPError(request.full_url, 429, "Too Many Requests", {}, None)
+            return ATOM.encode("utf-8")
+
+        with patch("research_agent.adapters.arxiv_fetcher.time.sleep") as sleep:
+            result = ArxivFetcher(min_interval=0, transport=transport).search_query("all:agent", max_results=2)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(calls["count"], 2)
+        sleep.assert_called_once_with(3.0)
 
     def test_network_requires_explicit_permission(self):
         with tempfile.TemporaryDirectory() as tmp:

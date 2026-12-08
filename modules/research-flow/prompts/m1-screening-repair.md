@@ -1,0 +1,3 @@
+Return only JSON {"screening":[{"ref":"...","decision":"include|exclude|undecided","reason":"..."}]}.
+
+The main problem map has already been generated and must not be rewritten. Complete only the missing literature screening table for the supplied readable_refs. Include exactly one row per readable ref. A paper is in scope only when its own method, evaluation or conclusions directly address the requested domain; exclude adjacent mentions and keep undecided when evidence is insufficient. Reasons must be concise Chinese strings. Do not invent publication status, repositories, evidence or results.
