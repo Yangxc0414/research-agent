@@ -226,10 +226,13 @@ def render_working_latex(paper):
             for figure in paper["figures"]:
                 if figure["kind"] == "schematic":
                     if figure.get("publication_asset"):
-                        lines.extend([r"\begin{figure*}[t]", r"\centering",
-                                      r"\includegraphics[width=\textwidth]{%s.pdf}" % figure["figure_id"],
+                        single = any(row.get("artifact") == figure["figure_id"] and row.get("width") == "single"
+                                     for row in paper.get("artifact_plan", []))
+                        environment, width = ("figure", r"\linewidth") if single else ("figure*", r"\textwidth")
+                        lines.extend([r"\begin{%s}[t]" % environment, r"\centering",
+                                      r"\includegraphics[width=%s]{%s.pdf}" % (width, figure["figure_id"]),
                                       r"\caption{%s}" % _text(figure["caption"]),
-                                      r"\label{fig:%s}" % figure["figure_id"], r"\end{figure*}"])
+                                      r"\label{fig:%s}" % figure["figure_id"], r"\end{%s}" % environment])
                     else:
                         method = _method_figure(figure, zh)
                         if method:

@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from .paths import REPO_ROOT
 from .research_flow_execution import MODEL_ENV
 from .research_flow_reading import _public_name, _read_request, json_bytes
+from .research_flow_writing import SECTIONS
 
 _TEXT_SUFFIXES = {".py", ".go", ".rs", ".java", ".js", ".ts", ".r", ".jl", ".md", ".rst", ".c", ".cpp"}
 _CREDENTIAL = re.compile(r"sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
@@ -47,6 +48,7 @@ def load_reference_cards(path=REFERENCE_CATALOG):
         for field in ("id", "title", "source", "version", "template"):
             require(nonempty(card.get(field)), key + "." + field)
         require(card["id"] not in seen, key + ".id（重复）")
+        require("field" not in card or nonempty(card["field"]), key + ".field")
         seen.add(card["id"])
         require(pages(card.get("body_pages")), key + ".body_pages")
         require("appendix_pages" in card and (card["appendix_pages"] is None or pages(card["appendix_pages"])),
@@ -59,6 +61,7 @@ def load_reference_cards(path=REFERENCE_CATALOG):
             for name in ("name", "purpose"):
                 require(nonempty(section.get(name)), field + "." + name)
             require(pages(section.get("pages")), field + ".pages")
+            require("role" not in section or section["role"] in SECTIONS, field + ".role")
             length = section.get("length_pages")
             require(type(length) in (float, int) and 0 < length <= 10000 and math.isfinite(length),
                     field + ".length_pages")

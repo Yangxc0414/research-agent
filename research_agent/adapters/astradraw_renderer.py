@@ -72,7 +72,7 @@ LEGIBILITY_LAST: Dict[str, Any] = {}
 
 
 def _legibility_pass(scene: Dict[str, Any]) -> Dict[str, Any]:
-    """Centre box labels and lift small glyphs before handing a scene to AstraDraw.
+    """Centre sole box labels and lift small glyphs before rendering.
 
     The vendored renderer already understands halign=center and
     dominant-baseline=central; it does not enforce a readable size or decide
@@ -98,27 +98,35 @@ def _legibility_pass(scene: Dict[str, Any]) -> Dict[str, Any]:
         if obj.get("type") == "rect" and obj.get("role") == "module"
     ]
     raised = 0
-    centred = 0
-    for obj in objects:
+    labels = []
+    for index, obj in enumerate(objects):
         if obj.get("type") != "text":
             continue
         size = float(obj.get("fontSize") or floor)
         if size < floor:
             obj["fontSize"] = floor
             raised += 1
-        if boxes and float(obj.get("width") or 0) > 0:
-            tx, ty = float(obj["x"]), float(obj["y"])
-            tw, th = float(obj["width"]), float(obj["height"])
-            for bx, by, bw, bh in boxes:
-                inside = (tx >= bx - 1 and tx + tw <= bx + bw + 1 and
-                          ty >= by - 1 and ty + th <= by + bh + 1)
-                if inside and tw >= bw * 0.6:
-                    obj.update({"x": bx, "y": by, "width": bw, "height": bh,
-                                "halign": "center", "valign": "middle"})
-                    centred += 1
-                    break
+        if boxes:
+            labels.append((index, float(obj["x"]), float(obj["y"]),
+                           float(obj.get("width") or 0), float(obj.get("height") or 0)))
+
+    centred = set()
+    for bx, by, bw, bh in boxes:
+        contained = [
+            (index, width)
+            for index, left, top, width, height in labels
+            if bx - 1 <= left and left + width <= bx + bw + 1
+            and by - 1 <= top and top + height <= by + bh + 1
+        ]
+        if len(contained) != 1:
+            continue
+        index, width = contained[0]
+        if width <= 0 or width < bw * 0.6 or index in centred:
+            continue
+        objects[index].update(x=bx, y=by, width=bw, height=bh, halign="center", valign="middle")
+        centred.add(index)
     LEGIBILITY_LAST.clear()
-    LEGIBILITY_LAST.update({"font_floor": floor, "raised": raised, "centred": centred})
+    LEGIBILITY_LAST.update({"font_floor": floor, "raised": raised, "centred": len(centred)})
     return safe
 
 

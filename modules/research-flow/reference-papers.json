@@ -1,6 +1,7 @@
 [
   {
     "id": "codamosa-icse-2023",
+    "field": "se",
     "title": "CodaMOSA: Escaping Coverage Plateaus in Test Generation with Pre-trained Large Language Models",
     "source": "https://www.carolemieux.com/codamosa_icse23.pdf",
     "version": "ICSE 2023 conference paper, author-hosted 13-page PDF",
@@ -21,6 +22,7 @@
   },
   {
     "id": "testpilot-arxiv-v4",
+    "field": "se",
     "title": "An Empirical Evaluation of Using Large Language Models for Automated Unit Test Generation",
     "source": "https://arxiv.org/pdf/2302.06527v4",
     "version": "arXiv:2302.06527v4, 21-page manuscript",
@@ -42,6 +44,7 @@
   },
   {
     "id": "yang-unit-test-evaluation-arxiv-v2",
+    "field": "se",
     "title": "On the Evaluation of Large Language Models in Unit Test Generation",
     "source": "https://arxiv.org/pdf/2406.18181v2",
     "version": "arXiv:2406.18181v2, 13-page manuscript",

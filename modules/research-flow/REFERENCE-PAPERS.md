@@ -6,12 +6,15 @@
 
 实录以所链接 PDF 的物理页码为准。正文和参考文献同页时，正文范围保留这一页；`length_pages` 是含该节图表在内的粗估，不是逐字计量。首轮优先参考三种安排：在方法处放解释机制的图，先写清 RQ、比较条件和指标，再按 RQ 放表；只有宽比较占双栏。长版稿用于看编排方式，不直接把它的字数或比例套进十页稿。
 
+可选字段：卡片级 `field` 标记领域（如 `ai`、`se`），篇幅档案的 `reference_fields` 据此筛选范文，未标记的卡片总会保留；章节级 `role` 取 `abstract`、`introduction`、`related_work`、`method`、`experiments`、`discussion`、`conclusion` 之一。标了 role 的卡片会参与篇幅分布统计，大纲收到各节篇幅占比的中位数作为起点。合并章节（如“讨论与相关工作”）不要标 role；未标 role 的章节不计入占比。
+
 以下是录入示例，非真实论文，不要加入目录：
 
 ```json
 [
   {
     "id": "example",
+    "field": "ai",
     "title": "Example Study",
     "source": "https://example.org/paper",
     "version": "conference version",
@@ -19,7 +22,7 @@
     "body_pages": [1, 9],
     "appendix_pages": null,
     "sections": [
-      {"name": "Method", "purpose": "Explain the mechanism and its inputs", "pages": [3, 5], "length_pages": 2.0}
+      {"name": "Method", "role": "method", "purpose": "Explain the mechanism and its inputs", "pages": [3, 5], "length_pages": 2.0}
     ],
     "artifacts": [
       {"kind": "figure", "label": "Figure 1", "page": 3, "width": "double", "purpose": "Show the method overview"}

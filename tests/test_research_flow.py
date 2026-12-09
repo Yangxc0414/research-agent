@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -366,6 +367,56 @@ for cell in plan['cells']:
         self.assertIn("xxx", paper["latex"])
         self.assertNotIn("display_tables", paper)
         self.assertTrue(all(slot["status"] == "pending_evidence" for slot in paper["slots"]))
+
+    def test_m5_dsh_selects_a_table_reference_and_m6_reuses_the_layout_and_slots(self):
+        patch_path = self.root / "dsh.patch.yml"
+        patch_path.touch()
+        catalog_path = self.root / "catalog.json"
+        write_json_atomic(catalog_path, [
+            {"id": name, "category": "实验表格", "title": name, "note": "Compare methods",
+             "source": name, "preview": name + ".png"} for name in ("convnext", "heads")
+        ])
+        for name in ("convnext", "heads"):
+            (self.root / (name + ".png")).touch()
+
+        def dsh_reply(prompt, directory, patch_file, label, timeout):
+            self.assertEqual(patch_file, patch_path)
+            self.assertIn("convnext", prompt)
+            self.assertIn("heads", prompt)
+            self.assertIn("read_image", prompt)
+            self.assertNotIn("{{RESULT:", prompt)
+            rq = json.loads(prompt.split("not the reply format.\n", 1)[1].split("\n\n", 1)[0])["allowed_caption_keys"][0]
+            images = sorted(directory.glob("*.png"))
+            self.assertEqual(len(images), 2)
+            write_json_atomic(directory / (label + ".json"), {
+                "reference": {"id": "heads", "borrow": "Adjacent comparison rows"},
+                "design": {"captions": {rq: "Paired method comparison"}},
+            })
+            return [images[1].name]
+
+        previews = [{"type": "text", "text": "reference"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,cG5n"}}]
+        with mock.patch.dict(os.environ, {"RESEARCH_M5_DSH_PATCH": str(patch_path)}), \
+             mock.patch("research_agent.artwork_assets.DEFAULT_CATALOG", catalog_path), \
+             mock.patch("research_agent.artwork_assets.ArtworkLibrary.previews", return_value=previews), \
+             mock.patch("research_agent.figure_dsh._run_dsh", side_effect=dsh_reply) as dsh:
+            state = self.through_paper()
+            paper = self.artifact(state, "paper")
+            self.assertEqual(paper["table_design"]["references"][0]["id"], "heads")
+            self.assertIn(r"\caption{Paired method comparison}", paper["latex"])
+            self.assertIn("{{RESULT:", paper["markdown"])
+            state = self.act(state, "revise", {"from_stage": "paper", "sections": ["introduction"]})
+            revised = self.artifact(state, "paper")
+            self.assertEqual(revised["table_design"], paper["table_design"])
+            state = self.act(state, "confirm_paper", {"paper_sha256": revised["paper_sha256"]})
+            state = self.execute_stage(state, "confirmatory")
+            filled = self.artifact(state, "results")["paper"]
+            dsh.assert_called_once()
+        self.assertEqual(filled["table_design"], paper["table_design"])
+        self.assertEqual({slot["cell_id"]: slot["slot_id"] for slot in filled["slots"]},
+                         {slot["cell_id"]: slot["slot_id"] for slot in paper["slots"]})
+        self.assertIn(r"\caption{Paired method comparison}", filled["latex"])
+        self.assertTrue(all(slot["status"] == "filled" for slot in filled["slots"]))
 
     def test_paper_audit_failure_keeps_draft_and_blocks_confirmation(self):
         state = self.through_rqs()

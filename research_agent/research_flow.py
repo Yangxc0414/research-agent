@@ -582,6 +582,19 @@ class ResearchFlowService:
                 return model
         raise StageModelConfigError("当前阶段尚未绑定模型，也没有可用的 DeepSeek 默认配置。请在阶段绑定中选择模型。")
 
+    def _bound_model(self, module, purpose):
+        """Model for an optional role: only an explicit binding counts, and an unusable one falls back to None."""
+        from .models import GatewayStore, ModelGateway
+        from .models.store import default_store_path
+
+        gateway = self.gateway or ModelGateway(GatewayStore(default_store_path()))
+        if not gateway.store.bindings.get(module):
+            return None
+        try:
+            return self._model(module, purpose)
+        except StageModelConfigError:
+            return None
+
     def _retrieve(self, state, role, query, model, activity=None):
         from .adapters.research_models import _complete_json
         from .adapters.fixture_retriever import FixtureRetriever
@@ -1232,11 +1245,25 @@ class ResearchFlowService:
 
         rewrite = state["config"].get("paper_rewrite") or {}
         previous_paper = read_json(self.artifact_path(state["session_id"], rewrite["artifact_id"])) if rewrite.get("artifact_id") else None
+        table_builder = None
+        configured_patch = os.environ.get("RESEARCH_M5_DSH_PATCH")
+        default_patch = self.source_root.parent / "产出" / "dsh-credentials.patch.yml"
+        if previous_paper is None and (configured_patch or default_patch.is_file()):
+            from .paper_table_dsh import design_m5_tables
+
+            patch = Path(configured_patch).expanduser() if configured_patch else default_patch
+            attempt = self._stage(state, "paper")["attempt"]
+            directory = self._root(state["session_id"]) / "stages" / "paper" / str(attempt) / "table-dsh"
+
+            def table_builder(plan, paper, language):
+                return design_m5_tables(plan, paper, language, directory=directory, patch=patch)
+
         paper = generate_preexperiment_paper(state["domain"], problem, solution, matrix, plan,
                     layout=state["config"]["layout"], model=self._model("paper", "M5 complete pre-experiment paper"),
                     technology=technology, method_facts=method_facts, read_code=read_code,
                     reference_cards=load_reference_cards() if previous_paper is None else None,
-                    previous_paper=previous_paper, rewrite_sections=rewrite.get("sections"))
+                    previous_paper=previous_paper, rewrite_sections=rewrite.get("sections"), table_builder=table_builder,
+                    review_model=self._bound_model("judge", "M5 independent manuscript review"))
         return paper, {}
 
     def _start(self, session_id, stage_id, revision):

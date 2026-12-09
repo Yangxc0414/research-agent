@@ -92,10 +92,12 @@ export function PaperLayoutEditor({ paper, disabled, act }: { paper: WorkingPape
           min: min ? Number(min) : section.budget_min, max: max ? Number(max) : section.budget_max
         };
       }
+      const profileId = String(fields.get("profile"));
       void act("revise", { from_stage: "paper", layout: {
         target_pages: Number(fields.get("pages")),
-        profile_id: String(fields.get("profile")),
-        section_budgets: sectionBudgets
+        profile_id: profileId,
+        section_budgets: sectionBudgets,
+        ...(profileId === "icml_10p_en" ? { language: "en" } : {})
       } });
     }}>
       <fieldset disabled={disabled} className="rf-fields">
@@ -103,9 +105,11 @@ export function PaperLayoutEditor({ paper, disabled, act }: { paper: WorkingPape
           onChange={(event) => {
             const pages = event.currentTarget.form?.elements.namedItem("pages");
             if (pages instanceof HTMLInputElement && event.target.value !== "default") {
-              pages.value = event.target.value === "meeting_8p" ? "8" : "6";
+              const defaults: Record<string, string> = { icml_10p_en: "10", meeting_8p: "8" };
+              pages.value = defaults[event.target.value] ?? "6";
             }
           }}>
+          <option value="icml_10p_en">十页英文 · ICML 风格双栏</option>
           <option value="meeting_8p">八页 · 扩展引言与动机</option>
           <option value="meeting_6p">六页 · 简明会议稿</option>
           <option value="default">通用章节比例</option>

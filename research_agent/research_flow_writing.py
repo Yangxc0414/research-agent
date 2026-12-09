@@ -1011,7 +1011,14 @@ def _layout(layout, references, plan, component_count, *, policy=None):
     pages = _integer(layout.get("target_pages", defaults.get("target_pages", 8)), "target_pages", 30)
     if pages < 3:
         raise ValueError("a full seven-section paper needs at least 3 target pages")
-    per_page = _integer(budget_policy["units_per_page"][language], "units_per_page", 30000)
+    profile_id = str(layout.get("profile_id") or (
+        defaults.get("profile_id", "") if "target_pages" not in layout else ""
+    )).strip()
+    profiles = policy["layout_profiles"]
+    profile = profiles.get(profile_id, profiles["default"])
+    # A profile may calibrate page density for its template (dense two-column vs. single-column drafts).
+    per_page = _integer((profile.get("units_per_page") or {}).get(language, budget_policy["units_per_page"][language]),
+                        "units_per_page", 30000)
     capacity = per_page * pages
     reference_units = sum(max(35, _word_count(row["title"] + " " + row["paper_id"], language) + 10) for row in references)
     table_units = sum(max(12, sum(_word_count(cell[key], language) for key in CELL_FIELDS) + 6) for cell in plan["cells"])
@@ -1026,11 +1033,6 @@ def _layout(layout, references, plan, component_count, *, policy=None):
     supplied = layout.get("section_budgets", {})
     if not isinstance(supplied, dict) or set(supplied) - set(SECTIONS):
         raise ValueError("unknown section budget")
-    profile_id = str(layout.get("profile_id") or (
-        defaults.get("profile_id", "") if "target_pages" not in layout else ""
-    )).strip()
-    profiles = policy["layout_profiles"]
-    profile = profiles.get(profile_id, profiles["default"])
     weights = profile["weights"]
     if set(weights) != set(SECTIONS) or any(type(value) is not int or value <= 0 for value in weights.values()) or sum(weights.values()) != 100:
         raise ValueError("section weights must cover every section and add up to 100")
@@ -1061,6 +1063,121 @@ def _layout(layout, references, plan, component_count, *, policy=None):
                               "units_per_page": per_page, "total_capacity": capacity, "body_capacity": available,
                               "reserved_units": reserved, "references_tables_figures_included": True,
                               "physical_page_count_guaranteed": False, "appendix_padding_allowed": False}}
+
+
+ARTIFACT_WIDTHS = ("single", "double")
+
+
+def _profile_reference_cards(cards, policy, layout):
+    """Keep the structure cards of the fields a layout profile targets; cards without a field always stay."""
+    if not cards:
+        return cards
+    fields = (policy["layout_profiles"].get(layout["profile_id"]) or {}).get("reference_fields")
+    if not fields:
+        return cards
+    return [card for card in cards if not card.get("field") or card["field"] in fields]
+
+
+def reference_distribution(cards):
+    """Median share of body length per paper section across structure cards that tag sections with a role.
+
+    Cards are editorial examples only; the distribution is a starting point for the outline, not a budget.
+    """
+    shares = {section: [] for section in SECTIONS}
+    used = []
+    for card in cards or []:
+        lengths = {}
+        for section in card.get("sections") or []:
+            role = section.get("role")
+            if role in SECTIONS:
+                lengths[role] = lengths.get(role, 0) + float(section["length_pages"])
+        total = sum(lengths.values())
+        if not total:
+            continue
+        used.append(card["id"])
+        for role in SECTIONS:
+            shares[role].append(lengths.get(role, 0) / total)
+    if not used:
+        return None
+    return {"card_ids": used, "card_count": len(used),
+            "median_share": {role: round(statistics.median(values), 3) for role, values in shares.items()},
+            "note": "share of role-tagged section length; figures and tables counted inside their sections"}
+
+
+def _storyline(reply):
+    value = reply.get("storyline") if isinstance(reply, dict) else None
+    return value.strip()[:1500] if isinstance(value, str) and value.strip() else ""
+
+
+def _artifact_plan(reply, rq_ids):
+    """Where each figure or RQ table goes and how wide it is; unknown artifacts are dropped."""
+    raw = reply.get("artifact_plan") if isinstance(reply, dict) else None
+    allowed = {"FIG-METHOD"} | {"TABLE-" + rq for rq in rq_ids}
+    plan, seen = [], set()
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, dict):
+            continue
+        artifact = row.get("artifact")
+        if artifact not in allowed or artifact in seen or row.get("section") not in SECTIONS:
+            continue
+        width = row.get("width") if row.get("width") in ARTIFACT_WIDTHS else "single"
+        purpose = row.get("purpose") if isinstance(row.get("purpose"), str) else ""
+        plan.append({"artifact": artifact, "section": row["section"], "width": width, "purpose": purpose.strip()[:300]})
+        seen.add(artifact)
+    return plan
+
+
+_AGENT_BY_TASK = {"paper_outline": "outline", "paper_section": "writer", "citation_repair": "writer",
+                  "audit_preexperiment": "reviewer", "audit_preexperiment_missing": "reviewer"}
+
+
+class _CallMeter:
+    """Count model calls per M5 agent and task; character counts stand in for tokens the port does not expose."""
+
+    def __init__(self, model, ledger):
+        self._model = model
+        self._ledger = ledger
+
+    def complete(self, messages, json_mode=True):
+        try:
+            payload = json.loads(messages[-1]["content"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            payload = {}
+        task = str(payload.get("task") or "unknown") if isinstance(payload, dict) else "unknown"
+        row = self._ledger.setdefault(_AGENT_BY_TASK.get(task, "other"), {"calls": 0, "repairs": 0, "tasks": {},
+                                                                          "input_chars": 0, "output_chars": 0})
+        row["calls"] += 1
+        row["tasks"][task] = row["tasks"].get(task, 0) + 1
+        if isinstance(payload, dict) and (payload.get("repair") or task == "citation_repair"):
+            row["repairs"] += 1
+        row["input_chars"] += sum(len(str(item.get("content") or "")) for item in messages if isinstance(item, dict))
+        reply = self._model.complete(messages, json_mode=json_mode)
+        row["output_chars"] += len(str(reply or ""))
+        return reply
+
+    def __getattr__(self, name):
+        return getattr(self._model, name)
+
+
+def _review_supply(writer, reviewer, separate):
+    """Record which model supply wrote and which reviewed; distinct provider+model counts as independent."""
+    from .independence import supply_key, supply_of
+
+    writing, review = supply_of(writer), supply_of(reviewer)
+    identifiable = all(row["provider_id"] and row["model"] for row in (writing, review))
+    independent = bool(separate and identifiable and supply_key(writing) != supply_key(review))
+    return {"writer": {key: writing[key] for key in ("provider_id", "model")},
+            "reviewer": {key: review[key] for key in ("provider_id", "model")},
+            "independent": independent,
+            "basis": "distinct provider and model in gateway configuration; does not prove independent judgement"}
+
+
+def _template_id(policy, layout, previous_paper=None):
+    """An existing draft keeps its template; a new draft uses its layout profile's, else the policy default."""
+    if previous_paper is not None and previous_paper.get("latex_template"):
+        return previous_paper["latex_template"]
+    profile = policy["layout_profiles"].get(layout["profile_id"]) or {}
+    return profile.get("latex_template") or policy["latex_template"]
 
 
 def _slots(plan):
@@ -1482,8 +1599,8 @@ def _check_tokens(markdown, slots):
 
 def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *,
                                  layout=None, model=None, technology=None, method_facts=None, read_code=None,
-                                 reference_cards=None,
-                                 previous_paper=None, rewrite_sections=None) -> dict:
+                                 reference_cards=None, table_builder=None,
+                                 previous_paper=None, rewrite_sections=None, review_model=None) -> dict:
     matrix_hash = _check_hash(matrix, "matrix_sha256")
     plan_hash = _validate_plan(experiment_plan)
     if experiment_plan["matrix_sha256"] != matrix_hash:
@@ -1520,12 +1637,17 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     policy = _paper_policy()
     section_requirements = policy["section_requirements"]
     draft_prompt = (_PAPER_POLICY_ROOT / "prompts/m5-draft-section.md").read_text(encoding="utf-8")
+    topic_guidance = [item for item in policy.get("topic_guidance", []) if isinstance(item, str) and item.strip()]
+    if topic_guidance:
+        # Research-topic notes live in the policy so the general prompt stays reusable across topics.
+        draft_prompt += "\nTopic-specific guidance:\n" + "\n".join("- " + item.strip() for item in topic_guidance)
     audit_prompt = (_PAPER_POLICY_ROOT / "prompts/m5-review-draft.md").read_text(encoding="utf-8")
     citation_repair_prompt = (_PAPER_POLICY_ROOT / "prompts/m5-citation-repair.md").read_text(encoding="utf-8")
-    template_id = policy["latex_template"]
-    template = load_working_latex_template(template_id)
     manual_budgets = (layout or {}).get("section_budgets")
     layout = _layout(layout, references, experiment_plan, len(solution["components"]), policy=policy)
+    template_id = _template_id(policy, layout, previous_paper)
+    reference_cards = _profile_reference_cards(reference_cards, policy, layout)
+    template = load_working_latex_template(template_id)
     previous_sections = {}
     if previous_paper is not None:
         if previous_paper.get("schema_version") != "research-working-paper-0.1" or previous_paper.get("phase") != "pre_experiment":
@@ -1551,8 +1673,13 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     elif rewrite_sections is not None:
         raise ValueError("rewrite_sections requires previous_paper")
     model = _port(model, "paper", "M5 full pre-experiment working paper")
+    agent_calls = {}
+    model = _CallMeter(model, agent_calls)
+    if review_model is not None:
+        review_model = _CallMeter(review_model, agent_calls)
     outline_prompt = ""
     outline, code_excerpts, writing_warnings = {}, [], []
+    storyline, artifact_plan = "", []
     slots = _slots(experiment_plan)
     rq_details = {question["id"]: {"question": question["question"], "kind": question["kind"],
                     "rationale": design["rationale"]} for question, design in zip(experiment_plan["questions"], experiment_plan["rq_designs"])}
@@ -1572,6 +1699,8 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
         outline = {section: reused_writing["outline"][section].strip() for section in SECTIONS
                    if isinstance(reused_writing.get("outline", {}).get(section), str) and reused_writing["outline"][section].strip()}
         citation_plan = _citation_plan({"citation_plan": reused_writing.get("citation_plan", {})}, references)
+        storyline = _storyline(reused_writing)
+        artifact_plan = _artifact_plan(reused_writing, experiment_plan["rq_ids"])
         code_excerpts = copy.deepcopy(reused_writing.get("code_excerpts", []))
         writing_warnings = list(reused_writing.get("warnings", []))
         if read_code and code_excerpts:
@@ -1596,6 +1725,9 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
         }
         if reference_cards:
             outline_input["reference_paper_structures"] = reference_cards
+            distribution = reference_distribution(reference_cards)
+            if distribution:
+                outline_input["reference_distribution"] = distribution
             outline_prompt += (
                 "\nUse reference_paper_structures only as editorial examples, not evidence. "
                 "Use comparable sections' relative body length as a starting point, not their absolute page counts. "
@@ -1604,6 +1736,11 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                 "Within the supplied overall constraints, propose integer min/max word ranges in section_budgets "
                 "and explain any material departure from the reference patterns in the relevant section guidance."
             )
+            if distribution:
+                outline_prompt += (
+                    " reference_distribution gives the median share of each section across the reference cards; "
+                    "start from it after reserving space for figures, tables and references."
+                )
         reply = _complete_json(model, outline_prompt, outline_input, strict=True)
         if reference_cards and not manual_budgets and isinstance(reply.get("section_budgets"), dict):
             proposed = reply["section_budgets"]
@@ -1625,6 +1762,8 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
         outline = {section: guidance[section].strip() for section in SECTIONS
                    if isinstance(guidance.get(section), str) and guidance[section].strip()}
         citation_plan = _citation_plan(reply, references)
+        storyline = _storyline(reply)
+        artifact_plan = _artifact_plan(reply, experiment_plan["rq_ids"])
         if not citation_plan:
             writing_warnings.append("outline did not provide a usable citation plan")
         if not outline:
@@ -1686,7 +1825,8 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                    "layout": layout, "domain": domain, "problem": problem, "solution": solution,
                    "references": references, "contexts": contexts, "input_coverage": matrix["input_coverage"],
                    "experiment_plan": experiment_plan, "previous_sections": sections,
-                   "outline": outline.get(section, ""), "citation_plan": citation_plan.get(section, []),
+                   "outline": outline.get(section, ""), "storyline": storyline,
+                   "citation_plan": citation_plan.get(section, []),
                    "method_facts": method_facts,
                    "code_excerpts": code_excerpts if section in ("method", "experiments", "discussion") else [],
                    "section_requirements": section_requirements[section]}
@@ -1928,7 +2068,9 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
         writing_warnings.append("planned citations still missing by section: " + details)
     if citation_coverage["uncited_reference_ids"]:
         writing_warnings.append("uncited references remain: " + ", ".join(citation_coverage["uncited_reference_ids"]))
-    semantic = _complete_json(model, audit_prompt, {"task": "audit_preexperiment", "sections": sections,
+    reviewer = review_model or model
+    review_supply = _review_supply(model, reviewer, review_model is not None)
+    semantic = _complete_json(reviewer, audit_prompt, {"task": "audit_preexperiment", "sections": sections,
                               "section_requirements": section_requirements, "contributions": contributions,
                               "comparisons": comparisons, "rq_details": rq_details,
                               "questions": experiment_plan["questions"], "references": references,
@@ -1942,7 +2084,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     if not_evaluated:
         missing_prompt = (_PAPER_POLICY_ROOT / "prompts/m5-review-missing.md").read_text(encoding="utf-8")
         try:
-            supplement = _complete_json(model, missing_prompt, {"task": "audit_preexperiment_missing",
+            supplement = _complete_json(reviewer, missing_prompt, {"task": "audit_preexperiment_missing",
                                          "missing_fields": not_evaluated, "sections": sections,
                                          "section_requirements": section_requirements, "contributions": contributions,
                                          "comparisons": comparisons, "rq_details": rq_details,
@@ -2008,12 +2150,20 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                         "editorial_issues": editorial_issues,
                         "editorial_suggestions": suggestions,
                          "citation_coverage": citation_coverage,
-                        "limitations": ["semantic review is model-assisted, not a proof of entailment", "page target is a content budget, not physical pagination"]},
+                        "review_supply": review_supply,
+                        "agent_calls": agent_calls,
+                        "limitations": ["semantic review is model-assisted, not a proof of entailment", "page target is a content budget, not physical pagination"]
+                                       + ([] if review_supply["independent"] else ["semantic review shares the writing model supply; it is not an independent review"])},
               "experiment_plan_sha256": plan_hash, "fixture_mode": bool(matrix["fixture_mode"]),
               "submission_ready": False, "warnings": list(matrix["warnings"])}
     if experiment_plan.get("code_sha256"):
         result["code_sha256"] = experiment_plan["code_sha256"]
-    if visual_material:
+    if table_builder is not None and previous_paper is None:
+        try:
+            table_design, display_tables = table_builder(experiment_plan, result, layout["language"])
+        except (ImportError, OSError, ValueError) as exc:
+            result["audit"]["editorial_suggestions"].append("当前稿件使用默认结果表。DSH 排版未完成：%s" % exc)
+    if visual_material or display_tables:
         result["table_design"] = table_design
         result["display_tables"] = display_tables
         if schematic.get("drawing_status") == "needs_review":
@@ -2031,6 +2181,11 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
             "citation_plan": citation_plan, "citation_coverage": citation_coverage,
             "warnings": writing_warnings,
         }
+        if storyline:
+            result["writing_inputs"]["storyline"] = storyline
+        if artifact_plan:
+            result["writing_inputs"]["artifact_plan"] = artifact_plan
+            result["artifact_plan"] = artifact_plan
     result["latex_template"] = template_id
     result["latex_template_source"] = template
     result["writing_policy_sha256"] = canonical_sha256({"policy": policy, "draft": draft_prompt, "review": audit_prompt,

@@ -3,7 +3,8 @@ export const RESEARCH_FLOW_BINDINGS = [
   { stage: "M2", label: "技术雷达与改进方案", binding: "idea", hint: "检索跨领域技术，为选定环节设计改进方案。" },
   { stage: "M3", label: "方法准备与静态验收", hint: "执行器保存在本机，供各研究生成计划时使用。DSH 的模型和服务地址由其配置指定。" },
   { stage: "M4", label: "实验方案与 RQ 统计", binding: "experiment", hint: "归纳研究问题，设计并审查对照实验。" },
-  { stage: "M5", label: "全篇占位论文与图表", binding: "paper", hint: "根据确认的实验计划撰写和审查预实验论文。" },
+  { stage: "M5", label: "全篇占位论文与图表", binding: "paper", hint: "根据确认的实验计划拟定大纲并撰写预实验论文。" },
+  { stage: "M5 审稿", label: "占位论文审稿", binding: "judge", hint: "审阅 M5 整稿。选择与写稿不同的提供方和模型才记为独立审稿；未绑定时由写稿模型兼审。" },
   { stage: "M6", label: "正式实验与自动填表", hint: "运行 M3 登记的实验脚本，校验数据并回填结果。此阶段无需模型。" }
 ] as const;
 

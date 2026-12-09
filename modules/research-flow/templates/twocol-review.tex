@@ -1,0 +1,14 @@
+% Two-column review draft with ICML-like geometry (US letter, 10pt, 6.75in x 9in text).
+% Working draft only: swap in the official conference style file before submission.
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[top=1in,bottom=1in,left=.875in,right=.875in,columnsep=.25in]{geometry}
+\usepackage{fontspec}
+\IfFontExistsTF{texgyretermes-regular.otf}{\setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]}{}
+\usepackage{booktabs,placeins,tikz}
+@@CJK@@
+@@TITLE@@
+\begin{document}
+\makeatletter
+\twocolumn[{\centering{\Large\bfseries\@title\par}\vspace{.6em}{\normalsize Anonymous Authors\par}\vspace{1.4em}}]
+\makeatother
+\let\maketitle\relax

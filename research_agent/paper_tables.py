@@ -428,6 +428,10 @@ def request_tables(model, plan, paper, language, library=None, vision=False):
                          for rq in plan["rq_ids"]},
         "cells": [{key: cell[key] for key in ROW_KEYS + ("rq_id", "metric", "unit")} for cell in cells],
     }
+    experiments = next((section["text"] for section in paper.get("sections", ())
+                        if section["id"] == "experiments"), "")
+    if experiments:
+        payload["draft_experiments"] = experiments
     task = ("Create the table design JSON for the RQs below. Reply with labels, captions and layouts. "
             "Only alias keys in allowed_label_keys. In layouts use exact metric keys from allowed_metrics_by_rq, "
             "never their display names. To reorder labels within a dimension, specify row_values for that dimension. "

@@ -2,7 +2,7 @@
 id: figure
 name: 科研绘图
 stage: S6
-version: 0.6.1
+version: 0.6.2
 status: pilot
 owner: research-agent
 inputs:
@@ -60,7 +60,7 @@ invariants:
 ## Current Implementation
 
 - `research_agent/modules/figure.py`；
-- `research_agent/adapters/astradraw_renderer.py` 加载 `vendor/astradraw/scripts/build_components.py` 的 `render_svg`，不改上游；渲染前统一执行可读性 pass：字号下限 12（画布宽 ≥1200）/11（更小画布），框内主标签水平垂直居中，结果记入 audit.legibility；
+- `research_agent/adapters/astradraw_renderer.py` 加载 `vendor/astradraw/scripts/build_components.py` 的 `render_svg`，不改上游；字号下限为 12（画布宽 ≥1200）或 11（更小画布）。模块框内仅有一个文字对象且其宽度达到框宽的 60% 时才居中，含多段文字的框保留 scene 原有位置和对齐方式，调整数量记入 `audit.legibility`；
 - `research_agent/adapters/svg_audit.py` 做静态审计；
 - 版面：按 `level` 分层、同层纵向排列，边从节点右中到左中；节点标签占满所在框，边标签在图外居中并加白底描边；
 - `build_result_figure`：从 RunCapsule 的逐 seed 指标生成 method vs baseline 数据柱状图；manifest 记录 `schematic=false`、运行/数据集/指标、SVG 与数据哈希、EA refs；使用同一 SVG 审计；
@@ -93,6 +93,7 @@ invariants:
 
 ## Changelog
 
+- 2026-12-09 · v0.6.2 · 模块框内有多段文字时保留各段布局，避免生成的 SVG 及其预览出现文本重叠。
 - 2026-12-06 · v0.6.1 · `figure compose` 实时打印简要阶段进度，保留原有 JSONL 日志。
 - 2026-12-06 · v0.6.0 · status=pilot · 增加 DSH 方法图合成入口、独立审阅与有界修订；保留现有场景渲染和数据结果图路径。
 - 2026-11-25 · v0.5.1 · status=pilot · 示意图文字可读性：节点标签在框内居中、字号提升到 20；边标签与图例放大；渲染适配器统一执行字号下限与框内居中，保证 pipeline/figure_workflow/模板同一口径
