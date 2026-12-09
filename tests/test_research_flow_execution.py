@@ -511,6 +511,46 @@ out=pathlib.Path(request['_execution']['output_dir']); out.mkdir()
         self.assertFalse(result["verified"])
         self.assertIn("dependency drift", " ".join(result["warnings"]))
 
+    def test_verified_receipt_moves_with_project_without_source_repository(self):
+        _, validation = self.validated()
+        receipt = execution._json(self.project / validation["paths"]["receipt"])
+        self.assertEqual(receipt["environment"]["broker_python"], execution.platform.python_version())
+        moved = self.root / "elsewhere" / "project"
+        moved.parent.mkdir()
+        self.project.rename(moved)
+        self.project = moved
+        self.repo = moved / "inputs" / "repo"
+        import shutil
+        shutil.rmtree(self.repo)
+        again = execution.ingest_prepared(self.project, self.run_id, "validation")
+        self.assertTrue(again["verified"], again)
+        self.assertEqual(again["code_sha256"], validation["code_sha256"])
+        self.assertEqual(again["environment"]["recorded"], receipt["environment"])
+        formal = self.execute(self.prepare("confirmatory"))
+        self.assertTrue(formal["verified"], formal)
+
+    def test_interpreter_change_is_recorded_not_rejected(self):
+        _, validation = self.validated()
+        original_hash = execution._file_hash
+        def other_build(path, allow_hardlinks=False):
+            if Path(path).resolve() == Path(sys.executable).resolve():
+                return "0" * 64
+            return original_hash(path, allow_hardlinks)
+        with patch.object(execution, "_file_hash", side_effect=other_build):
+            again = execution.ingest_prepared(self.project, self.run_id, "validation")
+            self.assertTrue(again["verified"], again)
+            self.assertIn("interpreter differs", " ".join(again["warnings"]))
+            formal = self.execute(self.prepare("confirmatory"))
+        self.assertTrue(formal["verified"], formal)
+        self.assertEqual(formal["code_sha256"], validation["code_sha256"])
+
+    def test_confirmatory_python_change_is_a_warning(self):
+        self.validated()
+        with patch.object(execution, "_resolve_executable",
+                          side_effect=lambda raw: raw if raw == "other-python" else sys.executable):
+            plan = self.prepare("confirmatory", dict(self.config, python="other-python"))
+        self.assertIn("differs from validation python", " ".join(plan["warnings"]))
+
     def test_confirmatory_cannot_modify_workspace(self):
         with (self.repo / "experiment.py").open("a", encoding="utf-8") as handle:
             handle.write("\npathlib.Path('data.csv').write_text('modified')\n")

@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import signal
@@ -638,9 +639,12 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
             workspace = _plan_workspace(project, validated_plan)
             workspace_root = validated_plan.get("workspace_root")
             validated_python = validated_plan["python"]
-            if "python" in config and _resolve_executable(config["python"]) != _resolve_executable(validated_python):
-                raise ResearchFlowExecutionError("confirmatory python must match the verified validation environment")
-            config["python"] = validated_python
+            if "python" not in config:
+                config["python"] = validated_python
+            elif _resolve_executable(config["python"]) != _resolve_executable(validated_python):
+                warnings.append("environment: confirmatory python %s differs from validation python %s; "
+                                "both are recorded in the receipts" % (config["python"], validated_python))
+            warnings.extend(note for note in previous["warnings"] if note.startswith("environment:"))
             command = harness["experiment_command"]
             validation = {"attempt_id": previous["attempt_id"], "plan_sha256": previous["plan_sha256"],
                           "execution_sha256": previous["execution_sha256"], "code_sha256": previous["code_sha256"]}
@@ -760,10 +764,18 @@ def _load(project: Path, run_id: str, purpose: str, attempt_id: str = ""):
     return project, attempt, plan
 
 
-def _dependencies(project: Path, attempt: Path, plan: dict) -> None:
-    source_root = Path(plan["source_root"])
-    _broker_scope(project, source_root)
-    if plan["purpose"] == "validation":
+def _dependencies(project: Path, attempt: Path, plan: dict, *, ingest: bool = False) -> None:
+    """Check content dependencies. Interpreter/tool binaries are recorded, never compared.
+
+    During ingest the original source repository is not revisited: the verified copy in the
+    workspace carries the code fingerprint, so a receipt stays valid on another machine.
+    """
+    if plan["purpose"] == "validation" and ingest:
+        if plan["repository"].get("kind") not in ("reused", "local", "github"):
+            raise ResearchFlowExecutionError("repository input is missing")
+    elif plan["purpose"] == "validation":
+        source_root = Path(plan["source_root"])
+        _broker_scope(project, source_root)
         repo = plan["repository"]
         if repo.get("kind") == "reused":
             source = _inside(Path(plan["workspace_root"]), Path(repo["path"]))
@@ -777,8 +789,8 @@ def _dependencies(project: Path, attempt: Path, plan: dict) -> None:
             _url(repo["url"])
             if repo.get("baseline", {}).get("mode") != "cached" and not plan["allow_network"]:
                 raise ResearchFlowExecutionError("clone requires explicit network authorization")
-            if _file_hash(Path(repo["git"]), allow_hardlinks=True) != repo["git_sha256"]:
-                raise ResearchFlowExecutionError("git executable drift")
+            if not repo.get("git") or not Path(repo["git"]).is_file():
+                raise ResearchFlowExecutionError("git executable is unavailable")
         else:
             raise ResearchFlowExecutionError("repository input is missing")
     else:
@@ -790,8 +802,36 @@ def _dependencies(project: Path, attempt: Path, plan: dict) -> None:
         experimental = _json(_inside(project, attempt / "experiment-plan.json"))
         if _experiment_digest(experimental) != plan["bindings"]["experiment_plan_sha256"]:
             raise ResearchFlowExecutionError("experiment plan drift")
-    if not plan["executable"] or _file_hash(Path(plan["executable"]), allow_hardlinks=True) != plan["executable_sha256"]:
-        raise ResearchFlowExecutionError("executable missing or changed after prepare")
+    if not ingest and (not plan["executable"] or not Path(plan["executable"]).is_file()):
+        raise ResearchFlowExecutionError("executable is unavailable")
+
+
+def _environment_record() -> dict:
+    """Describe the broker host; stored for reproduction notes, never used as a gate."""
+    return {"platform": platform.platform(), "system": platform.system(), "machine": platform.machine(),
+            "broker_python": platform.python_version()}
+
+
+def _environment_notes(receipt: dict, harness: dict, variables: dict, keys) -> List[str]:
+    """Compare recorded interpreter/tool paths and hashes with this host and describe differences."""
+    notes = []
+    for key in keys:
+        recorded = receipt.get("harness_executables", {}).get(key, {})
+        try:
+            current = _expand(harness[key], variables)[0]
+            digest = _file_hash(Path(current), allow_hardlinks=True)
+        except (OSError, ValueError, KeyError) as exc:
+            notes.append("environment: %s interpreter unavailable on this host (%s); recorded %s" % (
+                key, exc, recorded.get("path", "")))
+            continue
+        if current != recorded.get("path") or digest != recorded.get("sha256"):
+            notes.append("environment: %s interpreter differs from the recorded run (recorded %s, current %s)" % (
+                key, recorded.get("path", ""), current))
+    recorded_platform = receipt.get("environment", {}).get("platform")
+    if recorded_platform and recorded_platform != platform.platform():
+        notes.append("environment: host platform differs (recorded %s, current %s)" % (
+            recorded_platform, platform.platform()))
+    return notes
 
 
 def _environment(plan: dict, headless: bool):
@@ -876,8 +916,6 @@ def _command(argv: list, cwd: Path, attempt: Path, label: str, deadline: float, 
             handle.write(text)
         logs[name] = {"path": path.name, "sha256": _file_hash(path), "truncated": counts[index] > MAX_LOG_BYTES}
     if status == "completed" and process.returncode != 0:
-        status = "failed"
-    if _file_hash(Path(argv[0]), allow_hardlinks=True) != executable_sha256:
         status = "failed"
     return {"label": label, "argv": argv, "executable_sha256": executable_sha256,
             "status": status, "returncode": process.returncode,
@@ -1009,7 +1047,8 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
     receipt = {"schema_version": SCHEMA, "purpose": purpose, "attempt_id": plan["attempt_id"],
                "plan_sha256": plan_sha256, "bindings": plan["bindings"], "verified": False,
                "status": "failed", "started_at": now_iso(), "commands": [], "outputs": {},
-               "code_sha256": "", "harness": {}, "warnings": list(plan["warnings"]), "boundary": BOUNDARY}
+               "code_sha256": "", "harness": {}, "warnings": list(plan["warnings"]), "boundary": BOUNDARY,
+               "environment": _environment_record()}
     try:
         if plan["status"] != "prepared":
             raise ResearchFlowExecutionError(plan["status"] + ": " + "; ".join(plan["warnings"]))
@@ -1172,7 +1211,7 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
             result["baseline_commit"] = receipt["baseline_commit"]
         if not receipt["verified"] or receipt["status"] != "verified":
             return result
-        _dependencies(project, attempt, plan)
+        _dependencies(project, attempt, plan, ingest=True)
         workspace = _plan_workspace(project, plan)
         output = _path(project, plan["paths"]["output_dir"])
         workspace_snapshot = _tree(workspace)
@@ -1184,20 +1223,20 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
             raise ResearchFlowExecutionError("harness/output hash drift")
         variables = {"workspace": str(workspace), "output_dir": str(output), "task_file": str(attempt / "task.json"),
                      "experiment_plan": str(attempt / "experiment-plan.json"), "python": plan["python"]}
-        for key in _harness_command_keys(plan):
-            resolved_command = _expand(harness[key], variables)
-            executable = receipt["harness_executables"][key]
-            if (resolved_command[0] != executable["path"] or
-                    _file_hash(Path(executable["path"]), allow_hardlinks=True) != executable["sha256"]):
-                raise ResearchFlowExecutionError("harness interpreter/tool fingerprint drift")
+        keys = _harness_command_keys(plan)
+        if any(key not in receipt.get("harness_executables", {}) for key in keys):
+            raise ResearchFlowExecutionError("missing harness interpreter record")
+        result["environment"] = {"recorded": receipt.get("environment", {}),
+                                 "harness_executables": receipt["harness_executables"],
+                                 "commands": [{"label": row["label"], "path": row["argv"][0],
+                                               "sha256": row["executable_sha256"]} for row in receipt["commands"]]}
+        environment_notes = _environment_notes(receipt, harness, variables, keys)
         labels = [row["label"] for row in receipt["commands"]]
         required = ([] if plan.get("reuse_workspace") else ["headless"] if static_validation else
                     ["headless", "validation"] if purpose == "validation" else ["confirmatory"])
         if labels[-len(required):] != required:
             raise ResearchFlowExecutionError("missing actual command receipts")
         for command in receipt["commands"]:
-            if _file_hash(Path(command["argv"][0]), allow_hardlinks=True) != command["executable_sha256"]:
-                raise ResearchFlowExecutionError("executed interpreter/tool fingerprint drift")
             if command["status"] != "completed" or command["returncode"] != 0:
                 raise ResearchFlowExecutionError("command receipt was not successful")
             for log in command["logs"].values():
@@ -1214,6 +1253,7 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
             result["metrics"] = _metrics(_path(output, harness["result_file"]))
         if verified_workspace is not None:
             verified_workspace.update(root=workspace, snapshot=workspace_snapshot, repository=plan["repository"])
+        result["warnings"] = list(result["warnings"]) + environment_notes
         result["verified"] = True
     except (OSError, ValueError, KeyError, TypeError) as exc:
         result["status"] = "invalid"

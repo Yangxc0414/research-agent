@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.39.0
+version: 0.40.0
 status: pilot
 owner: research-agent
 inputs:
@@ -122,7 +122,9 @@ GitHub 基线按仓库缓存在实验工作目录（未设置时存于项目目�
 
 输出：独立工作副本、代码指纹、Harness manifest 和静态验收回执。headless 执行器可为 OpenCode 或用户配置的命令。源码改动仅保存在工作副本。
 
-方法阶段要求实现方案并登记 `experiment_command`、`result_file`、方法、数据集、指标及条件。静态验收检查 manifest、实验命令路径和执行程序指纹，对作为命令参数的 Python 入口及其可解析的本地 Python 导入模块（含相对导入）做语法编译检查。若代码已生成且工作副本指纹可核对，可通过 reuse_workspace 复用该副本，只重跑静态验收，不再次调用编码代理；指纹漂移仍拒绝。验收器无需模型 API，也不启动 Harness 的验证或实验命令，不产生样例指标。回执的 verified 仅代表静态检查通过。数据就绪单独记录：文件存在只标 `present_unvalidated`，字段、标签和切分在 confirmatory 前仍需核对，不能把“文件到了”写成“数据就绪”；每个数据集同时标记数据契约 `declared/not_declared`。M4/M5读取并展示同一数据状态。此前的已生成回执仍可读取。正式实验入口在 M6 首次由主流程调用。
+方法阶段要求实现方案并登记 `experiment_command`、`result_file`、方法、数据集、指标及条件。静态验收检查 manifest 和实验命令路径，对作为命令参数的 Python 入口及其可解析的本地 Python 导入模块（含相对导入）做语法编译检查。若代码已生成且工作副本指纹可核对，可通过 reuse_workspace 复用该副本，只重跑静态验收，不再次调用编码代理；指纹漂移仍拒绝。验收器无需模型 API，也不启动 Harness 的验证或实验命令，不产生样例指标。回执的 verified 仅代表静态检查通过。数据就绪单独记录：文件存在只标 `present_unvalidated`，字段、标签和切分在 confirmatory 前仍需核对，不能把“文件到了”写成“数据就绪”；每个数据集同时标记数据契约 `declared/not_declared`。M4/M5读取并展示同一数据状态。此前的已生成回执仍可读取。正式实验入口在 M6 首次由主流程调用。
+
+回执只用内容哈希把关：执行计划、任务、工作副本代码树、harness、输出文件和执行日志。运行环境只记录，不比对：回执的 `environment` 记录主机平台和调度端 Python 版本，`harness_executables` 与每条命令记录解释器或工具的路径和 SHA-256。M4、M5、M6 读取回执时不再回查原始源仓库（工作副本已计入代码指纹），也不要求解释器路径或哈希与原机器一致；环境差异以 `environment:` 开头写入 warnings。因此带回执的运行目录可以整体迁到另一台机器或另一个项目路径继续后续阶段。M6 可使用与 M3 不同的 Python，差异同样写入 warnings。准备与执行之间仍核对源码快照、任务与计划哈希，以及 DSH 入口和覆盖文件。
 
 GitHub baseline 优先使用 `git clone`；在已授权网络且 Git 通道失败时，自动回退到 GitHub 官方 `codeload` ZIP（依次尝试 main/master），校验 ZIP 路径安全、大小和哈希后在回执记录 `repository_download.mode`。工作目录应优先放在当前仓库的 `runtime_data/work` 等短路径下，避免 Windows MAX_PATH 导致深层仓库文件复制失败；外部短路径仅作为兼容选项。
 
@@ -239,6 +241,7 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 
 ## Changelog
 
+- 2026-12-10 · v0.40.0 · 执行回执改为只校验内容哈希：不再比对解释器、git、headless 程序的 SHA-256，也不在读取回执时回查原始源仓库；环境写入 `environment` 并以 warnings 提示差异，运行目录可跨机器迁移。M6 的 Python 与 M3 不同时只提示。
 - 2026-12-10 · v0.39.0 · M5 拆分模型角色：大纲返回 storyline 与 artifact_plan，审稿可用独立 `judge` 绑定并记录 review_supply；新增英文十页 `icml_10p_en` 档案与 `twocol-review` 双栏模板，档案可声明模板、每页词数与范文领域；范文卡支持 field 与章节 role，并向大纲提供范文篇幅中位数；课题专用写作提示移入 `topic_guidance`；修正默认篇幅档案说明。
 - 2026-12-09 · v0.38.0 · M5 新稿接入可配置的 DSH 范表选择与版式生成，保留 M6 的原结果槽位与回填逻辑。
 - 2026-12-09 · v0.37.0 · M5 直接交付带默认图表的占位稿；范文库只供大纲使用，独立图表由操作者另行调用。保留 LaTeX 装配与 M6 原槽位回填。

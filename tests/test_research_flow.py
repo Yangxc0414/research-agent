@@ -141,6 +141,10 @@ class ResearchFlowTest(unittest.TestCase):
         self.repo = self.root / "input-repository"
         self.repo.mkdir()
         self.model = FlowModel()
+        # Keep optional-role lookups (e.g. the M5 judge) away from the developer's runtime_data store.
+        store_patch = mock.patch.dict(os.environ, {"RESEARCH_AGENT_MODEL_STORE": str(self.root / "model_gateway.json")})
+        store_patch.start()
+        self.addCleanup(store_patch.stop)
         self.service = ResearchFlowService(self.project, source_root=self.root, executor=InlineExecutor())
         self.model_patch = mock.patch.object(self.service, "_model", return_value=self.model)
         self.source_patch = mock.patch.object(self.service, "_retrieve", side_effect=lambda *args: copy.deepcopy(literature()))
