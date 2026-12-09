@@ -719,21 +719,21 @@ class _ProseNumberError(ValueError):
     """A rejected quantity that can be revised within the section's retry budget."""
 
 
-def _check_prose(text, section, references, plan, contexts, field):
+def _check_prose(text, section, references, plan, contexts, field, artifact_refs=()):
     if "{{" in text or "}}" in text or re.search(r"\b(?:TODO|TBD|PLACEHOLDER)\b|待补|待填|待完善", text, re.I):
         raise ValueError("unknown or model-authored placeholder")
     if re.search(r"<[^>]+>|```|^\s*#|^\s*\||https?://|\]\(", text, re.M):
         raise ValueError("prose contains unsupported markup/source link")
     allowed = {row["reference_id"] for row in references}
     refs = re.findall(r"\[([^\]]+)\]", text)
-    if any(ref not in allowed for ref in refs) or text.count("[") != len(refs) or text.count("]") != len(refs):
+    if any(ref not in allowed and ref not in artifact_refs for ref in refs) or text.count("[") != len(refs) or text.count("]") != len(refs):
         raise ValueError("illegal citation in section %s" % section)
     numeric = re.compile(r"(?<![\w])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?%?")
     design_numbers = {str(value) for value in plan["seeds"] + [plan["budget_seconds"], len(plan["seeds"]),
                       len(plan["rq_ids"]), len(plan["datasets"]), len(plan["methods"]), len(plan["metrics"])]}
     sources = {row["reference_id"]: contexts[row["paper_id"]] for row in references}
     for sentence in re.split(r"(?<=[。！？!?])|(?<=\.)\s+", text):
-        citation_ids = re.findall(r"\[([^\]]+)\]", sentence)
+        citation_ids = [ref for ref in re.findall(r"\[([^\]]+)\]", sentence) if ref in sources]
         clean = re.sub(r"\[[^\]]+\]", "", sentence)
         for name in plan["methods"] + plan["datasets"] + [r["id"] for r in plan["metrics"]] + plan["rq_ids"]:
             clean = clean.replace(name, "")
@@ -763,11 +763,11 @@ def _check_prose(text, section, references, plan, contexts, field):
                     )
 
 
-def _section_content(reply, section, references, plan, contexts):
+def _section_content(reply, section, references, plan, contexts, artifact_refs=()):
     title = _text(reply.get("title"), "section title", 150)
     text = _text(reply.get("text"), "section text", 250000)
     _check_prose(title, section, references, plan, contexts, "title")
-    _check_prose(text, section, references, plan, contexts, "text")
+    _check_prose(text, section, references, plan, contexts, "text", artifact_refs)
     contributions, comparisons = [], []
     if section == "introduction":
         entries = reply.get("contributions")
@@ -862,7 +862,8 @@ def _check_tokens(markdown, slots):
 
 
 def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *,
-                                 layout=None, model=None, technology=None, method_facts=None, read_code=None) -> dict:
+                                 layout=None, model=None, technology=None, method_facts=None, read_code=None,
+                                 reference_cards=None, figure_builder=None) -> dict:
     matrix_hash = _check_hash(matrix, "matrix_sha256")
     plan_hash = _validate_plan(experiment_plan)
     if experiment_plan["matrix_sha256"] != matrix_hash:
@@ -902,10 +903,15 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     audit_prompt = (_PAPER_POLICY_ROOT / "prompts/m5-review-draft.md").read_text(encoding="utf-8")
     template_id = policy["latex_template"]
     template = load_working_latex_template(template_id)
+    manual_budgets = (layout or {}).get("section_budgets")
     layout = _layout(layout, references, experiment_plan, len(solution["components"]), policy=policy)
     model = _port(model, "paper", "M5 full pre-experiment working paper")
     outline_prompt = ""
     outline, code_excerpts, writing_warnings = {}, [], []
+    slots = _slots(experiment_plan)
+    rq_details = {question["id"]: {"question": question["question"], "kind": question["kind"],
+                    "rationale": design["rationale"]} for question, design in zip(experiment_plan["questions"], experiment_plan["rq_designs"])}
+    table_design, display_tables = None, []
     if method_facts is not None:
         if method_facts["code_sha256"] != experiment_plan.get("code_sha256"):
             raise ValueError("method writing inputs belong to different experiment code")
@@ -914,13 +920,50 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
             entry_reads = [{"path": path, "start_line": 1, "end_line": 60}
                            for path in method_facts.get("entry_paths", [])[:2]]
             code_excerpts, writing_warnings = read_code(entry_reads)
-        reply = _complete_json(model, outline_prompt, {
+        outline_input = {
             "entry_code": code_excerpts, "task": "paper_outline", "domain": domain, "problem": problem, "solution": solution,
             "references": references, "technology_contexts": {row["reference_id"]: contexts[row["paper_id"]]
                 for row in references if "technology" in row["evidence_pool"]},
             "method_facts": method_facts, "experiment_plan": experiment_plan, "layout": layout,
             "section_requirements": section_requirements,
-        }, strict=True)
+        }
+        if reference_cards:
+            outline_input["reference_paper_structures"] = reference_cards
+            outline_prompt += (
+                "\nUse reference_paper_structures only as editorial examples, not evidence. "
+                "Within the supplied overall space constraints, propose a word range per section "
+                "as section_budgets with min/max values; prefer the current argument to the sample average."
+            )
+        if reference_cards is not None:
+            from concurrent.futures import ThreadPoolExecutor
+            from .artwork_assets import ArtworkLibrary, DEFAULT_CATALOG
+            from .paper_tables import request_tables
+
+            table_library = ArtworkLibrary(DEFAULT_CATALOG) if DEFAULT_CATALOG.is_file() else None
+            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="m5-expression") as executor:
+                outline_task = executor.submit(_complete_json, model, outline_prompt, outline_input, strict=True)
+                table_task = executor.submit(request_tables, model, experiment_plan,
+                                             {"rq_details": rq_details, "slots": slots}, layout["language"], library=table_library)
+                figure_task = executor.submit(figure_builder, layout["language"]) if figure_builder else None
+                reply = outline_task.result()
+                table_design, display_tables = table_task.result()
+                if figure_task:
+                    schematic.update(figure_task.result())
+        else:
+            reply = _complete_json(model, outline_prompt, outline_input, strict=True)
+        if reference_cards and not manual_budgets and isinstance(reply.get("section_budgets"), dict):
+            proposed = reply["section_budgets"]
+            if set(proposed) == set(SECTIONS) and all(
+                isinstance(item, dict) and type(item.get("min")) is int and type(item.get("max")) is int
+                and 0 < item["min"] <= item["max"] for item in proposed.values()
+            ):
+                current = layout["section_budgets"]
+                primary = policy["budget"]["primary_sections"]
+                if (sum(proposed[key]["min"] for key in primary) > sum(proposed[key]["max"] for key in SECTIONS if key not in primary)
+                        and sum(item["min"] for item in proposed.values()) >= sum(item["min"] for item in current.values())
+                        and sum(item["max"] for item in proposed.values()) <= sum(item["max"] for item in current.values())):
+                    layout["section_budgets"] = {key: {bound: value[bound] for bound in ("min", "max")}
+                                                 for key, value in proposed.items()}
         guidance = reply.get("sections")
         requests = reply.get("code_reads", [])
         if not isinstance(guidance, dict) or not isinstance(requests, list):
@@ -935,6 +978,21 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
             code_excerpts.extend(row for row in extra_excerpts if row not in code_excerpts)
         method_facts = {key: value for key, value in method_facts.items() if key != "files"}
     sections = []
+    visual_material = {
+        "method_figure": {key: schematic[key] for key in ("figure_id", "caption", "components")},
+        "tables": display_tables,
+    } if reference_cards is not None else None
+    artifact_refs = (["FIG-METHOD"] + ["TABLE-" + table["id"] for table in display_tables]) if visual_material else []
+    if visual_material:
+        draft_prompt += (
+            "\nExplain the role of the supplied figure and relevant tables without repeating their captions. "
+            "Refer to them as [FIG-METHOD] or [TABLE-<exact table id>]; these are artifact references, not evidence citations."
+        )
+        audit_prompt += (
+            "\nTrace the method description to FIG-METHOD and each RQ to the matching table design. "
+            "In editorial_suggestions give the artifact or RQ identifier, the conflict and "
+            "which role should fix it. Do not treat layout metadata as a rendered-page inspection."
+        )
     contributions, comparisons, budget_deviations = [], [], []
     for section in SECTIONS:
         budget = layout["section_budgets"][section]
@@ -945,11 +1003,16 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                    "outline": outline.get(section, ""), "method_facts": method_facts,
                    "code_excerpts": code_excerpts if section in ("method", "experiments", "discussion") else [],
                    "section_requirements": section_requirements[section]}
+        if visual_material:
+            payload["paper_artifacts"] = visual_material if section in ("method", "experiments") else {
+                "method_figure": visual_material["method_figure"],
+                "tables": [{key: table[key] for key in ("id", "rq_id", "caption")} for table in display_tables],
+            }
         for attempt in range(2):
             reply = _complete_json(model, draft_prompt, payload, strict=True, max_attempts=1)
             try:
                 title, text, section_contributions, section_comparisons = _section_content(
-                    reply, section, references, experiment_plan, contexts
+                    reply, section, references, experiment_plan, contexts, artifact_refs
                 )
             except _ProseNumberError as exc:
                 if attempt:
@@ -978,21 +1041,19 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                                  "instruction": "Revise this section only; preserve evidence and do not add padding."}
         sections.append({"id": section, "title": title, "text": text, "word_count": count,
                          "budget_min": budget["min"], "budget_max": budget["max"]})
-    rq_details = {question["id"]: {"question": question["question"], "kind": question["kind"],
-                    "rationale": design["rationale"]} for question, design in zip(experiment_plan["questions"], experiment_plan["rq_designs"])}
     semantic = _complete_json(model, audit_prompt, {"task": "audit_preexperiment", "sections": sections,
                               "section_requirements": section_requirements, "contributions": contributions,
                               "comparisons": comparisons, "rq_details": rq_details,
                               "questions": experiment_plan["questions"], "references": references,
                               "contexts": contexts, "experiment_plan": experiment_plan, "outline": outline,
-                              "method_facts": method_facts, "code_excerpts": code_excerpts}, strict=True, max_attempts=1)
+                              "method_facts": method_facts, "code_excerpts": code_excerpts,
+                              **({"paper_artifacts": visual_material} if visual_material else {})}, strict=True, max_attempts=1)
     for field in ("unmeasured_effect_claims", "unsupported_result_numbers", "duplicate_questions", "section_structure_gaps"):
         if not isinstance(semantic.get(field), list) or semantic[field]:
             raise ValueError("pre-experiment semantic audit failed: %s" % field)
     suggestions = semantic.get("editorial_suggestions", [])
     if not isinstance(suggestions, list) or any(not isinstance(item, str) for item in suggestions):
         raise ValueError("pre-experiment semantic audit failed: editorial_suggestions")
-    slots = _slots(experiment_plan)
     figures = [schematic] + [{"figure_id": "FIG-RESULT-" + rq, "kind": "result_placeholder", "rq_id": rq,
                              "cell_ids": [c["cell_id"] for c in _cells(experiment_plan["rq_designs"]) if c["rq_id"] == rq],
                              "caption": "Pending verified data; no generated result image."} for rq in experiment_plan["rq_ids"]]
@@ -1017,6 +1078,12 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
               "submission_ready": False, "warnings": list(matrix["warnings"])}
     if experiment_plan.get("code_sha256"):
         result["code_sha256"] = experiment_plan["code_sha256"]
+    if reference_cards is not None:
+        result["table_design"] = table_design
+        result["display_tables"] = display_tables
+        result["reference_structure_ids"] = [card["id"] for card in reference_cards]
+        if schematic.get("drawing_status") == "needs_review":
+            result["audit"]["editorial_suggestions"].extend(schematic["drawing_issues"])
     if method_facts is not None:
         result["writing_inputs"] = {
             "outline": outline, "method_facts": method_facts,
@@ -1203,6 +1270,11 @@ def fill_working_draft(paper, experiment_plan, receipt) -> dict:
                               "experiment_plan_sha256": plan_hash, "source_paper_sha256": paper_hash,
                               "values_sha256": canonical_sha256({"seeds": seeds, "values": values})})
     result["tables"] = _tables(experiment_plan, result["slots"])
+    if result.get("table_design") is not None:
+        from .paper_tables import build_tables
+
+        result["display_tables"] = build_tables(experiment_plan, result["slots"], result["table_design"],
+                                                result["layout"]["language"])
     result["phase"] = "observational_working_draft"
     result["status"] = "filled_unpublished"
     result["submission_ready"] = False

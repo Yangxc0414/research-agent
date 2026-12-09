@@ -1,0 +1,63 @@
+[
+  {
+    "id": "codamosa-icse-2023",
+    "title": "CodaMOSA: Escaping Coverage Plateaus in Test Generation with Pre-trained Large Language Models",
+    "source": "https://www.carolemieux.com/codamosa_icse23.pdf",
+    "version": "ICSE 2023 conference paper, author-hosted 13-page PDF",
+    "template": "IEEE/ACM conference, two columns",
+    "body_pages": [1, 11],
+    "appendix_pages": null,
+    "sections": [
+      {"name": "Introduction and motivation", "purpose": "Establish the gap and use a running example to make the proposed intervention understandable.", "pages": [1, 3], "length_pages": 2.0},
+      {"name": "Background", "purpose": "Introduce only the concepts needed to follow the technique and comparisons.", "pages": [3, 4], "length_pages": 1.0},
+      {"name": "Technique", "purpose": "Explain the core mechanism and its implementation choices before moving to the evaluation.", "pages": [4, 6], "length_pages": 2.0},
+      {"name": "Evaluation", "purpose": "State the comparisons, explain the shared setup, and devote separate space to the main results and follow-up analyses.", "pages": [6, 10], "length_pages": 4.5},
+      {"name": "Threats, discussion, and related work", "purpose": "Bound the interpretation, describe practical considerations, and position the technique against prior work.", "pages": [10, 11], "length_pages": 1.5}
+    ],
+    "artifacts": [
+      {"kind": "figure", "label": "Figure 1", "page": 2, "width": "single", "purpose": "Use a running example early to connect the motivating gap to the proposed intervention."},
+      {"kind": "figure", "label": "Figure 3", "page": 8, "width": "double", "purpose": "Give the main comparison more width when it must show results across many benchmarks."}
+    ]
+  },
+  {
+    "id": "testpilot-arxiv-v4",
+    "title": "An Empirical Evaluation of Using Large Language Models for Automated Unit Test Generation",
+    "source": "https://arxiv.org/pdf/2302.06527v4",
+    "version": "arXiv:2302.06527v4, 21-page manuscript",
+    "template": "IEEE-style two-column journal manuscript",
+    "body_pages": [1, 19],
+    "appendix_pages": null,
+    "sections": [
+      {"name": "Introduction", "purpose": "Motivate the problem, state the approach and contributions, and preview the evaluation.", "pages": [1, 3], "length_pages": 2.25},
+      {"name": "Approach", "purpose": "Move from an input-output sketch to the full workflow and an example of the key mechanism.", "pages": [3, 7], "length_pages": 4.25},
+      {"name": "Research questions and evaluation setup", "purpose": "Separate what the study asks from how it selects subjects, comparators, and measurements.", "pages": [7, 9], "length_pages": 2.0},
+      {"name": "Evaluation results", "purpose": "Use one named subsection per question; keep the main comparison separate from diagnostics and ablations.", "pages": [9, 15], "length_pages": 6.0},
+      {"name": "Threats, related work, and conclusion", "purpose": "Qualify the comparisons, distinguish this setup from related approaches, and close with the study scope.", "pages": [15, 19], "length_pages": 4.0}
+    ],
+    "artifacts": [
+      {"kind": "figure", "label": "Figure 1", "page": 3, "width": "single", "purpose": "Give an introductory sketch before the full workflow."},
+      {"kind": "figure", "label": "Figure 2", "page": 4, "width": "double", "purpose": "Put the complete adaptive workflow at the start of the method explanation."},
+      {"kind": "table", "label": "Table 2", "page": 9, "width": "double", "purpose": "Place the primary comparison at the start of the results; align comparable measures side by side."}
+    ]
+  },
+  {
+    "id": "yang-unit-test-evaluation-arxiv-v2",
+    "title": "On the Evaluation of Large Language Models in Unit Test Generation",
+    "source": "https://arxiv.org/pdf/2406.18181v2",
+    "version": "arXiv:2406.18181v2, 13-page manuscript",
+    "template": "ACM-style two-column manuscript",
+    "body_pages": [1, 11],
+    "appendix_pages": null,
+    "sections": [
+      {"name": "Introduction", "purpose": "Explain the evaluation gap and summarize what the study compares.", "pages": [1, 3], "length_pages": 2.0},
+      {"name": "Study design", "purpose": "Define the research questions, study inputs, alternatives, procedures, and metrics before showing any outcomes.", "pages": [3, 4], "length_pages": 1.75},
+      {"name": "Results", "purpose": "Group evidence by the question it answers and use different table widths for broad comparisons and focused follow-ups.", "pages": [4, 9], "length_pages": 4.5},
+      {"name": "Threats and implications", "purpose": "Keep validity constraints and practical takeaways separate from the primary comparisons.", "pages": [9, 10], "length_pages": 1.0},
+      {"name": "Related work and conclusion", "purpose": "Place the evaluation among prior studies and close with a short scope statement.", "pages": [10, 11], "length_pages": 1.0}
+    ],
+    "artifacts": [
+      {"kind": "table", "label": "Table 2", "page": 5, "width": "single", "purpose": "Use a compact table for a single focused comparison next to its explanation."},
+      {"kind": "table", "label": "Table 3", "page": 6, "width": "double", "purpose": "Reserve both columns when the reader must compare several alternatives and measures together."}
+    ]
+  }
+]

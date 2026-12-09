@@ -18,7 +18,7 @@ _ESCAPES = {
     "$": r"\$", "%": r"\%", "&": r"\&", "_": r"\_",
     "~": r"\textasciitilde{}", "^": r"\textasciicircum{}",
 }
-_CITATION = re.compile(r"\[(REF-\d+)\]")
+_CITATION = re.compile(r"\[(REF-\d+|FIG-METHOD|TABLE-[a-z0-9-]+)\]")
 _TEX_ENV = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "USERPROFILE", "HOME",
             "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "TEMP", "TMP", "TECTONIC_CACHE_DIR"}
 
@@ -27,7 +27,7 @@ class LatexCompileError(RuntimeError):
     pass
 
 
-def _compile_pdf(source, executable, tectonic):
+def _compile_pdf(source, executable, tectonic, assets=()):
     environment = {key: value for key, value in os.environ.items() if key.upper() in _TEX_ENV}
     engine = "Tectonic" if tectonic else "XeLaTeX"
     try:
@@ -43,6 +43,8 @@ def _compile_pdf(source, executable, tectonic):
             directory = Path(scratch)
             with (directory / "paper.tex").open("w", encoding="utf-8", newline="\n") as handle:
                 handle.write(source)
+            for name, content in assets:
+                (directory / name).write_bytes(content)
             command = [executable] + flags + ["paper.tex"]
             for _ in range(passes):
                 with (directory / "compiler-output.txt").open("wb") as log:
@@ -67,7 +69,21 @@ def _compile_pdf(source, executable, tectonic):
         raise LatexCompileError("无法启动本机 %s" % engine) from exc
 
 
-def compile_working_latex(source):
+def paper_latex_assets(paper):
+    for figure in paper.get("figures", ()):
+        if figure.get("publication_asset"):
+            try:
+                import fitz
+
+                with fitz.open(stream=figure["svg"].encode("utf-8"), filetype="svg") as document:
+                    content = document.convert_to_pdf()
+            except (ImportError, RuntimeError, ValueError) as exc:
+                raise LatexCompileError("无法将方法图转换为矢量 PDF") from exc
+
+            yield figure["figure_id"] + ".pdf", content
+
+
+def compile_working_latex(source, assets=()):
     engines = (("xelatex", False), ("tectonic", True))
     if os.environ.get("TECTONIC_CACHE_DIR"):
         engines = tuple(reversed(engines))
@@ -76,7 +92,7 @@ def compile_working_latex(source):
         executable = shutil.which(name)
         if executable:
             try:
-                return _compile_pdf(source, executable, tectonic)
+                return _compile_pdf(source, executable, tectonic, assets)
             except LatexCompileError as error:
                 errors.append("%s: %s" % (name, error))
     raise LatexCompileError("；".join(errors) or "本机 PATH 中找不到 XeLaTeX 或 Tectonic")
@@ -86,11 +102,14 @@ def _text(value):
     return "".join(_ESCAPES.get(char, char) for char in str(value))
 
 
-def _prose(value, reference_ids):
+def _prose(value, reference_ids, artifacts=None):
     parts = _CITATION.split(value)
-    return "".join(r"\cite{%s}" % part if index % 2 and part in reference_ids
-                   else _text("[%s]" % part if index % 2 else part)
-                   for index, part in enumerate(parts))
+    artifacts = artifacts or {}
+    return "".join(
+        r"\cite{%s}" % part if index % 2 and part in reference_ids
+        else r"\ref{%s}" % artifacts[part] if index % 2 and part in artifacts
+        else _text("[%s]" % part if index % 2 else part)
+        for index, part in enumerate(parts))
 
 
 def _row(cells):
@@ -164,6 +183,11 @@ def render_working_latex(paper):
     title = paper.get("title", "Research working draft")
     template_id = paper.get("latex_template")
     acm = bool(template_id)
+    display_tables = paper.get("display_tables", [])
+    if display_tables:
+        from .paper_tables import render_table_latex
+    artifact_labels = {"TABLE-" + table["id"]: "tab:" + table["id"] for table in display_tables}
+    artifact_labels["FIG-METHOD"] = "fig:FIG-METHOD"
     notice = [r"\noindent\textit{%s}\par" % ("未发表工作稿" if zh else "Unpublished working draft"), ""]
     if paper.get("fixture_mode"):
         notice.append(r"\noindent\textit{%s}\par" % ("测试资料" if zh else "Fixture material for testing"))
@@ -174,6 +198,8 @@ def render_working_latex(paper):
         lines = [r"\documentclass[UTF8,a4paper,11pt]{ctexart}" if zh else r"\documentclass[a4paper,11pt]{article}",
                  r"\usepackage[margin=2.2cm]{geometry}", r"\usepackage{booktabs,longtable,tikz}",
                  r"\title{%s}" % _text(title), r"\author{}", r"\date{}", r"\begin{document}", r"\maketitle"] + notice
+    if display_tables or any(figure.get("publication_asset") for figure in paper["figures"]):
+        lines.insert(lines.index(r"\begin{document}"), r"\usepackage{graphicx,tabularx,array}")
     for section in paper["sections"]:
         sid = section["id"]
         if acm and sid in ("experiments", "discussion"):
@@ -185,7 +211,7 @@ def render_working_latex(paper):
             lines.extend(_table("相关工作与本文定位" if zh else "Comparison with related work",
                                 ("工作", "方法", "动机") if zh else ("Work", "Approach", "Motivation"),
                                 rows, r"p{.15\linewidth}p{.37\linewidth}p{.34\linewidth}", acm=acm))
-        lines.extend([_prose(section["text"], refs), ""])
+        lines.extend([_prose(section["text"], refs, artifact_labels), ""])
         if sid in notes:
             lines.extend([_text(notes[sid]), ""])
         if sid == "abstract":
@@ -199,7 +225,16 @@ def render_working_latex(paper):
         if sid == "method":
             for figure in paper["figures"]:
                 if figure["kind"] == "schematic":
-                    lines.extend(_method_figure(figure, zh))
+                    if figure.get("publication_asset"):
+                        lines.extend([r"\begin{figure*}[t]", r"\centering",
+                                      r"\includegraphics[width=\textwidth]{%s.pdf}" % figure["figure_id"],
+                                      r"\caption{%s}" % _text(figure["caption"]),
+                                      r"\label{fig:%s}" % figure["figure_id"], r"\end{figure*}"])
+                    else:
+                        method = _method_figure(figure, zh)
+                        if method:
+                            method.insert(-1, r"\label{fig:FIG-METHOD}")
+                        lines.extend(method)
         if sid == "experiments":
             settings = paper.get("experiment_settings")
             if settings:
@@ -230,9 +265,13 @@ def render_working_latex(paper):
                     rows.append([_text(slot["dataset"] + " / " + slot["condition"] + " / " + slot["split_id"]),
                                  _text(slot["method"]), _text(slot["metric"] + " (" + slot["unit"] + ")"),
                                  _text(slot.get("display", placeholder))])
-                lines.extend(_table(rq, ("数据 / 条件 / 切分", "方法", "指标", "均值与标准差") if zh
-                                    else ("Dataset / condition / split", "Method", "Metric", "Mean and SD"),
-                                    rows, r"p{.27\linewidth}p{.2\linewidth}p{.18\linewidth}p{.22\linewidth}", acm=acm))
+                styled = [item for item in display_tables if item["rq_id"] == rq]
+                if styled:
+                    lines.extend(render_table_latex(item) for item in styled)
+                else:
+                    lines.extend(_table(rq, ("数据 / 条件 / 划分", "方法", "指标", "均值与标准差") if zh
+                                        else ("Dataset / condition / split", "Method", "Metric", "Mean and SD"),
+                                        rows, r"p{.27\linewidth}p{.2\linewidth}p{.18\linewidth}p{.22\linewidth}", acm=acm))
                 if rq in notes:
                     lines.extend([_text(notes[rq]), ""])
                 lines.extend(_result_figure(rq, paper.get("latex_plot_groups", {}).get(rq), zh, acm=acm))

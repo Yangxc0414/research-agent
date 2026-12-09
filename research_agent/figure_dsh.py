@@ -183,7 +183,7 @@ def _save_pptx(scene, target):
 
 
 def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
-            kind="method", run_path=None, paper_width_mm=183):
+            kind="method", run_path=None, paper_width_mm=183, with_caption=False):
     output = Path(output_dir).resolve()
     patch = Path(patch_path).resolve()
     catalog = Path(catalog_path or DEFAULT_CATALOG).resolve()
@@ -246,6 +246,12 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
     for attempt in range(3):
         if attempt == 0:
             prompt = base
+    caption_path = output / "caption.txt"
+    caption_instruction = (
+        " Also write %s as one standalone plain-text caption in the requested language. "
+        "Update it when the depicted mechanism changes; do not claim measured outcomes." % caption_path
+        if with_caption else ""
+    )
         else:
             prompt = (
                 "Revise the AstraDraw scene at %s using these concrete issues: %s. "
@@ -254,7 +260,7 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
             ) % (scene_path, json.dumps(issues, ensure_ascii=False), method_path,
                  preview_path, selection_path)
         if not (resume and attempt == 0):
-            _run_dsh(prompt, output, patch, "draw-%d" % attempt, timeout)
+            _run_dsh(prompt + caption_instruction, output, patch, "draw-%d" % attempt, timeout)
         from .figure_workflow import _load_scene
         scene = _load_scene(scene_path)
         selected = _selection(selection_path, catalog)
@@ -313,5 +319,11 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
     write_json_atomic(manifest_path, manifest)
     print("[figure] export: finished (%s)" % manifest["status"],
           file=sys.stderr, flush=True)
-    return {"status": manifest["status"], "issues": issues, "files": manifest["files"],
-            "asset_ids": selected, "manifest": str(manifest_path)}
+    result = {"status": manifest["status"], "issues": issues, "files": manifest["files"],
+              "asset_ids": selected, "manifest": str(manifest_path)}
+    if with_caption:
+        caption = caption_path.read_text(encoding="utf-8").strip() if caption_path.is_file() else ""
+        if not caption:
+            raise FigureWorkflowError("DSH did not return a method-figure caption")
+        result["caption"] = caption
+    return result

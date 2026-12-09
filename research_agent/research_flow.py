@@ -423,7 +423,7 @@ class ResearchFlowService:
         state["artifacts"].append(reference)
         return reference
 
-    def _save_stage(self, state, stage_id, artifact):
+    def _save_stage(self, state, stage_id, artifact, prepared_pdf=None):
         name = "artifact-%s.json" % canonical_sha256(artifact)[:16]
         reference = self._write(state, stage_id, name, artifact)
         self._stage(state, stage_id)["artifact_ref"] = reference
@@ -434,11 +434,17 @@ class ResearchFlowService:
                 basename = "working-paper" if stage_id == "results" else "pre-experiment-paper"
                 source = self._write(state, stage_id, basename + ".tex", paper["latex"], "latex")
                 if paper.get("latex_template"):
-                    from .research_flow_latex import LatexCompileError, compile_working_latex
+                    from .research_flow_latex import LatexCompileError, compile_working_latex, paper_latex_assets
 
                     compile_status = {"engine": "XeTeX", "source_sha256": source["sha256"]}
                     try:
-                        pdf = self._write(state, stage_id, basename + ".pdf", compile_working_latex(paper["latex"]), "pdf")
+                        if isinstance(prepared_pdf, LatexCompileError):
+                            raise prepared_pdf
+                        assets = tuple(paper_latex_assets(paper))
+                        content = prepared_pdf if prepared_pdf is not None else compile_working_latex(paper["latex"], assets)
+                        pdf = self._write(state, stage_id, basename + ".pdf", content, "pdf")
+                        for asset_name, asset_bytes in assets:
+                            self._write(state, stage_id, asset_name, asset_bytes, "pdf")
                         compile_status.update(status="compiled", pdf_sha256=pdf["sha256"])
                     except LatexCompileError as exc:
                         compile_status.update(status="compile_failed", error=str(exc))
@@ -1125,9 +1131,22 @@ class ResearchFlowService:
         index_ref = state["input_refs"].get("technology_index")
         technology = selected_technology_material(self._read_ref(state, index_ref), solution) if index_ref else None
         method_facts, read_code = method_writing_material(method_receipt, verified_workspace)
+        from .research_flow_expression import draw_method_figure, load_reference_cards
+
+        figure_builder = None
+        patch = os.getenv("RESEARCH_M5_DSH_PATCH")
+        if patch:
+            root = self._root(state["session_id"])
+            attempt = self._stage(state, "paper")["attempt"]
+            drawing_dir = root / "stages" / "paper" / str(attempt) / "drawing"
+
+            def figure_builder(language):
+                return draw_method_figure(drawing_dir, patch, solution, method_facts, language)
+
         paper = generate_preexperiment_paper(state["domain"], problem, solution, matrix, plan,
                     layout=state["config"]["layout"], model=self._model("paper", "M5 complete pre-experiment paper"),
-                    technology=technology, method_facts=method_facts, read_code=read_code)
+                    technology=technology, method_facts=method_facts, read_code=read_code,
+                    reference_cards=load_reference_cards(), figure_builder=figure_builder)
         return paper, {}
 
     def _start(self, session_id, stage_id, revision):
@@ -1150,6 +1169,7 @@ class ResearchFlowService:
 
     def _work(self, snapshot, stage_id):
         activity = None
+        prepared_pdf = None
         try:
             if stage_id == "radar":
                 activity = RadarActivity(self._root(snapshot["session_id"]), self._stage(snapshot, stage_id)["attempt"])
@@ -1161,6 +1181,22 @@ class ResearchFlowService:
                 status = "ready"
             if stage_id == "paper":
                 _require((artifact.get("audit") or {}).get("ok") is True, "论文尚未通过篇幅与占位审查，不能确认")
+                from .research_flow_latex import LatexCompileError, compile_working_latex, paper_latex_assets
+                from .research_flow_expression import review_rendered_paper
+                from .research_flow_writing import _seal
+
+                try:
+                    prepared_pdf = compile_working_latex(artifact["latex"], tuple(paper_latex_assets(artifact)))
+                except LatexCompileError as exc:
+                    prepared_pdf = exc
+                    visual_review = {"status": "not_reviewed", "reason": "compile_failed"}
+                else:
+                    try:
+                        visual_review = review_rendered_paper(artifact, prepared_pdf, self._model("paper", "M5 layout review"))
+                    except (ImportError, ValueError, RuntimeError, ModelRequiredError) as exc:
+                        visual_review = {"status": "not_reviewed", "reason": "review_failed", "error": type(exc).__name__}
+                artifact["audit"]["layout_review"] = visual_review
+                _seal(artifact, "paper_sha256")
             error, pending = "", None
             if stage_id == "problem":
                 problem_map = artifact["frame"].get("problem_map")
@@ -1190,7 +1226,7 @@ class ResearchFlowService:
                 for key, value in inputs.items():
                     state["input_refs"][key] = self._write(state, stage_id, key + ".json", value)
                 if artifact is not None:
-                    self._save_stage(state, stage_id, artifact)
+                    self._save_stage(state, stage_id, artifact, prepared_pdf=prepared_pdf)
                 stage.update({"status": status, "error": error})
                 state["status"] = "failed" if status == "failed" else "waiting"
                 if pending:
