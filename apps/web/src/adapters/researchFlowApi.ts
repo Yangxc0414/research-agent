@@ -75,6 +75,12 @@ export interface ExecutionPlan {
   paths?: { workspace?: string; output_dir?: string; receipt?: string };
   broker_command: { argv: string[]; cwd: string; timeout_sec: number };
 }
+export interface DataReadiness {
+  ready: boolean; files_present: boolean; validation_status: string; missing_dataset_ids: string[];
+  impact: string; experiment_executed: boolean;
+  datasets: Array<{ dataset_id: string; path: string; present: boolean; status: string; contract_status?: string;
+    validation_status: string; sha256: string; bytes: number }>;
+}
 export interface RQDimension {
   id: string; question: string; kind: "overall" | "diagnostic" | "ablation";
   count: number; denominator: number; frequency: number;
@@ -82,6 +88,11 @@ export interface RQDimension {
   design?: {
     methods: string[]; datasets: string[]; metrics: PlanConfiguration["metrics"];
     conditions: string[]; rationale: string;
+    answerability?: { expected_observation: string; disconfirming_observation: string; required_columns: string[];
+      result_table?: { columns?: Array<{ key: string; label: string; role: string; unit?: string; purpose?: string;
+        binding?: { aggregation: string; metric?: string; unit?: string; field?: string; conditions?: string[] } }>;
+        template?: string; dimensions?: string[]; source?: { metric?: string; unit?: string; field?: string; purpose?: string }; row_key?: string[];
+        expected_coverage?: { seeds: string; allow_empty_groups: boolean; groups: Array<string | number> } } };
   } | null;
   design_status?: "ready" | "needs_design";
   design_gaps?: Array<{ code: string; detail: string }>;
@@ -96,7 +107,7 @@ export interface WorkingPaper {
   writing_inputs?: {
     outline: Record<string, string>; technology_reference_ids: string[]; warnings: string[];
     code_excerpts: Array<{ path: string; start_line: number; end_line: number; sha256: string }>;
-    method_facts: { code_sha256: string; validation_mode: string; data_notes?: string };
+    method_facts: { code_sha256: string; validation_mode: string; data_notes?: string; data_readiness?: DataReadiness };
   };
   experiment_settings?: {
     seeds: number[]; budget_seconds: number;
@@ -106,6 +117,15 @@ export interface WorkingPaper {
     }>;
   };
   tables: Array<Record<string, unknown>>;
+  answerability_tables?: Array<{
+    table_id: string; rq_id: string; caption: string; markdown: string; row_key?: string[];
+    expected_coverage?: { seeds: string; allow_empty_groups: boolean; groups: Array<string | number> };
+    columns: Array<{ key: string; label: string; role: string; unit?: string; purpose?: string;
+      binding?: { aggregation: string; metric?: string; unit?: string; field?: string; conditions?: string[] } }>;
+    rows: Array<Record<string, string>>;
+  }>;
+  answerability_pending?: Array<{ rq_id: string; column: string; reason: string;
+    dimension_values?: Record<string, string>; expected_seeds?: number[]; received_seeds?: number[]; missing_seeds?: number[] }>;
   slots: Array<{ slot_id: string; token: string; metric: string; [key: string]: unknown }>;
   figures: Array<{ figure_id: string; kind: string; svg?: string; caption: string }>;
   markdown: string; layout: Record<string, unknown>;
@@ -117,6 +137,15 @@ export interface WorkingPaper {
   audit: {
     ok: boolean; checks: unknown; editorial_suggestions?: string[];
     budget_deviations?: Array<{ section_id: string; actual: number; min: number; max: number }>;
+    readiness_blockers?: string[];
+    not_evaluated_fields?: string[];
+    editorial_issues?: string[];
+    citation_coverage?: {
+      available_reference_count: number; cited_reference_count: number;
+      planned_reference_count: number; cited_planned_reference_count: number;
+      uncited_reference_ids: string[]; missing_planned_reference_ids: string[];
+      missing_planned_by_section: Record<string, string[]>;
+    };
   };
   paper_sha256: string; submission_ready: false;
   bindings?: unknown;
@@ -132,6 +161,9 @@ export interface StageArtifacts {
   problem: { frame: Omit<ResearchFrame, "problem_space"> & { problem_evidence?: ProblemExcerpt[];
       problem_space?: Omit<ProblemPool, "problems"> & { problems?: Array<ProblemCandidate & { stage_card?: SolutionStageCard }> };
       problem_map?: ProblemMap; problem_map_sha256?: string;
+      m1_validation?: { ok?: boolean; summary?: string;
+        issues?: Array<{ path: string; reason: string; severity?: string }>;
+        warnings?: Array<{ path: string; message: string }> };
       reading_coverage?: { omitted_refs: string[]; incomplete_refs?: string[]; rejected_problem_citations?: number } };
     literature_summary: { source_count: number; span_count: number }; repositories: RepositoryReference[];
     publications?: Array<{ status: string; title: string; venue?: string; doi?: string }>;
@@ -154,7 +186,7 @@ export interface StageArtifacts {
     baseline_repository_clues?: RepositoryReference[]; baseline_local_path?: string;
     retrieval_trace?: { reused: Array<{ run_id: string; sha256: string }>; supplement: FlowSource | null; query: string; gap: string } };
   method: { execution_plan?: ExecutionPlan; receipt?: Record<string, unknown> };
-  experiment: { matrix: { dimensions: RQDimension[]; [key: string]: unknown }; plan_config: PlanConfiguration };
+  experiment: { matrix: { dimensions: RQDimension[]; data_readiness?: DataReadiness; [key: string]: unknown }; plan_config: PlanConfiguration };
   paper: WorkingPaper;
   results: { execution_plan?: ExecutionPlan; receipt?: Record<string, unknown>; paper?: WorkingPaper };
 }

@@ -20,7 +20,7 @@ from xml.etree import ElementTree
 API_URL = "https://export.arxiv.org/api/query"
 NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 MAX_PDF_BYTES = 30 * 1024 * 1024
-DEFAULT_MIN_INTERVAL = 1.0
+DEFAULT_MIN_INTERVAL = 3.0
 
 
 class ArxivFetchError(RuntimeError):
@@ -139,7 +139,15 @@ class ArxivFetcher:
             except urllib.error.HTTPError as exc:
                 last_error = exc
                 if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
-                    time.sleep(1.2 * (attempt + 1))
+                    if exc.code == 429:
+                        retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                        try:
+                            delay = max(0.0, float(retry_after)) if retry_after else 3.0 * (attempt + 1)
+                        except (TypeError, ValueError):
+                            delay = 3.0 * (attempt + 1)
+                    else:
+                        delay = 1.2 * (attempt + 1)
+                    time.sleep(delay)
                     continue
                 break
             except (urllib.error.URLError, TimeoutError, OSError) as exc:

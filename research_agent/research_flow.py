@@ -506,10 +506,10 @@ class ResearchFlowService:
         source = str(payload.get("source") or "local")
         technology_source = str(payload.get("technology_source") or source)
         legacy_count = payload.get("max_sources")
-        count = 16 if legacy_count is None else legacy_count
+        count = 32 if legacy_count is None else legacy_count
         technology_count = payload.get("technology_max_sources")
         if technology_count is None:
-            technology_count = 12 if legacy_count is None else count
+            technology_count = 24 if legacy_count is None else count
         _require(2 <= len(domain) <= 500, "研究领域需要2至500个字符")
         _require(source in SOURCES and technology_source in SOURCES, "请选择受支持的文献来源")
         _require(all(type(value) is int and 1 <= value <= 50 for value in (count, technology_count)),
@@ -618,19 +618,31 @@ class ResearchFlowService:
                     }
             query_model = RadarModelCall(model, activity, "生成 arXiv 检索词", inputs) if activity else model
             terms = _complete_json(query_model, prompt, inputs, strict=True)
-            routes = []
-            seen = set()
-            raw_routes = terms.get("routes")
-            if not isinstance(raw_routes, list):
-                raw_routes = [{"query": terms.get(key), "purpose": ""} for key in ("query", "alternate_query")]
-            for row in raw_routes[:4]:
-                if not isinstance(row, dict) or not isinstance(row.get("query"), str):
-                    continue
-                term = row["query"].strip()
-                normalized = " ".join(term.casefold().split())
-                if 2 <= len(term) <= 500 and normalized not in seen:
-                    routes.append({"query": term, "purpose": str(row.get("purpose") or "")})
+            def parse_routes(payload):
+                routes, invalid, seen = [], [], set()
+                raw_routes = payload.get("routes")
+                if not isinstance(raw_routes, list):
+                    raw_routes = [{"query": payload.get(key), "purpose": ""} for key in ("query", "alternate_query")]
+                for row in raw_routes[:4]:
+                    if not isinstance(row, dict) or not isinstance(row.get("query"), str):
+                        continue
+                    term = row["query"].strip()
+                    normalized = " ".join(term.casefold().split())
+                    if not term or normalized in seen:
+                        continue
                     seen.add(normalized)
+                    if 1 <= len(term) <= 160 and re.search(r"[A-Za-z]", term):
+                        routes.append({"query": term, "purpose": str(row.get("purpose") or "")})
+                    else:
+                        invalid.append(term)
+                return routes, invalid
+
+            routes, invalid_queries = parse_routes(terms)
+            if invalid_queries:
+                repaired = _complete_json(query_model, prompt + "\n\nRepair the invalid search routes. Return the same JSON shape with non-empty English queries of at most 160 characters. Prefer short focused phrases, use established acronyms or method names when needed, and do not join multiple requirements with AND.",
+                                          {"task": "repair_search_routes", "routes": terms.get("routes") if isinstance(terms.get("routes"), list) else routes,
+                                           "invalid_queries": invalid_queries}, strict=True)
+                routes, _ = parse_routes(repaired)
             _require(routes, "模型未给出有效检索词")
             stage_id = "problem" if role == "problem" else "radar"
             attempt = self._stage(state, stage_id)["attempt"]
@@ -640,6 +652,78 @@ class ResearchFlowService:
                               planned_routes=routes, expand=False, max_sources=count,
                               max_results_per_query=min(count * 3, 50), publication_lookup=lookup,
                               sort_by="relevance", **({"on_progress": activity.report} if activity else {}))
+            adaptation = None
+            route_stats = [{"query": row.get("query"), "hits": row.get("hits"), "status": row.get("status")}
+                           for row in receipt.query_plan]
+            zero_hit_routes = [row["query"] for row in route_stats if row["hits"] == 0 and row["status"] == "ok"]
+            stopwords = {"a", "an", "the", "and", "or", "of", "for", "in", "on", "to", "with", "using"}
+            token_sets = [set(re.findall(r"[a-z0-9]+", row["query"].casefold())) - stopwords for row in routes]
+            pair_scores = []
+            for index, left in enumerate(token_sets):
+                for right in token_sets[index + 1:]:
+                    pair_scores.append(len(left & right) / max(1, len(left | right)))
+            lexical_homogeneous = len(routes) >= 2 and bool(pair_scores) and sum(pair_scores) / len(pair_scores) >= 0.45
+            search_errors = [detail for detail in receipt.errors if detail.startswith("search failed")]
+            forced_reasons = []
+            if zero_hit_routes:
+                forced_reasons.append("zero_hit_routes")
+            if search_errors and (receipt.candidates or receipt.downloaded):
+                forced_reasons.append("partial_search_failure")
+            if receipt.status == "ok" and receipt.literature is None and not receipt.candidates:
+                forced_reasons.append("no_candidates")
+            candidate_titles_by_route = {}
+            for candidate in receipt.candidates:
+                candidate_titles_by_route.setdefault(candidate.get("query_id", ""), []).append(candidate.get("title", ""))
+            low_yield = bool(receipt.candidates) and len(receipt.candidates) < max(4, count // 2)
+            should_audit = bool(forced_reasons or (len(routes) >= 2 and (lexical_homogeneous or low_yield)))
+            if should_audit and receipt.status != "blocked" and (not search_errors or receipt.candidates or receipt.downloaded):
+                target.mkdir(parents=True, exist_ok=True)
+                write_json_atomic(target / "harvest-receipt-initial.json", receipt.to_dict())
+                initial_receipt = receipt.to_dict()
+                initial_candidate_count = len(receipt.candidates)
+                initial_downloaded_count = len(receipt.downloaded)
+                try:
+                    reviewed = _complete_json(query_model, prompt + "\n\nReview the real retrieval receipt before deciding whether a follow-up is needed. Candidate titles are clues, not evidence. Decide whether the routes cover materially different mechanisms or evaluation angles; lexical overlap is only a hint. Return JSON {\"needs_followup\":true|false,\"reason\":\"...\",\"routes\":[{\"query\":\"...\",\"purpose\":\"...\"}]}. If a follow-up is needed, rewrite only the missing or weak routes, preserve useful coverage, broaden zero-hit or request-failed routes by dropping modifiers and using established broader terms, and keep the download budget. Do not merely add more constraints to an already narrow query. Do not invent article titles or results.",
+                                             {"task": "review_search_routes", "routes": routes, "route_stats": route_stats,
+                                              "candidate_titles_by_route": candidate_titles_by_route,
+                                              "candidate_count": initial_candidate_count, "downloaded_count": initial_downloaded_count,
+                                              "lexical_homogeneous_hint": lexical_homogeneous,
+                                              "forced_reasons": forced_reasons,
+                                              "previous_candidate_titles": [row.get("title") for row in initial_receipt.get("candidates", [])[:12]]},
+                                             strict=True)
+                except (ValueError, ModelRequiredError):
+                    reviewed = None
+                reviewed = reviewed if isinstance(reviewed, dict) else {}
+                needs_followup = reviewed.get("needs_followup") is True or bool(forced_reasons)
+                repaired_routes = parse_routes(reviewed)[0] if reviewed else []
+                if needs_followup and repaired_routes:
+                    routes = repaired_routes
+                    search_query = routes[0]["query"]
+                    receipt = harvest(search_query, target, allow_network=config["allow_network"],
+                                      planned_routes=routes, expand=False, max_sources=count,
+                                      max_results_per_query=min(count * 3, 50), publication_lookup=lookup,
+                                      previous_receipt=initial_receipt,
+                                      sort_by="relevance", **({"on_progress": activity.report} if activity else {}))
+                    adaptation = {"reasons": forced_reasons + ["model_gap_audit"], "model_reason": str(reviewed.get("reason") or ""),
+                                  "lexical_homogeneous_hint": lexical_homogeneous,
+                                  "initial_route_stats": route_stats,
+                                  "initial_candidate_count": initial_candidate_count,
+                                  "initial_downloaded_count": initial_downloaded_count,
+                                  "new_candidate_titles": [row.get("title", "") for row in receipt.candidates
+                                                           if (row.get("arxiv_id") or row.get("title", "").casefold()) not in
+                                                           {prior.get("arxiv_id") or prior.get("title", "").casefold()
+                                                            for prior in initial_receipt.get("candidates", [])}][:12],
+                                  "repaired_routes": routes,
+                                  "final_candidate_count": len(receipt.candidates),
+                                  "final_downloaded_count": len(receipt.downloaded),
+                                  "new_downloaded_count": receipt.new_downloaded_count,
+                                  "reused_existing_count": receipt.reused_existing_count,
+                                  "final_route_stats": [{"query": row.get("query"), "hits": row.get("hits"), "status": row.get("status")}
+                                                        for row in receipt.query_plan]}
+                else:
+                    adaptation = {"reasons": forced_reasons + ["model_gap_audit"], "model_reason": str(reviewed.get("reason") or ""),
+                                  "needs_followup": False, "lexical_homogeneous_hint": lexical_homogeneous,
+                                  "initial_route_stats": route_stats}
             write_receipt(receipt, target)
             if receipt.literature is None:
                 if receipt.status == "blocked":
@@ -654,6 +738,8 @@ class ResearchFlowService:
                 raise ResearchFlowError("arXiv 未返回候选论文（%s）。可重试当前步骤。" % "；".join(row["query"] for row in routes))
             result = dict(receipt.literature)
             result["retrieval_receipt"] = receipt.to_dict()
+            if adaptation is not None:
+                result["retrieval_adaptation"] = adaptation
             result["local_corpus"] = (target / "corpus").relative_to(self._root(state["session_id"])).as_posix()
             result["query"] = search_query
             result["documents"] = self._full_documents(result, LocalDocumentRetriever(target / "corpus"))
@@ -723,7 +809,19 @@ class ResearchFlowService:
              "revision_feedback": state["config"].get("feedback", {}).get("problem", "")}, strict=True)
         if isinstance(response, dict):
             response.setdefault("repository_matches", [])
+        readable_refs = [row["ref"] for row in context if row["kind"] == "literature"]
+        screening_repair = None
+        if isinstance(response, dict) and readable_refs and not isinstance(response.get("screening"), list):
+            screening_repair = _complete_json(model, (_PROMPTS / "m1-screening-repair.md").read_text(encoding="utf-8"),
+                                              {"task": "m1_screening_repair", "domain": state["domain"],
+                                               "readable_refs": readable_refs,
+                                               "candidate_without_screening": response}, strict=True)
+            _require(isinstance(screening_repair, dict) and isinstance(screening_repair.get("screening"), list),
+                     "M1 筛选表补全失败")
+            response["screening"] = screening_repair["screening"]
         candidate, validation, model_trace = audit_and_repair(model, response, span_by_id, schema, _PROMPTS)
+        if screening_repair is not None:
+            model_trace["screening_repair_response"] = screening_repair
         readable = {row["ref"]: row for row in context if row["kind"] == "literature"}
         refs_by_id = {row["source_id"]: ref for ref, row in readable.items()}
         decisions = {}
@@ -789,6 +887,7 @@ class ResearchFlowService:
         coverage["m1_relationship_errors"] = map_stats["relationship_errors"]
         coverage["m1_duplicate_ids"] = map_stats["duplicate_ids"]
         coverage["m1_incomplete_objects"] = map_stats["incomplete_objects"]
+        coverage["m1_basis_corrections"] = map_stats.get("basis_corrections", 0)
         model_issues = validation.get("issues")
         coverage["m1_validation_errors"] = sum(
             isinstance(item, dict) and item.get("severity") == "error"
@@ -834,7 +933,7 @@ class ResearchFlowService:
         frame["problem_literature_sha256"] = canonical_sha256(literature)
         frame["frame_sha256"] = canonical_sha256({key: value for key, value in frame.items() if key != "frame_sha256"})
         repositories = _repositories(context, "domain_baseline")
-        if state["config"]["repository_url"]:
+        if state["config"].get("repository_url"):
             repositories.insert(0, {"url": state["config"]["repository_url"], "source_ref": "user_supplied", "role": "domain_baseline"})
         publications = [dict(row["publication"], title=row["title"])
                         for row in literature.get("retrieval_receipt", {}).get("downloaded", []) if row.get("publication")]
@@ -1118,7 +1217,8 @@ class ResearchFlowService:
         if stage_id == "experiment":
             literature = self._read_ref(state, state["input_refs"]["problem_literature"])
             receipt = self._artifact(state, "method")["receipt"]
-            harness = dict(receipt["harness"], code_sha256=receipt["code_sha256"])
+            harness = dict(receipt["harness"], code_sha256=receipt["code_sha256"],
+                           data_readiness=receipt.get("data_readiness", {}))
             matrix = generate_rq_matrix(literature, problem, solution, harness,
                                         model=self._model("experiment", "M4 semantic experiment questions and source frequency"))
             config = {"methods": harness.get("methods") or [], "datasets": harness.get("datasets") or [],
@@ -1133,9 +1233,11 @@ class ResearchFlowService:
         method_facts, read_code = method_writing_material(method_receipt, verified_workspace)
         from .research_flow_expression import draw_method_figure, load_reference_cards
 
+        rewrite = state["config"].get("paper_rewrite") or {}
+        previous_paper = read_json(self.artifact_path(state["session_id"], rewrite["artifact_id"])) if rewrite.get("artifact_id") else None
         figure_builder = None
         patch = os.getenv("RESEARCH_M5_DSH_PATCH")
-        if patch:
+        if patch and previous_paper is None:
             root = self._root(state["session_id"])
             attempt = self._stage(state, "paper")["attempt"]
             drawing_dir = root / "stages" / "paper" / str(attempt) / "drawing"
@@ -1146,7 +1248,9 @@ class ResearchFlowService:
         paper = generate_preexperiment_paper(state["domain"], problem, solution, matrix, plan,
                     layout=state["config"]["layout"], model=self._model("paper", "M5 complete pre-experiment paper"),
                     technology=technology, method_facts=method_facts, read_code=read_code,
-                    reference_cards=load_reference_cards(), figure_builder=figure_builder)
+                    reference_cards=load_reference_cards() if previous_paper is None else [],
+                    figure_builder=figure_builder,
+                    previous_paper=previous_paper, rewrite_sections=rewrite.get("sections"))
         return paper, {}
 
     def _start(self, session_id, stage_id, revision):
@@ -1179,8 +1283,7 @@ class ResearchFlowService:
                 status = "needs_execution" if artifact["execution_plan"]["status"] == "prepared" else "needs_input"
             if stage_id == "radar":
                 status = "ready"
-            if stage_id == "paper":
-                _require((artifact.get("audit") or {}).get("ok") is True, "论文尚未通过篇幅与占位审查，不能确认")
+            if stage_id == "paper" and (artifact.get("audit") or {}).get("ok") is True:
                 from .research_flow_latex import LatexCompileError, compile_working_latex, paper_latex_assets
                 from .research_flow_expression import review_rendered_paper
                 from .research_flow_writing import _seal
@@ -1198,10 +1301,19 @@ class ResearchFlowService:
                 artifact["audit"]["layout_review"] = visual_review
                 _seal(artifact, "paper_sha256")
             error, pending = "", None
+            if stage_id == "paper" and (artifact.get("audit") or {}).get("ok") is not True:
+                status = "needs_input"
+                error = "论文未通过硬性审计；草稿已保留，请查看审计阻断项。"
             if stage_id == "problem":
                 problem_map = artifact["frame"].get("problem_map")
                 selectable = bool(problem_map.get("interventions")) if problem_map else bool(artifact["frame"]["problem_space"]["problems"])
-                if not selectable:
+                validation = artifact["frame"].get("m1_validation") or {}
+                validation_errors = [item for item in validation.get("issues", [])
+                                     if isinstance(item, dict) and item.get("severity") == "error"] if isinstance(validation.get("issues"), list) else []
+                if validation_errors:
+                    status = "needs_input"
+                    error = "M1 证据校验未通过：%d 处 error，请修复后再确认 H1。" % len(validation_errors)
+                elif not selectable:
                     status = "needs_input"
                     error = "当前语料未形成可选择的问题与介入阶段关系，请查看筛选表与覆盖缺口。"
         except ModelTurnPending as exc:
@@ -1209,8 +1321,9 @@ class ResearchFlowService:
             pending = {"turn_id": exc.turn_id, "messages_sha256": exc.messages_sha256}
         except StageModelConfigError as exc:
             artifact, inputs, status, error, pending = None, {}, "needs_model", str(exc), None
-        except ModelRequiredError:
-            artifact, inputs, status, error, pending = None, {}, "needs_model", "阶段模型调用失败或返回的内容未通过校验，请检查模型连接后重试。", None
+        except ModelRequiredError as exc:
+            detail = str(exc).replace(str(self.source_root), ".").replace(str(self.project), self.project.name)
+            artifact, inputs, status, error, pending = None, {}, "needs_model", detail[:600] or "阶段模型调用失败，请检查模型连接后重试。", None
         except ValueError as exc:
             detail = str(exc).replace(str(self.source_root), ".").replace(str(self.project), self.project.name)
             artifact, inputs, status, error, pending = None, {}, "needs_input", detail[:600], None
@@ -1254,17 +1367,26 @@ class ResearchFlowService:
             if action == "select_problem":
                 from .research_flow_radar import solution_stage_card
 
-                _require(current == "problem" and stage["status"] == "awaiting_confirmation", "当前不在问题选择阶段")
+                _require(current == "problem", "当前不在问题选择阶段")
                 frame = self._artifact(state, "problem")["frame"]
+                validation = frame.get("m1_validation") or {}
+                validation_errors = [item for item in validation.get("issues", [])
+                                     if isinstance(item, dict) and item.get("severity") == "error"] if isinstance(validation.get("issues"), list) else []
+                _require(not validation_errors, "M1 证据校验未通过：%d 处 error，请修复后再确认 H1。" % len(validation_errors))
+                _require(stage["status"] == "awaiting_confirmation", "当前不在问题选择阶段")
                 problem_id = str(payload.get("problem_id") or "")
                 problem_map = frame.get("problem_map")
                 if problem_map:
                     stage_id = str(payload.get("stage_id") or "")
                     if not stage_id and payload.get("problem_stage"):
+                        raw_stage = str(payload.get("problem_stage") or "").strip()
                         stage_id = next((row["id"] for row in problem_map.get("intervention_stages", [])
-                                         if row["label"] == str(payload.get("problem_stage") or "").strip()
-                                         and any(relation["problem_id"] == problem_id and relation["stage_id"] == row["id"]
-                                                 for relation in problem_map.get("interventions", []))), "")
+                                         if row["id"] == raw_stage), "")
+                        if not stage_id:
+                            stage_id = next((row["id"] for row in problem_map.get("intervention_stages", [])
+                                             if row["label"] == raw_stage
+                                             and any(relation["problem_id"] == problem_id and relation["stage_id"] == row["id"]
+                                                     for relation in problem_map.get("interventions", []))), "")
                     selected = next((row for row in problem_map.get("problems", []) if row["id"] == problem_id), None)
                     selected_stage = next((row for row in problem_map.get("intervention_stages", []) if row["id"] == stage_id), None)
                     relation = next((row for row in problem_map.get("interventions", [])
@@ -1395,6 +1517,20 @@ class ResearchFlowService:
                 _require(stage["status"] in ("failed", "needs_input", "needs_model", "needs_execution", "running"), "此步骤无需重试；若修改内容请回到相应阶段")
                 if current == "method":
                     self._set_repository(state, payload)
+                if current == "method" and payload.get("reuse_workspace") is True:
+                    artifact = self._artifact(state, "method")
+                    plan = artifact.get("execution_plan") or {}
+                    receipt_path = plan.get("paths", {}).get("receipt", "")
+                    receipt = artifact.get("receipt") or (read_json(self.project / receipt_path) if receipt_path else {}) or {}
+                    workspace = plan.get("paths", {}).get("workspace")
+                    code_hash = receipt.get("code_sha256")
+                    _require(isinstance(workspace, str) and isinstance(code_hash, str) and re.fullmatch(r"[0-9a-f]{64}", code_hash),
+                             "当前方法尝试没有可复用的已生成工作副本")
+                    workspace_path = Path(workspace)
+                    if not workspace_path.is_absolute():
+                        workspace_path = self.project / workspace_path
+                    state["config"]["execution"] = dict(state["config"]["execution"], command=[],
+                        reuse_workspace={"path": str(workspace_path), "sha256": code_hash})
                 if current in ("method", "results") and payload.get("execution"):
                     _require(isinstance(payload["execution"], dict), "执行器配置必须为对象")
                     state["config"]["execution"] = deepcopy(payload["execution"])
@@ -1413,6 +1549,13 @@ class ResearchFlowService:
                     revised_layout = dict(state["config"]["layout"], **payload["layout"])
                     _layout(revised_layout, paper["references"], plan, len(solution["components"]))
                     state["config"]["layout"] = deepcopy(revised_layout)
+                if target == "paper":
+                    sections = payload.get("sections")
+                    if isinstance(sections, list) and sections:
+                        _require(stage.get("artifact_ref") is not None, "没有可复用的已有论文")
+                        state["config"]["paper_rewrite"] = {"artifact_id": stage["artifact_ref"]["id"], "sections": sections}
+                    else:
+                        state["config"].pop("paper_rewrite", None)
                 for item in state["stages"][STAGE_IDS.index(target):]:
                     item.update({"status": "pending", "artifact_ref": None, "error": ""})
                 decision_stage = {"problem": "problem", "plan": "radar", "rq": "experiment", "paper": "paper"}

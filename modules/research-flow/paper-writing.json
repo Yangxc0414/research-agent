@@ -23,7 +23,8 @@
     },
     "meeting_8p": {
       "weights": {"abstract": 5, "introduction": 16, "related_work": 10, "method": 28, "experiments": 30, "discussion": 7, "conclusion": 4},
-      "note": "八页版面参考 · 摘要与引言约1.5页，相关工作与动机约1页，方法约2页，实验约2页，讨论与结论约0.5页，参考文献约1页。图表计入相应章节，实际总页数以编译结果为准。"
+      "note": "八页版面参考 · 摘要与引言约1.5页，相关工作与动机约1页，方法约2页，实验约2页，讨论与结论约0.5页，参考文献约1页。图表计入相应章节，实际总页数以编译结果为准。",
+      "delivery_preferences": {"introduction_contributions": true, "related_work_comparison_table": true}
     },
     "meeting_6p": {
       "weights": {"abstract": 6, "introduction": 10, "related_work": 2, "method": 32, "experiments": 32, "discussion": 8, "conclusion": 10},

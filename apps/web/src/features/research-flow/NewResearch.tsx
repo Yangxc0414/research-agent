@@ -13,8 +13,8 @@ export function NewResearch({ capabilities, busy, onCreate }: {
   const [source, setSource] = useState<FlowSource | "">(initialSource);
   const [technologySource, setTechnologySource] = useState<FlowSource | "">(initialSource);
   const [network, setNetwork] = useState(false);
-  const [maxSources, setMaxSources] = useState(16);
-  const [technologyMaxSources, setTechnologyMaxSources] = useState(12);
+  const [maxSources, setMaxSources] = useState(32);
+  const [technologyMaxSources, setTechnologyMaxSources] = useState(24);
   const [observations, setObservations] = useState("");
   const [repository, setRepository] = useState("");
   const [readingRepository, setReadingRepository] = useState("");

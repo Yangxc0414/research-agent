@@ -269,7 +269,7 @@ def render_working_latex(paper):
                 if styled:
                     lines.extend(render_table_latex(item) for item in styled)
                 else:
-                    lines.extend(_table(rq, ("数据 / 条件 / 划分", "方法", "指标", "均值与标准差") if zh
+                    lines.extend(_table(table.get("caption") or rq, ("数据 / 条件 / 切分", "方法", "指标", "均值与标准差") if zh
                                         else ("Dataset / condition / split", "Method", "Metric", "Mean and SD"),
                                         rows, r"p{.27\linewidth}p{.2\linewidth}p{.18\linewidth}p{.22\linewidth}", acm=acm))
                 if rq in notes:
@@ -277,6 +277,12 @@ def render_working_latex(paper):
                 lines.extend(_result_figure(rq, paper.get("latex_plot_groups", {}).get(rq), zh, acm=acm))
                 if any(figure.get("rq_id") == rq and figure["kind"] == "result_placeholder" for figure in paper["figures"]):
                     lines.append(r"\noindent\fbox{%s}\par" % _text(rq + (" 结果图占位" if zh else " result-figure placeholder")))
+            for table in paper.get("answerability_tables", []):
+                headers = tuple(_text(column["label"]) for column in table["columns"])
+                rows = [[_text(row[column["key"]]) for column in table["columns"]] for row in table["rows"]]
+                width = 0.92 / max(1, len(table["columns"]))
+                columns = "".join("p{%.3f\\linewidth}" % width for _ in table["columns"])
+                lines.extend(_table(table["caption"], headers, rows, columns, acm=acm))
     if paper["references"]:
         lines.append(r"\begin{thebibliography}{99}")
         for item in paper["references"]:

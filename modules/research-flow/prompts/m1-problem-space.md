@@ -49,10 +49,12 @@ problem_map.problems:
 - Use stable IDs such as PROB-01.
 - direction_id must reference an existing direction.
 - statement is a non-empty Chinese research question, not a solved result.
+- Each problem must be narrow and falsifiable: one primary failure mode, one intervention stage, one primary metric and one guardrail metric. Do not bundle several independent mechanisms or a research agenda into one problem.
 - evidence supports the existence of the problem.
 - counter_evidence records limitations, contradictions or failed approaches when available.
 - research_need explains why solving it matters.
-- minimum_validation describes the smallest experiment, dataset or evaluation that could resolve it.
+- minimum_validation must explicitly name baseline, intervention, condition, primary metric and guardrail metric in a compact Chinese sentence.
+- confidence must be medium or low when counter_evidence shows unstable, non-significant or setting-dependent results; high requires consistent direct support.
 - origin is paper_question when the paper explicitly raises it, otherwise model_inferred.
 
 problem_map.pipeline_stages:
@@ -81,7 +83,8 @@ problem_map.interventions:
 - intervention_reason explains why this stage is worth using for this specific problem.
 - expected_observation states what should be observed if the intervention is useful.
 - selection_evidence contains the spans that support choosing this relationship.
-- basis is paper_reported or model_inferred.
+- basis is paper_reported only when the referenced stage status is paper_implemented or reported_limitation; inferred_intervention must use model_inferred.
+- expected_observation must be a single falsifiable statement tied to the problem's primary metric and guardrail, not a list of unrelated desired outcomes.
 - The same stage may serve multiple problems, but each relationship must keep its own reason, expected observation and evidence.
 
 Evidence object shape:

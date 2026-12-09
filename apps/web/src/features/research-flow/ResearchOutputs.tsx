@@ -25,6 +25,13 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act 
     layout: { language }
   }); }}><fieldset disabled={disabled} className="rf-fields"><legend>{reviewOnly ? "RQ 频次与设计依据" : "确认 RQ 频次表与实验安排"}</legend>
     <p className="rf-muted">{reviewOnly ? "下表保留生成时的频次与建议。实际实验范围见已确认的实验计划。" : "总体效果、机制诊断、消融至少各选一项。频次按可判定的论文统计。"}</p>
+    {matrix.data_readiness && <div className="rf-source">
+      <strong>数据准备状态</strong>
+      <p>{matrix.data_readiness.impact}</p>
+      <ul>{matrix.data_readiness.datasets.map((dataset) => <li key={dataset.dataset_id}>
+        {dataset.dataset_id} · {dataset.path} · {dataset.status} · 数据契约：{dataset.contract_status ?? "未声明"} · 字段/切分核对：{dataset.validation_status}
+      </li>)}</ul>
+    </div>}
     <div className="rf-table-scroll" tabIndex={0} aria-label="RQ 论文频次表"><table><thead><tr><th>{reviewOnly ? "研究问题" : "选择 / 研究问题"}</th><th>类型</th><th>篇数 / 分母</th><th>频次</th><th>论文与证据</th><th>实验设计</th></tr></thead><tbody>
       {matrix.dimensions.map((row) => <tr key={row.id} className={!reviewOnly && selected.includes(row.id) ? "is-selected" : ""}>
         <td>{reviewOnly ? <b>{row.question}</b> : <label className="rf-check"><input type="checkbox" checked={selected.includes(row.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} />{row.question}</label>}<small>{row.reason}</small></td>
@@ -35,6 +42,12 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act 
           <small>条件：{row.design.conditions.join("、")}</small>
           <small>指标：{row.design.metrics.map((metric) => `${metric.id} (${metric.unit})`).join("、")}</small>
           <small>{row.design.rationale}</small>
+          {row.design.answerability && <>
+            <small>支持预期：{row.design.answerability.expected_observation}</small>
+            <small>削弱预期：{row.design.answerability.disconfirming_observation}</small>
+            <small>必需列：{row.design.answerability.required_columns.join("、")}</small>
+            {row.design.answerability.result_table?.row_key && <small>行唯一键：{row.design.answerability.result_table.row_key.join("、")}</small>}
+          </>}
         </details>}
           {row.design_status === "needs_design" && <ul>{row.design_gaps?.map((gap, index) => <li key={`${gap.code}-${index}`}>{gap.detail}</li>)}</ul>}
         </td>
@@ -124,8 +137,38 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
     </nav>
     {downloads && <div className="rf-actions">{downloads}</div>}
     <p className="rf-muted">{filled ? "数字来自经校验的执行回执，正式科学主张与发布检查仍在高级工具中进行。" : "结果槽位等待正式实验数据；本稿不预先声称效果。"}</p>
+    {filled && !!paper.answerability_pending?.length && <div className="rf-source" role="status">
+      <strong>主表已填，{new Set(paper.answerability_pending.map((item) => item.rq_id)).size} 张专用表仍缺 {paper.answerability_pending.length} 项</strong>
+      <ul>{paper.answerability_pending.map((item, index) => {
+        const group = Object.entries(item.dimension_values ?? {}).map(([key, value]) => `${key}=${value}`).join("，");
+        const seedCoverage = item.missing_seeds?.length ? ` · 种子 ${item.received_seeds?.length ?? 0}/${item.expected_seeds?.length ?? 0}，缺 ${item.missing_seeds.join("、")}` : "";
+        const columnLabel = item.column === "*" ? (item.reason === "missing_group_seeds" ? "完整种子覆盖" : "整组") : item.column;
+        return <li key={`${item.rq_id}-${item.column}-${index}`}>{item.rq_id} · {group || "未知组"} · 缺少 {columnLabel}{seedCoverage}</li>;
+      })}</ul>
+      <p className="rf-muted">专用表保留 xxx；补充对应分组数据后可重新摄取回执。</p>
+    </div>}
+    {paper.audit?.ok === false && <div className="rf-source" role="alert">
+      <strong>稿件尚未通过确认审查</strong>
+      <ul>
+        {(paper.audit.readiness_blockers ?? []).map((blocker) => <li key={blocker}>{{
+          section_budget_deviations: "存在章节篇幅预算偏差",
+          missing_planned_citations_by_section: "存在分节计划引用缺失",
+          semantic_audit_incomplete: "部分语义审阅项未评估",
+        }[blocker] ?? blocker}</li>)}
+        {Object.entries(paper.audit.citation_coverage?.missing_planned_by_section ?? {}).map(([section, refs]) =>
+          <li key={section}>{paper.sections.find((item) => item.id === section)?.title ?? section}：缺少计划引用 {refs.join("、")}</li>)}
+      </ul>
+      <p className="rf-muted">草稿已保留；修正上述阻断项后才能确认论文与实验安排。</p>
+    </div>}
     <div id="rf-paper-budget" className="rf-table-scroll" tabIndex={0} aria-label="章节篇幅预算"><table><thead><tr><th>章节</th><th>实际字词数</th><th>预算区间</th></tr></thead><tbody>{paper.sections.map((section) => <tr key={section.id}><td>{section.title}</td><td>{section.word_count}</td><td>{section.budget_min}–{section.budget_max}</td></tr>)}</tbody></table></div>
     {typeof paper.layout.profile_note === "string" && paper.layout.profile_note && <p className="rf-muted">{paper.layout.profile_note}</p>}
+    {paper.writing_inputs?.method_facts.data_readiness && <div className="rf-source">
+      <strong>数据准备状态</strong>
+      <p>{paper.writing_inputs.method_facts.data_readiness.impact}</p>
+      <ul>{paper.writing_inputs.method_facts.data_readiness.datasets.map((dataset) => <li key={dataset.dataset_id}>
+        {dataset.dataset_id} · {dataset.path} · {dataset.status} · 数据契约：{dataset.contract_status ?? "未声明"} · 字段/切分核对：{dataset.validation_status}
+      </li>)}</ul>
+    </div>}
     {paper.writing_inputs && <details className="rf-source">
       <summary>写作依据与提纲</summary>
       <p>跨域参考 {paper.writing_inputs.technology_reference_ids.join("、") || "当前方案无可引用材料"}</p>
@@ -138,13 +181,16 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
         <div key={section.id}><dt>{section.title}</dt><dd>{paper.writing_inputs?.outline[section.id]}</dd></div>)}</dl>
       {paper.writing_inputs.warnings.map((warning, index) => <p key={index} className="rf-muted">{warning}</p>)}
     </details>}
-    {!!(paper.audit?.budget_deviations?.length || paper.audit?.editorial_suggestions?.length) && <details className="rf-source">
+    {!!(paper.audit?.budget_deviations?.length || paper.audit?.editorial_suggestions?.length || Object.keys(paper.audit.citation_coverage?.missing_planned_by_section ?? {}).length) && <details className="rf-source">
       <summary>篇幅提示与可选润色</summary>
       <ul>{paper.audit.budget_deviations?.map((item) => <li key={item.section_id}>
         {paper.sections.find((section) => section.id === item.section_id)?.title ?? item.section_id}
         {" · 实际 "}{item.actual}{"，目标 "}{item.min}–{item.max}
       </li>)}
-      {paper.audit.editorial_suggestions?.map((text, index) => <li key={index}>{text}</li>)}</ul>
+      {paper.audit.editorial_suggestions?.map((text, index) => <li key={index}>{text}</li>)}
+      {Object.entries(paper.audit.citation_coverage?.missing_planned_by_section ?? {}).map(([section, refs]) =>
+        <li key={section}>{paper.sections.find((item) => item.id === section)?.title ?? section}：计划引用 {refs.join("、")} 尚未在该节出现（编辑提示）</li>)}
+      </ul>
     </details>}
     <details><summary>篇幅与审计详情 · {paper.audit?.ok ? "通过" : "未通过"}</summary><pre>{JSON.stringify({ layout: paper.layout, audit: paper.audit }, null, 2)}</pre></details>
     <article id="rf-paper-body" tabIndex={-1} aria-label="整稿预览" className="rf-manuscript">{paper.sections.map((section) => <section key={section.id}>
@@ -184,6 +230,12 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
         {paper.result_notes?.[rq] && <p>{paper.result_notes[rq]}</p>}
       </details>;
     })}
+    {paper.answerability_tables?.map((table) => <details key={table.table_id} open>
+      <summary>{table.caption}</summary>
+      <p className="rf-muted">行唯一键：{(table.row_key ?? table.columns.filter((column) => column.role === "dimension").map((column) => column.key)).join("、")}</p>
+      {table.expected_coverage && <p className="rf-muted">预期覆盖：种子 {table.expected_coverage.seeds}；{table.expected_coverage.groups.length ? `预期组 ${table.expected_coverage.groups.join("、")}` : "组由数据产生"}</p>}
+      <pre>{table.markdown}</pre>
+    </details>)}
     <div className="rf-table-scroll" tabIndex={0} aria-label={filled ? "真实回填结果表" : "登记结果槽位表"}><table><thead><tr><th>RQ / 槽位</th><th>方法 / 数据集</th><th>条件</th><th>指标 / 单位</th><th>结果</th></tr></thead><tbody>
       {paper.slots?.map((slot) => <tr key={slot.slot_id}><td>{display(slot.rq_id)}<small>{slot.slot_id}</small></td><td>{display(slot.method)} / {display(slot.dataset)}</td><td>{display(slot.condition)}</td><td>{slot.metric} / {display(slot.unit)}</td><td><code>{display(slot.display ?? "xxx")}</code></td></tr>)}
     </tbody></table></div>
