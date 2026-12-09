@@ -1,15 +1,78 @@
 # coding: utf-8
 """Read-only source material for a paper tied to a verified method workspace."""
 
-from pathlib import PurePosixPath
+import json
+import math
 import os
 import re
+from pathlib import Path, PurePosixPath
 
+from .paths import REPO_ROOT
 from .research_flow_execution import MODEL_ENV
 from .research_flow_reading import _public_name, _read_request, json_bytes
 
 _TEXT_SUFFIXES = {".py", ".go", ".rs", ".java", ".js", ".ts", ".r", ".jl", ".md", ".rst", ".c", ".cpp"}
 _CREDENTIAL = re.compile(r"sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+
+
+REFERENCE_CATALOG = REPO_ROOT / "modules" / "research-flow" / "reference-papers.json"
+
+
+def load_reference_cards(path=REFERENCE_CATALOG):
+    path = Path(path)
+    try:
+        cards = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("%s: 无法读取范文库：%s" % (path.name, exc)) from exc
+
+    def require(condition, field):
+        if not condition:
+            raise ValueError("%s: %s 无效" % (path.name, field))
+
+    def nonempty(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def positive_int(value):
+        return type(value) is int and value > 0
+
+    def pages(value):
+        return (isinstance(value, list) and len(value) == 2 and
+                all(positive_int(page) for page in value) and value[0] <= value[1])
+
+    require(isinstance(cards, list), "根节点（应为数组）")
+    seen = set()
+    for index, card in enumerate(cards):
+        key = "条目[%d]" % index
+        require(isinstance(card, dict), key)
+        for field in ("id", "title", "source", "version", "template"):
+            require(nonempty(card.get(field)), key + "." + field)
+        require(card["id"] not in seen, key + ".id（重复）")
+        seen.add(card["id"])
+        require(pages(card.get("body_pages")), key + ".body_pages")
+        require("appendix_pages" in card and (card["appendix_pages"] is None or pages(card["appendix_pages"])),
+                key + ".appendix_pages")
+        sections = card.get("sections")
+        require(isinstance(sections, list) and bool(sections), key + ".sections")
+        for number, section in enumerate(sections):
+            field = "%s.sections[%d]" % (key, number)
+            require(isinstance(section, dict), field)
+            for name in ("name", "purpose"):
+                require(nonempty(section.get(name)), field + "." + name)
+            require(pages(section.get("pages")), field + ".pages")
+            length = section.get("length_pages")
+            require(type(length) in (float, int) and 0 < length <= 10000 and math.isfinite(length),
+                    field + ".length_pages")
+        artifacts = card.get("artifacts")
+        require(isinstance(artifacts, list), key + ".artifacts")
+        for number, artifact in enumerate(artifacts):
+            field = "%s.artifacts[%d]" % (key, number)
+            require(isinstance(artifact, dict), field)
+            require(artifact.get("kind") in ("figure", "table"), field + ".kind")
+            require(artifact.get("width") in ("single", "double"), field + ".width")
+            require(positive_int(artifact.get("page")), field + ".page")
+            for name in ("label", "purpose"):
+                require(nonempty(artifact.get(name)), field + "." + name)
+    return cards
 
 
 def method_writing_material(receipt, verified_workspace):

@@ -35,15 +35,7 @@ class FlowModel:
         self.omit_screening_once = False
 
     def complete(self, messages, json_mode=True):
-        request = messages[-1]["content"]
-        if request.startswith("Choose one relevant experiment-table visual reference."):
-            menu, _ = json.loads(request.split("\n", 1)[1])
-            self.tasks.append({"task": "paper_table_reference"})
-            return json.dumps({"references": [{"id": menu[0][0], "borrow": "Compare rows side by side"}]})
-        if request.startswith("Create the table design JSON"):
-            self.tasks.append({"task": "paper_table_design"})
-            return json.dumps({"layouts": {}})
-        payload = json.loads(request)
+        payload = json.loads(messages[-1]["content"])
         self.tasks.append(payload)
         if payload.get("task") == "m1_screening_repair":
             return json.dumps({"screening": [
@@ -359,6 +351,22 @@ for cell in plan['cells']:
         self.assertEqual(state["current_stage"], "paper")
         return state
 
+    def test_paper_uses_reference_cards_only_in_outline_and_delivers_without_artwork_calls(self):
+        with mock.patch("research_agent.figure_dsh.compose") as draw, \
+             mock.patch("research_agent.paper_tables.request_tables") as table:
+            state = self.through_paper()
+        draw.assert_not_called()
+        table.assert_not_called()
+        paper = self.artifact(state, "paper")
+        payloads = [item for item in self.model.tasks if "reference_paper_structures" in item]
+        self.assertEqual([item["task"] for item in payloads], ["paper_outline"])
+        self.assertEqual(paper["reference_structure_ids"],
+                         [card["id"] for card in payloads[0]["reference_paper_structures"]])
+        self.assertIn(r"\begin{tikzpicture}", paper["latex"])
+        self.assertIn("xxx", paper["latex"])
+        self.assertNotIn("display_tables", paper)
+        self.assertTrue(all(slot["status"] == "pending_evidence" for slot in paper["slots"]))
+
     def test_paper_audit_failure_keeps_draft_and_blocks_confirmation(self):
         state = self.through_rqs()
         state = self.service._load(state["session_id"])
@@ -384,25 +392,17 @@ for cell in plan['cells']:
         self.assertEqual(saved["stages"][4]["error"], "model reply is not a JSON object")
 
     def test_paper_revise_can_rewrite_only_selected_sections(self):
-        with mock.patch.dict("research_agent.research_flow.os.environ", {"RESEARCH_M5_DSH_PATCH": "fixture"}), \
-                mock.patch("research_agent.research_flow_latex.paper_latex_assets", return_value=()), \
-                mock.patch("research_agent.research_flow_expression.draw_method_figure", return_value={
-                    "publication_asset": True, "caption": "Archive retrieval mechanism.",
-                }) as draw:
-            state = self.through_paper()
-            before = self.artifact(state, "paper")
-            self.model.paper.payloads = []
-            self.model.tasks = []
-            state = self.act(state, "revise", {"from_stage": "paper", "sections": ["introduction"],
-                                               "feedback": "Rewrite only the introduction.", "human_reason": "定点修订引言。"})
-            draw.assert_called_once()
+        state = self.through_paper()
+        before = self.artifact(state, "paper")
+        self.model.paper.payloads = []
+        state = self.act(state, "revise", {"from_stage": "paper", "sections": ["introduction"],
+                                           "feedback": "Rewrite only the introduction.", "human_reason": "定点修订引言。"})
         after = self.artifact(state, "paper")
         drafted = [payload["section_id"] for payload in self.model.paper.payloads if payload.get("task") == "paper_section"]
         self.assertEqual(drafted, ["introduction"])
         self.assertEqual(after["sections"][1]["text"], before["sections"][1]["text"])
-        self.assertNotIn("paper_table_design", [payload.get("task") for payload in self.model.tasks])
-        self.assertEqual(after["table_design"], before["table_design"])
-        self.assertEqual(after["display_tables"], before["display_tables"])
+        self.assertEqual(after["reference_structure_ids"], before["reference_structure_ids"])
+        self.assertEqual(after["slots"], before["slots"])
         self.assertEqual(after["figures"], before["figures"])
 
     def test_retrieval_budgets_use_separate_defaults_and_keep_legacy_value(self):

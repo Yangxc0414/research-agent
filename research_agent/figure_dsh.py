@@ -183,7 +183,7 @@ def _save_pptx(scene, target):
 
 
 def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
-            kind="method", run_path=None, paper_width_mm=183, with_caption=False):
+            kind="method", run_path=None, paper_width_mm=183):
     output = Path(output_dir).resolve()
     patch = Path(patch_path).resolve()
     catalog = Path(catalog_path or DEFAULT_CATALOG).resolve()
@@ -233,6 +233,11 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
         "Write %s as {\"ids\":[catalog IDs actually used as visual references]}. "
         "Select one layout reference and at most one icon from the catalog. "
         "Use read_image only on those selected previews; avoid opening other reference images. "
+        "Make the main flow clear at a glance: arrange the essential stages in a clear reading order "
+        "and make the key transitions easy to follow. Group supporting details near the stage they explain. "
+        "Use short labels and leave space between groups. Keep secondary branches only if they explain how the method works. "
+        "Keep text that advances the scientific argument or changes how the method should be interpreted. "
+        "Remove wording whose only purpose is to preempt criticism. "
         "Make a focused figure with at most four panels and 120 native shapes. "
         "The platform handles rendering and PPTX export: do not inspect exporter scripts, fonts, "
         "or rendering utilities. Do not survey the vendor repository. "
@@ -246,21 +251,18 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
     for attempt in range(3):
         if attempt == 0:
             prompt = base
-    caption_path = output / "caption.txt"
-    caption_instruction = (
-        " Also write %s as one standalone plain-text caption in the requested language. "
-        "Update it when the depicted mechanism changes; do not claim measured outcomes." % caption_path
-        if with_caption else ""
-    )
         else:
             prompt = (
                 "Revise the AstraDraw scene at %s using these concrete issues: %s. "
-                "Read the source %s and preview %s with read_image. "
+                "Read the source %s and inspect the rendered preview %s with read_image. "
+                "Keep the main flow easy to follow. Simplify crowded areas by shortening labels, grouping supporting details, "
+                "or dropping secondary branches that add no explanation. "
+                "Remove wording that only preempts criticism and retain conditions needed to interpret the method. "
                 "Keep the asset selection file %s current. Write the complete corrected scene to the same path."
             ) % (scene_path, json.dumps(issues, ensure_ascii=False), method_path,
                  preview_path, selection_path)
         if not (resume and attempt == 0):
-            _run_dsh(prompt + caption_instruction, output, patch, "draw-%d" % attempt, timeout)
+            _run_dsh(prompt, output, patch, "draw-%d" % attempt, timeout)
         from .figure_workflow import _load_scene
         scene = _load_scene(scene_path)
         selected = _selection(selection_path, catalog)
@@ -269,9 +271,13 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
         if review_path.exists():
             review_path.unlink()
         review_prompt = (
-            "Independently review this scientific method figure. Read source %s, scene %s, "
-            "asset selection %s and image %s "
-            "with read_image. Check scientific arrow direction, unsupported formulas or results, "
+            "Independently review this scientific figure. Read source %s, scene %s, and asset selection %s. "
+            "Inspect the rendered preview %s with read_image. "
+            "Check whether a reader can trace the main flow at a glance and understand the key transitions. "
+            "Flag crowded regions, branches that obscure the main flow, and wording that only preempts criticism. "
+            "For each such issue, name the specific text or region and what could be cut, shortened, or grouped. "
+            "Keep conditions needed to interpret the method. "
+            "Check scientific arrow direction, unsupported formulas or results, "
             "and obvious visual overlap at %g mm print width. The platform already checks font size. "
             "Do not run geometry or text-width measurement tools. Name at most three critical issues, "
             "write %s as JSON immediately, then stop: "
@@ -319,11 +325,5 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
     write_json_atomic(manifest_path, manifest)
     print("[figure] export: finished (%s)" % manifest["status"],
           file=sys.stderr, flush=True)
-    result = {"status": manifest["status"], "issues": issues, "files": manifest["files"],
-              "asset_ids": selected, "manifest": str(manifest_path)}
-    if with_caption:
-        caption = caption_path.read_text(encoding="utf-8").strip() if caption_path.is_file() else ""
-        if not caption:
-            raise FigureWorkflowError("DSH did not return a method-figure caption")
-        result["caption"] = caption
-    return result
+    return {"status": manifest["status"], "issues": issues, "files": manifest["files"],
+            "asset_ids": selected, "manifest": str(manifest_path)}

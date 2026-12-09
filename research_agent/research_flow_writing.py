@@ -1482,7 +1482,7 @@ def _check_tokens(markdown, slots):
 
 def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *,
                                  layout=None, model=None, technology=None, method_facts=None, read_code=None,
-                                 reference_cards=None, figure_builder=None,
+                                 reference_cards=None,
                                  previous_paper=None, rewrite_sections=None) -> dict:
     matrix_hash = _check_hash(matrix, "matrix_sha256")
     plan_hash = _validate_plan(experiment_plan)
@@ -1598,26 +1598,13 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
             outline_input["reference_paper_structures"] = reference_cards
             outline_prompt += (
                 "\nUse reference_paper_structures only as editorial examples, not evidence. "
-                "Within the supplied overall space constraints, propose a word range per section "
-                "as section_budgets with min/max values; prefer the current argument to the sample average."
+                "Use comparable sections' relative body length as a starting point, not their absolute page counts. "
+                "In the section guidance, say where a method figure and RQ tables would clarify the argument. "
+                "Allow space for figures, tables and references without counting them as prose. "
+                "Within the supplied overall constraints, propose integer min/max word ranges in section_budgets "
+                "and explain any material departure from the reference patterns in the relevant section guidance."
             )
-        if reference_cards is not None and previous_paper is None:
-            from concurrent.futures import ThreadPoolExecutor
-            from .artwork_assets import ArtworkLibrary, DEFAULT_CATALOG
-            from .paper_tables import request_tables
-
-            table_library = ArtworkLibrary(DEFAULT_CATALOG) if DEFAULT_CATALOG.is_file() else None
-            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="m5-expression") as executor:
-                outline_task = executor.submit(_complete_json, model, outline_prompt, outline_input, strict=True)
-                table_task = executor.submit(request_tables, model, experiment_plan,
-                                             {"rq_details": rq_details, "slots": slots}, layout["language"], library=table_library)
-                figure_task = executor.submit(figure_builder, layout["language"]) if figure_builder else None
-                reply = outline_task.result()
-                table_design, display_tables = table_task.result()
-                if figure_task:
-                    schematic.update(figure_task.result())
-        else:
-            reply = _complete_json(model, outline_prompt, outline_input, strict=True)
+        reply = _complete_json(model, outline_prompt, outline_input, strict=True)
         if reference_cards and not manual_budgets and isinstance(reply.get("section_budgets"), dict):
             proposed = reply["section_budgets"]
             if set(proposed) == set(SECTIONS) and all(
@@ -1651,7 +1638,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     visual_material = {
         "method_figure": {key: schematic[key] for key in ("figure_id", "caption", "components")},
         "tables": display_tables,
-    } if reference_cards is not None or display_tables or schematic.get("publication_asset") else None
+    } if previous_paper is not None and (display_tables or schematic.get("publication_asset")) else None
     artifact_refs = (["FIG-METHOD"] + ["TABLE-" + table["id"] for table in display_tables]) if visual_material else []
     if visual_material:
         draft_prompt += (
@@ -2029,10 +2016,12 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     if visual_material:
         result["table_design"] = table_design
         result["display_tables"] = display_tables
-        result["reference_structure_ids"] = (list(previous_paper.get("reference_structure_ids", []))
-                                             if previous_paper is not None else [card["id"] for card in reference_cards])
         if schematic.get("drawing_status") == "needs_review":
             result["audit"]["editorial_suggestions"].extend(schematic["drawing_issues"])
+    if previous_paper is not None:
+        result["reference_structure_ids"] = list(previous_paper.get("reference_structure_ids", []))
+    elif reference_cards is not None:
+        result["reference_structure_ids"] = [card["id"] for card in reference_cards]
     if method_facts is not None:
         result["writing_inputs"] = {
             "outline": outline, "method_facts": method_facts,
@@ -2042,11 +2031,11 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
             "citation_plan": citation_plan, "citation_coverage": citation_coverage,
             "warnings": writing_warnings,
         }
-    result["markdown"] = _render(result)
     result["latex_template"] = template_id
     result["latex_template_source"] = template
     result["writing_policy_sha256"] = canonical_sha256({"policy": policy, "draft": draft_prompt, "review": audit_prompt,
                                                        "outline": outline_prompt, "citation_repair": citation_repair_prompt})
+    result["markdown"] = _render(result)
     result["latex"] = render_working_latex(result)
     _check_tokens(result["markdown"], result["slots"])
     return _seal(result, "paper_sha256")

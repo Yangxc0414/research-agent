@@ -1613,7 +1613,7 @@
       "id": "research-flow",
       "name": "六阶段科研主流程",
       "stage": "M1-M6",
-      "version": "0.36.0",
+      "version": "0.37.0",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [

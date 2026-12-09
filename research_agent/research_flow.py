@@ -423,7 +423,7 @@ class ResearchFlowService:
         state["artifacts"].append(reference)
         return reference
 
-    def _save_stage(self, state, stage_id, artifact, prepared_pdf=None):
+    def _save_stage(self, state, stage_id, artifact):
         name = "artifact-%s.json" % canonical_sha256(artifact)[:16]
         reference = self._write(state, stage_id, name, artifact)
         self._stage(state, stage_id)["artifact_ref"] = reference
@@ -438,10 +438,8 @@ class ResearchFlowService:
 
                     compile_status = {"engine": "XeTeX", "source_sha256": source["sha256"]}
                     try:
-                        if isinstance(prepared_pdf, LatexCompileError):
-                            raise prepared_pdf
                         assets = tuple(paper_latex_assets(paper))
-                        content = prepared_pdf if prepared_pdf is not None else compile_working_latex(paper["latex"], assets)
+                        content = compile_working_latex(paper["latex"], assets)
                         pdf = self._write(state, stage_id, basename + ".pdf", content, "pdf")
                         for asset_name, asset_bytes in assets:
                             self._write(state, stage_id, asset_name, asset_bytes, "pdf")
@@ -1226,30 +1224,18 @@ class ResearchFlowService:
             return {"matrix": matrix, "plan_config": config}, {}
         matrix = self._artifact(state, "experiment")["matrix"]
         plan = self._read_ref(state, state["input_refs"]["experiment_plan"])
-        from .research_flow_paper_inputs import method_writing_material, selected_technology_material
+        from .research_flow_paper_inputs import load_reference_cards, method_writing_material, selected_technology_material
 
         index_ref = state["input_refs"].get("technology_index")
         technology = selected_technology_material(self._read_ref(state, index_ref), solution) if index_ref else None
         method_facts, read_code = method_writing_material(method_receipt, verified_workspace)
-        from .research_flow_expression import draw_method_figure, load_reference_cards
 
         rewrite = state["config"].get("paper_rewrite") or {}
         previous_paper = read_json(self.artifact_path(state["session_id"], rewrite["artifact_id"])) if rewrite.get("artifact_id") else None
-        figure_builder = None
-        patch = os.getenv("RESEARCH_M5_DSH_PATCH")
-        if patch and previous_paper is None:
-            root = self._root(state["session_id"])
-            attempt = self._stage(state, "paper")["attempt"]
-            drawing_dir = root / "stages" / "paper" / str(attempt) / "drawing"
-
-            def figure_builder(language):
-                return draw_method_figure(drawing_dir, patch, solution, method_facts, language)
-
         paper = generate_preexperiment_paper(state["domain"], problem, solution, matrix, plan,
                     layout=state["config"]["layout"], model=self._model("paper", "M5 complete pre-experiment paper"),
                     technology=technology, method_facts=method_facts, read_code=read_code,
-                    reference_cards=load_reference_cards() if previous_paper is None else [],
-                    figure_builder=figure_builder,
+                    reference_cards=load_reference_cards() if previous_paper is None else None,
                     previous_paper=previous_paper, rewrite_sections=rewrite.get("sections"))
         return paper, {}
 
@@ -1273,7 +1259,6 @@ class ResearchFlowService:
 
     def _work(self, snapshot, stage_id):
         activity = None
-        prepared_pdf = None
         try:
             if stage_id == "radar":
                 activity = RadarActivity(self._root(snapshot["session_id"]), self._stage(snapshot, stage_id)["attempt"])
@@ -1283,23 +1268,6 @@ class ResearchFlowService:
                 status = "needs_execution" if artifact["execution_plan"]["status"] == "prepared" else "needs_input"
             if stage_id == "radar":
                 status = "ready"
-            if stage_id == "paper" and (artifact.get("audit") or {}).get("ok") is True:
-                from .research_flow_latex import LatexCompileError, compile_working_latex, paper_latex_assets
-                from .research_flow_expression import review_rendered_paper
-                from .research_flow_writing import _seal
-
-                try:
-                    prepared_pdf = compile_working_latex(artifact["latex"], tuple(paper_latex_assets(artifact)))
-                except LatexCompileError as exc:
-                    prepared_pdf = exc
-                    visual_review = {"status": "not_reviewed", "reason": "compile_failed"}
-                else:
-                    try:
-                        visual_review = review_rendered_paper(artifact, prepared_pdf, self._model("paper", "M5 layout review"))
-                    except (ImportError, ValueError, RuntimeError, ModelRequiredError) as exc:
-                        visual_review = {"status": "not_reviewed", "reason": "review_failed", "error": type(exc).__name__}
-                artifact["audit"]["layout_review"] = visual_review
-                _seal(artifact, "paper_sha256")
             error, pending = "", None
             if stage_id == "paper" and (artifact.get("audit") or {}).get("ok") is not True:
                 status = "needs_input"
@@ -1339,7 +1307,7 @@ class ResearchFlowService:
                 for key, value in inputs.items():
                     state["input_refs"][key] = self._write(state, stage_id, key + ".json", value)
                 if artifact is not None:
-                    self._save_stage(state, stage_id, artifact, prepared_pdf=prepared_pdf)
+                    self._save_stage(state, stage_id, artifact)
                 stage.update({"status": status, "error": error})
                 state["status"] = "failed" if status == "failed" else "waiting"
                 if pending:
