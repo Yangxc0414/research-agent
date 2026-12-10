@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -89,6 +90,7 @@ class ScientistTwoConfig:
     frontier_context: List[Dict[str, Any]] = field(default_factory=list)
     role_profiles: Dict[str, str] = field(default_factory=dict)
     protected_paths: List[str] = field(default_factory=lambda: ["run_experiment.py"])
+    benchmark_grid: List[Dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self):
         if not 2 <= len(self.problem.strip()) <= 4000:
@@ -97,6 +99,17 @@ class ScientistTwoConfig:
             raise ScientistTwoError("repository_path is required")
         if not self.subset_command or not self.full_command:
             raise ScientistTwoError("subset_command and full_command are required")
+        if not isinstance(self.benchmark_grid, list) or len(self.benchmark_grid) > 50:
+            raise ScientistTwoError("benchmark_grid must be a bounded list")
+        seen_datasets = set()
+        for row in self.benchmark_grid:
+            if not isinstance(row, dict) or not isinstance(row.get("dataset"), str) or not row["dataset"].strip():
+                raise ScientistTwoError("benchmark grid rows need a dataset id")
+            if row["dataset"] in seen_datasets:
+                raise ScientistTwoError("duplicate benchmark dataset id")
+            seen_datasets.add(row["dataset"])
+            if not isinstance(row.get("command", self.subset_command), list) or not row.get("command", self.subset_command):
+                raise ScientistTwoError("benchmark grid rows need a command")
         if not self.primary_metrics or any(metric not in self.metric_directions for metric in self.primary_metrics):
             raise ScientistTwoError("primary metrics need declared directions")
         if any(direction not in ("max", "min") for direction in self.metric_directions.values()):
@@ -343,21 +356,32 @@ class ScientistTwoOrchestrator:
         return self._apply_model_writes(reply)
 
     def _run_experiment(self, command: List[str], label: str) -> dict:
-        output = self.run_dir / "experiments" / label
-        receipt = self.runner.run(command, self.workspace, output, self.config.timeout_seconds,
-                                  metrics_file=self.config.metrics_file)
-        metrics = receipt["metrics"]
-        normalized = {}
-        for metric in self.config.primary_metrics:
-            if metric not in metrics:
-                raise ScientistTwoError("missing primary metric %s" % metric)
-            normalized[metric] = _score(metrics[metric], "metric." + metric, -1e12, 1e12)
+        grid = self.config.benchmark_grid or [{"dataset": "default", "command": command}]
+        dataset_metrics, raw_by_dataset, receipts = {}, {}, []
+        for row in grid:
+            dataset = row["dataset"]
+            slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", dataset).strip("._") or "dataset"
+            output = self.run_dir / "experiments" / label / slug
+            receipt = self.runner.run(row.get("command", command), self.workspace, output, self.config.timeout_seconds,
+                                      metrics_file=row.get("metrics_file", self.config.metrics_file))
+            metrics = receipt["metrics"]
+            normalized = {}
+            for metric in self.config.primary_metrics:
+                if metric not in metrics:
+                    raise ScientistTwoError("missing primary metric %s for dataset %s" % (metric, dataset))
+                normalized[metric] = _score(metrics[metric], "metric." + metric, -1e12, 1e12)
+            dataset_metrics[dataset] = normalized
+            raw_by_dataset[dataset] = metrics
+            receipts.append({"dataset": dataset, "receipt": receipt})
+        aggregated = {metric: sum(values[metric] for values in dataset_metrics.values()) / len(dataset_metrics)
+                      for metric in self.config.primary_metrics}
         snapshot = self.runner.snapshot(self.workspace)
         for protected in self.config.protected_paths:
             if snapshot.get(protected) != self.baseline_snapshot.get(protected):
                 raise ScientistTwoError("protected evaluation file changed: " + protected)
-        return {"label": label, "metrics": normalized, "raw_metrics": metrics,
-                "code_sha256": canonical_sha256(snapshot),
+        receipt = {"ok": all(row["receipt"]["ok"] for row in receipts), "runs": receipts}
+        return {"label": label, "metrics": aggregated, "dataset_metrics": dataset_metrics,
+                "raw_metrics": raw_by_dataset, "code_sha256": canonical_sha256(snapshot),
                 "execution_receipt": receipt}
 
     def _compare(self, baseline: dict, candidate: dict) -> bool:
@@ -472,6 +496,7 @@ class ScientistTwoOrchestrator:
             critic_prompt = "subset-critic.md" if stage == "subset" else "full-critic.md"
             verdict = self._call("critic", critic_prompt, {
                 "idea": idea, "baseline_metrics": baseline_metrics, "candidate_metrics": experiment["metrics"],
+                "candidate_dataset_metrics": experiment.get("dataset_metrics", {}),
                 "original_sota_metrics": self.config.original_sota_metrics,
                 "implementation": implementation, "stage": stage,
             })
@@ -480,6 +505,7 @@ class ScientistTwoOrchestrator:
                 raise ScientistTwoError("invalid experiment verdict")
             trace = {"idea_id": idea["id"], "stage": stage, "verdict": decision,
                      "feedback": verdict.get("feedback", ""), "metrics": experiment["metrics"],
+                     "dataset_metrics": experiment.get("dataset_metrics", {}),
                      "code_sha256": experiment["code_sha256"], "engineering_round": engineering,
                      "execution_receipt": experiment["execution_receipt"], "validation": validation}
             self.state["traces"].append(trace)

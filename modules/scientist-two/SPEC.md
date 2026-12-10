@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.5.0
+version: 0.6.0
 status: pilot
 owner: research-agent
 inputs:
@@ -129,6 +129,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 
 配置可提供 `original_sota_metrics` 供 Full-Set Critic 对比原始 SOTA；`frontier_context` 可携带上一轮 best idea/results/code，用于迭代 frontier expansion。
 
+`benchmark_grid` 可声明多个 `{dataset, command, metrics_file?}` 行。subset 与 full-set 都会逐数据集执行，向 Critic 同时提供汇总指标和 `dataset_metrics`，避免用单一 split 代替论文的完整 benchmark grid。CLI 通过 `--benchmark-grid grid.json` 读取。
+
 ### 执行边界
 
 - 代码仓库复制到独立工作副本；
@@ -150,6 +152,7 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 - ScholarPeer 风格 in-distribution review 与 Stanford Agentic Reviewer 风格 held-out review；
 - ICLR-2025 风格 LaTeX 导出；
 - original SOTA metrics 与 frontier context 输入；
+- 多 dataset benchmark grid 与逐数据集结果；
 - 默认 5–6 个消融计划；
 - Integrity 真正重跑 best workspace，引用/方法审计失败后 Writer 修复并复检；
 - 本地仓库快照、代码写入和命令执行；
@@ -181,6 +184,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.6.0 · status=pilot · 支持多 dataset benchmark grid，subset/full-set 逐数据集执行并向 Critic 提供汇总与逐数据集指标。
 
 - 2026-12-10 · v0.5.0 · status=pilot · 补齐论文细节：实验后立即 Validation Filter、Integrity 真正重跑、引用/方法审计后 Writer 修复复检、双 reviewer、ICLR LaTeX、original SOTA metrics、5–6 消融和 frontier context。
 

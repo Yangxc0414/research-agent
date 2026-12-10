@@ -51,6 +51,11 @@ def _run(args):
             if not isinstance(context, (dict, list)):
                 raise ValueError("frontier context must be a JSON object or list")
             config["frontier_context"] = context if isinstance(context, list) else [context]
+        if args.benchmark_grid:
+            grid = read_json(Path(args.benchmark_grid))
+            if not isinstance(grid, list):
+                raise ValueError("benchmark grid must be a JSON list")
+            config["benchmark_grid"] = grid
         config = ScientistTwoConfig(**config)
         gateway = _gateway()
         model = _model(gateway, args.model_profile)
@@ -95,6 +100,7 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
                      help="override the model profile for a role, e.g. coding=claude-code")
     run.add_argument("--config", default="")
     run.add_argument("--frontier-context", default="", help="JSON file containing previous best methods/results")
+    run.add_argument("--benchmark-grid", default="", help="JSON list of dataset/command rows")
     run.add_argument("--allow-execute", action="store_true")
     run.add_argument("--allow-novelty-search", action="store_true",
                      help="allow arXiv novelty retrieval; titles and abstracts remain clue-only")

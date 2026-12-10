@@ -9,7 +9,7 @@
 |---|---|---|
 | Human 给出 problem，AI 端到端产出 paper + code | CLI 输入 problem/repository，输出 state/manuscript/code | ✅ |
 | 每阶段 candidate → critic → refine，最多 N 轮 | 限制、实验、消融、review、meta 均有有界循环 | ✅ |
-| 无预设单指标目标， holistic multi-dataset benchmark | 当前主指标列表 + 单一 subset/full command | 🟡 |
+| 无预设单指标目标， holistic multi-dataset benchmark | benchmark grid + 汇总/逐数据集指标 | 🟡 默认仍可单数据集 |
 | 子集筛选后全集验证 | subset Good 才进入 full | ✅ |
 | 5–6 个组件消融 | Planner 可生成任意数量 | 🟡 |
 | 完整 ICLR 2025 会议论文 | 输出 ICLR 风格 LaTeX 源码，尚无官方模板/PDF | 🟡 |
@@ -107,9 +107,9 @@
 | 保存 limitations/ideas/traces/ablations/critic feedback | state + artifacts | ✅ |
 | 保存 reproducibility/spec/method-code audit | integrity report | 🟡 |
 | 保存 rebuttal report | reviews/rebuttals | ✅ |
-| 完整生成论文 PDF/LaTeX | 未实现 | ❌ |
+| 完整生成论文 PDF/LaTeX | ICLR 风格 LaTeX 源码，无官方模板/PDF | 🟡 |
 | 人类评审 1–5 Likert 与 pairwise | 未实现 | ❌ |
-| Frontier 滚动：把新 SOTA 作为下一轮 context | 未实现 | ❌ |
+| Frontier 滚动：把新 SOTA 作为下一轮 context | `frontier_context` 手动输入 | 🟡 |
 
 ## 10. 下一步优先级
 
@@ -124,9 +124,8 @@
 
 5. 接入真实 ScholarPeer / Stanford Agentic Reviewer 服务；
 6. 官方 ICLR 2025 模板与 PDF；
-7. 多 dataset benchmark grid；
-8. token/VM/时间成本账本；
-9. previous best frontier context 的自动导出与续跑。
+7. token/VM/时间成本账本；
+8. previous best frontier context 的自动导出与续跑。
 
 ### P2：评估与成本
 

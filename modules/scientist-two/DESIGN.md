@@ -56,7 +56,7 @@
 实现：
 
 - `_baseline_experiment()`：baseline 失败时调用 Baseline Coder；
-- `_evaluate_candidate()`：代码写入、实验、立即 Validation Filter、Critic、Engineer 循环；
+- `_evaluate_candidate()`：代码写入、benchmark grid 逐数据集实验、立即 Validation Filter、Critic、Engineer 循环；
 - subset Good 后才能进入 full-set；
 - 每轮最多 2 个候选，最多 4 轮，累计 4 个成功 idea 后停止；
 - engineering 最多 2 轮。
@@ -206,6 +206,10 @@ limitations
 - 不自动安装依赖；
 - 不是 OS 沙箱。
 
+### Benchmark Grid
+
+`benchmark_grid` 中每行声明一个 dataset 和 command。subset/full-set 对每行分别执行，保存逐数据集 raw metrics，并向 Critic 提供汇总指标与 `dataset_metrics`。这样评审看到的是完整 benchmark grid，而不是单一 split 的代理分数。
+
 ## 6. 与论文的差异
 
 当前复现保留机制，但不复现：
@@ -230,8 +234,8 @@ limitations
 
 ## 8. 下一步
 
-1. 增加 ICLR LaTeX 导出；
+1. 官方 ICLR 2025 模板与 PDF 排版；
 2. 增加 resume 和 stage-level idempotency；
-3. 用真实 benchmark 仓库替换 toy fixture；
-4. 增加独立 reviewer 和外部 ground truth；
-5. 完善 integrity agent 的材料传递和证据绑定。
+3. 增加 token/VM/时间成本账本；
+4. 用真实 benchmark 仓库替换 toy fixture；
+5. 增加独立 reviewer 和外部 ground truth。

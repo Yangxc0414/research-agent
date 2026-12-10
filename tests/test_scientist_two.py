@@ -167,6 +167,17 @@ class ScientistTwoTest(unittest.TestCase):
             orchestrator.run()
         self.assertTrue(any(row.get("validation", {}).get("compliant") is False for row in orchestrator.state["traces"]))
 
+    def test_benchmark_grid_runs_multiple_datasets(self):
+        self.config.benchmark_grid = [
+            {"dataset": "toy-a", "command": [sys.executable, "run_experiment.py", "{output_dir}"]},
+            {"dataset": "toy-b", "command": [sys.executable, "run_experiment.py", "{output_dir}"]},
+        ]
+        orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel())
+        state = orchestrator.run()
+        full = [row for row in state["traces"] if row["stage"] == "full"]
+        self.assertTrue(full)
+        self.assertEqual(set(full[0]["dataset_metrics"]), {"toy-a", "toy-b"})
+
     def test_execution_requires_explicit_authorization(self):
         set_execution_authorized(False)
         orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel())
