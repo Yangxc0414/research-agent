@@ -48,7 +48,8 @@ def _run(args):
                        "allow_execute": bool(args.allow_execute),
                        "input_token_price_per_million": args.input_token_price,
                        "output_token_price_per_million": args.output_token_price,
-                       "vm_cost_per_hour": args.vm_hourly_cost})
+                       "vm_cost_per_hour": args.vm_hourly_cost,
+                       "compile_pdf": bool(args.compile_pdf), "latex_compiler": args.latex_compiler})
         if args.frontier_context:
             context = read_json(Path(args.frontier_context))
             if not isinstance(context, (dict, list)):
@@ -110,6 +111,18 @@ def _frontier(args):
         return 2
 
 
+def _render(args):
+    try:
+        orchestrator = ScientistTwoOrchestrator.resume(Path(args.output) / args.run_id, source_root=Path.cwd())
+        orchestrator.config.latex_compiler = args.latex_compiler
+        receipt = orchestrator._render_pdf()
+        _show(receipt)
+        return 0 if receipt.get("ok") else 2
+    except (OSError, ValueError, RuntimeError) as exc:
+        _show({"status": "failed", "error": str(exc)})
+        return 2
+
+
 def _status(args):
     path = Path(args.output) / args.run_id / "scientist-two-state.json"
     state = read_json(path)
@@ -139,6 +152,8 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     run.add_argument("--input-token-price", type=float, default=0.0, help="USD per million input tokens")
     run.add_argument("--output-token-price", type=float, default=0.0, help="USD per million output tokens")
     run.add_argument("--vm-hourly-cost", type=float, default=0.0, help="USD per execution hour")
+    run.add_argument("--compile-pdf", action="store_true", help="compile manuscript.tex with the local LaTeX toolchain")
+    run.add_argument("--latex-compiler", default="pdflatex")
     run.add_argument("--allow-novelty-search", action="store_true",
                      help="allow arXiv novelty retrieval; titles and abstracts remain clue-only")
     run.set_defaults(func=_run)
@@ -154,6 +169,11 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     frontier.add_argument("--output", required=True)
     frontier.add_argument("--run-id", required=True)
     frontier.set_defaults(func=_frontier)
+    render = commands.add_parser("render", help="compile an existing manuscript.tex to PDF")
+    render.add_argument("--output", required=True)
+    render.add_argument("--run-id", required=True)
+    render.add_argument("--latex-compiler", default="pdflatex")
+    render.set_defaults(func=_render)
     status = commands.add_parser("status", help="read a persisted run")
     status.add_argument("--output", required=True)
     status.add_argument("--run-id", required=True)

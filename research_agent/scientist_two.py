@@ -25,6 +25,7 @@ from .canonical import canonical_sha256
 from .storage import now_iso, read_json, write_json_atomic
 from .scientist_two_search import LocalNoveltySearch
 from .scientist_two_latex import write_iclr_latex
+from .scientist_two_pdf import compile_latex
 
 SCHEMA = "scientist-two-run-0.1"
 PROMPT_DIR = Path(__file__).resolve().parents[1] / "modules" / "scientist-two" / "prompts"
@@ -94,6 +95,8 @@ class ScientistTwoConfig:
     input_token_price_per_million: float = 0.0
     output_token_price_per_million: float = 0.0
     vm_cost_per_hour: float = 0.0
+    compile_pdf: bool = False
+    latex_compiler: str = "pdflatex"
 
     def __post_init__(self):
         if not 2 <= len(self.problem.strip()) <= 4000:
@@ -748,6 +751,13 @@ class ScientistTwoOrchestrator:
                 "code_sha256": experiment["code_sha256"], "engineering_round": refinement + 1})
         return self.state["ablation_report"]
 
+    def _render_pdf(self) -> dict:
+        receipt = compile_latex(self.run_dir / "manuscript.tex", self.run_dir / "pdf",
+                                compiler=self.config.latex_compiler, timeout=self.config.timeout_seconds)
+        self.state["pdf_receipt"] = receipt
+        self._save("pdf", receipt)
+        return receipt
+
     def _write_latex(self) -> None:
         path = write_iclr_latex(self.run_dir, self.state["manuscript"], self.state)
         self.state["manuscript_latex"] = path.name
@@ -989,6 +999,8 @@ class ScientistTwoOrchestrator:
                 self.meta_review()
             if not self._done("integrity"):
                 self.integrity_audit()
+            if self.config.compile_pdf and not self._done("pdf"):
+                self._render_pdf()
             if not self._done("frontier_context"):
                 self.export_frontier_context()
             self.state["status"] = "completed"

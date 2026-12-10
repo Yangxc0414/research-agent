@@ -104,7 +104,7 @@
 
 实现：
 
-- `draft()`：根据 best idea、主结果和消融结果生成完整 Markdown 稿件，并导出 ICLR-2025 风格 LaTeX；
+- `draft()`：根据 best idea、主结果和消融结果生成完整 Markdown 稿件，并导出 ICLR-2025 风格 LaTeX；`compile_pdf` 或 `scientist-two render` 调用本地编译器生成带哈希回执的 PDF；
 - `peer_review()` 中低分时调用 Paper Enhancer；
 - 后续可接 ICLR LaTeX 模板。
 

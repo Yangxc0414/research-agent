@@ -13,7 +13,7 @@
 | 无预设单指标目标， holistic multi-dataset benchmark | benchmark grid + 汇总/逐数据集指标 | 🟡 默认仍可单数据集 |
 | 子集筛选后全集验证 | subset Good 才进入 full | ✅ |
 | 5–6 个组件消融 | Planner 可生成任意数量 | 🟡 |
-| 完整 ICLR 2025 会议论文 | 输出 ICLR 风格 LaTeX 源码，尚无官方模板/PDF | 🟡 |
+| 完整 ICLR 2025 会议论文 | ICLR 风格 LaTeX + 可编译 PDF，尚无官方模板 | 🟡 |
 | 2–3 天、成本与 token/VM 记录 | cost ledger：调用、估算 token、延迟、实验时长、可配置价格 | ✅ |
 
 ## 2. Idea Generator
@@ -108,7 +108,7 @@
 | 保存 limitations/ideas/traces/ablations/critic feedback | state + artifacts | ✅ |
 | 保存 reproducibility/spec/method-code audit | integrity report | 🟡 |
 | 保存 rebuttal report | reviews/rebuttals | ✅ |
-| 完整生成论文 PDF/LaTeX | ICLR 风格 LaTeX 源码，无官方模板/PDF | 🟡 |
+| 完整生成论文 PDF/LaTeX | ICLR 风格 LaTeX + 本地 PDF 编译 | 🟡 非官方模板 |
 | 人类评审 1–5 Likert 与 pairwise | 未实现 | ❌ |
 | Frontier 滚动：把新 SOTA 作为下一轮 context | 自动导出 + `--frontier-context` | ✅ |
 
