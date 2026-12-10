@@ -1,9 +1,9 @@
 {
   "schema_version": "workspace-0.1",
-  "generated_at": "2026-12-10T09:01:28+00:00",
-  "count": 262,
+  "generated_at": "2026-12-10T09:14:29+00:00",
+  "count": 263,
   "curated": 59,
-  "derived": 203,
+  "derived": 204,
   "commands": [
     {
       "id": "study.baseline",
@@ -1757,6 +1757,15 @@
       "label": "story",
       "syntax": "python -m research_agent rsi story",
       "description": "usage: research_agent rsi story [-h] --ledger LEDGER [--output OUTPUT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "scientist-two.frontier",
+      "group": "scientist-two",
+      "label": "frontier",
+      "syntax": "python -m research_agent scientist-two frontier",
+      "description": "usage: research_agent scientist-two frontier [-h] --output OUTPUT --run-id\n                                             RUN_ID",
       "safety": "catalog_only",
       "curated": false
     },

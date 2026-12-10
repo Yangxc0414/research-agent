@@ -99,6 +99,17 @@ def _resume(args):
         return 2
 
 
+def _frontier(args):
+    try:
+        orchestrator = ScientistTwoOrchestrator.resume(Path(args.output) / args.run_id, source_root=Path.cwd())
+        path = orchestrator.export_frontier_context()
+        _show({"run_id": args.run_id, "frontier_context": str(path)})
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        _show({"status": "failed", "error": str(exc)})
+        return 2
+
+
 def _status(args):
     path = Path(args.output) / args.run_id / "scientist-two-state.json"
     state = read_json(path)
@@ -139,6 +150,10 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     resume.add_argument("--allow-execute", action="store_true")
     resume.add_argument("--allow-novelty-search", action="store_true")
     resume.set_defaults(func=_resume)
+    frontier = commands.add_parser("frontier", help="export a run as frontier context for the next cycle")
+    frontier.add_argument("--output", required=True)
+    frontier.add_argument("--run-id", required=True)
+    frontier.set_defaults(func=_frontier)
     status = commands.add_parser("status", help="read a persisted run")
     status.add_argument("--output", required=True)
     status.add_argument("--run-id", required=True)

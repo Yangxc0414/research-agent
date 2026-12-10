@@ -102,6 +102,10 @@ class ScientistTwoTest(unittest.TestCase):
         self.assertGreater(state["cost_ledger"]["model_calls"], 0)
         self.assertGreater(state["cost_ledger"]["execution_seconds"], 0)
         self.assertGreater(state["cost_ledger"]["estimated_input_tokens"], 0)
+        frontier = json.loads((orchestrator.run_dir / "frontier-context.json").read_text(encoding="utf-8"))
+        self.assertEqual(frontier["source_run_id"], state["run_id"])
+        self.assertEqual(frontier["idea"]["id"], "H001")
+        self.assertTrue(frontier["code"]["sha256"])
 
     def test_protected_evaluation_write_is_blocked(self):
         class BadCoder(FakeScientistModel):

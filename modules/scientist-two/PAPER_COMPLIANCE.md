@@ -87,7 +87,7 @@
 | 新 idea 必须 Result Comparison 更优 | 已实现 | ✅ |
 | 重新消融、写稿、peer review | 已实现 | ✅ |
 | 最多 2 轮 | 已实现 | ✅ |
-| 将 previous best 作为新 frontier context | `frontier_context` 配置与 CLI | ✅ |
+| 将 previous best 作为新 frontier context | 自动导出 `frontier-context.json` + CLI 续跑 | ✅ |
 
 ## 8. Integrity Audit
 
@@ -110,7 +110,7 @@
 | 保存 rebuttal report | reviews/rebuttals | ✅ |
 | 完整生成论文 PDF/LaTeX | ICLR 风格 LaTeX 源码，无官方模板/PDF | 🟡 |
 | 人类评审 1–5 Likert 与 pairwise | 未实现 | ❌ |
-| Frontier 滚动：把新 SOTA 作为下一轮 context | `frontier_context` 手动输入 | 🟡 |
+| Frontier 滚动：把新 SOTA 作为下一轮 context | 自动导出 + `--frontier-context` | ✅ |
 
 ## 10. 下一步优先级
 
@@ -124,8 +124,7 @@
 ### P1：论文机制完整性
 
 5. 接入真实 ScholarPeer / Stanford Agentic Reviewer 服务；
-6. 官方 ICLR 2025 模板与 PDF；
-7. previous best frontier context 的自动导出与续跑。
+6. 官方 ICLR 2025 模板与 PDF。
 
 ### P2：评估与成本
 

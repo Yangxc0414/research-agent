@@ -940,6 +940,27 @@ class ScientistTwoOrchestrator:
         self._save("integrity", report, status="completed")
         return report
 
+    def export_frontier_context(self) -> Path:
+        if not self.state.get("best_idea"):
+            raise ScientistTwoError("cannot export frontier without a best idea")
+        traces = [row for row in self.state["traces"]
+                  if row["idea_id"] == self.state["best_idea"]["id"] and row["stage"] == "full"]
+        payload = {"schema_version": "scientist-two-frontier-0.1", "source_run_id": self.run_id,
+                   "created_at": now_iso(), "idea": copy.deepcopy(self.state["best_idea"]),
+                   "metrics": traces[-1]["metrics"] if traces else {},
+                   "dataset_metrics": traces[-1].get("dataset_metrics", {}) if traces else {},
+                   "code": {"workspace": self.state.get("best_workspace"),
+                            "sha256": traces[-1].get("code_sha256") if traces else None},
+                   "manuscript": {"latex": self.state.get("manuscript_latex"),
+                                  "sha256": canonical_sha256(self.state["manuscript"]) if self.state.get("manuscript") else None},
+                   "reviews": {"in_distribution": self.state.get("reviews", []),
+                               "held_out": self.state.get("heldout_reviews", [])},
+                   "integrity": self.state.get("integrity"), "cost_ledger": self.state.get("cost_ledger")}
+        path = self.run_dir / "frontier-context.json"
+        write_json_atomic(path, _seal(payload))
+        self._save("frontier_context", payload)
+        return path
+
     def run(self) -> dict:
         resuming = bool(self.state.get("artifacts"))
         self.run_dir.mkdir(parents=True, exist_ok=resuming)
@@ -968,6 +989,8 @@ class ScientistTwoOrchestrator:
                 self.meta_review()
             if not self._done("integrity"):
                 self.integrity_audit()
+            if not self._done("frontier_context"):
+                self.export_frontier_context()
             self.state["status"] = "completed"
             self._save("completed", status="completed")
             return self.state

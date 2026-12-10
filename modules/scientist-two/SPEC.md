@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.8.0
+version: 0.9.0
 status: pilot
 owner: research-agent
 inputs:
@@ -131,6 +131,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 
 配置可提供 `original_sota_metrics` 供 Full-Set Critic 对比原始 SOTA；`frontier_context` 可携带上一轮 best idea/results/code，用于迭代 frontier expansion。
 
+每次运行完成或 resume 完成后自动导出 `frontier-context.json`，包含 source_run_id、best idea、汇总/逐数据集指标、代码 workspace 与 SHA、稿件哈希、in-distribution/held-out reviews、integrity 和 cost ledger。CLI `scientist-two frontier` 可从已有运行单独导出，下一轮通过 `--frontier-context` 直接读取。
+
 `benchmark_grid` 可声明多个 `{dataset, command, metrics_file?}` 行。subset 与 full-set 都会逐数据集执行，向 Critic 同时提供汇总指标和 `dataset_metrics`，避免用单一 split 代替论文的完整 benchmark grid。CLI 通过 `--benchmark-grid grid.json` 读取。
 
 运行保存 `cost_ledger`：模型调用次数、模型延迟、估算输入/输出 token、实验执行时长和估算美元成本。token 价格为 `--input-token-price` / `--output-token-price`（每百万 token），VM 价格为 `--vm-hourly-cost`；未配置价格时明确标记 `not_configured`，不伪装成零成本。
@@ -172,6 +174,7 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 - JSON Prompt 契约与一次定向 JSON 修复；
 - CLI `scientist-two run/status`；
 - `scientist-two resume` 与阶段级幂等恢复；
+- 自动 `frontier-context.json` 导出与 `scientist-two frontier`；
 - toy benchmark 与假模型端到端测试。
 
 ## Boundaries
@@ -190,6 +193,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.9.0 · status=pilot · 运行完成自动导出 frontier-context.json，包含 best idea、指标、代码/稿件哈希、review、integrity 与成本；新增 `scientist-two frontier` 和下一轮 `--frontier-context` 续跑。
 
 - 2026-12-10 · v0.8.0 · status=pilot · 增加 resume 与阶段级幂等恢复，跳过已完成 artifact，未完成实验清理部分 traces 后重跑，review/meta-review 从已有轮次继续。
 
