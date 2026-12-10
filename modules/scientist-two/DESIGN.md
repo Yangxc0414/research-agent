@@ -158,7 +158,17 @@
 - 受保护评估文件阻止 Coding Agent 改评测协议；
 - 所有 artifact、代码快照、日志和回执持久化。
 
-## 3. 状态机
+## 3. 模型角色路由
+
+默认所有角色使用同一个 `--model-profile`。通过 `--role-profile ROLE=PROFILE` 或配置 `role_profiles` 可按角色覆盖：
+
+- coding / ablation / rebuttal 可使用 coding-oriented 模型；
+- writing 可使用写作模型；
+- limitation / idea / critic / selector / integrity 可使用通用模型。
+
+路由只改变模型端口，不改变 Prompt 契约、状态机或执行边界。
+
+## 4. 状态机
 
 ```text
 limitations
@@ -182,7 +192,7 @@ limitations
 - 代码快照；
 - 执行回执。
 
-## 4. 执行模型
+## 5. 执行模型
 
 - 仓库复制到独立工作副本；
 - Coding Agent 返回文件写入列表；
@@ -194,7 +204,7 @@ limitations
 - 不自动安装依赖；
 - 不是 OS 沙箱。
 
-## 5. 与论文的差异
+## 6. 与论文的差异
 
 当前复现保留机制，但不复现：
 
@@ -207,19 +217,18 @@ limitations
 
 这些差异在 SPEC 和最终报告中明确披露。
 
-## 6. 当前验证
+## 7. 当前验证
 
 - fake model + real local executor 的 toy regression 闭环通过；
 - step-5 真实模型完成完整闭环；
 - 真实运行成功产生限制、idea、实验、消融、稿件、review/rebuttal、meta-review 和 integrity 报告；
 - 真实运行未接受论文，因为 integrity 发现归因、引用和方法-代码问题；这是预期科学行为。
 
-## 7. 下一步
+## 8. 下一步
 
 1. 接入真实 novelty search adapter；
 2. 增加 ICLR LaTeX 导出；
-3. 支持 role-specific model profiles；
-4. 增加 resume 和 stage-level idempotency；
-5. 用真实 benchmark 仓库替换 toy fixture；
-6. 增加独立 reviewer 和外部 ground truth；
-7. 完善 integrity agent 的材料传递和证据绑定。
+3. 增加 resume 和 stage-level idempotency；
+4. 用真实 benchmark 仓库替换 toy fixture；
+5. 增加独立 reviewer 和外部 ground truth；
+6. 完善 integrity agent 的材料传递和证据绑定。

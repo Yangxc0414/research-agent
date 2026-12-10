@@ -13,14 +13,30 @@ def _show(value):
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
-def _gateway(profile_id):
+def _gateway():
     store = GatewayStore(default_store_path())
-    gateway = ModelGateway(store, SessionKeyStore(), timeout=600, max_retries=2)
+    return ModelGateway(store, SessionKeyStore(), timeout=600, max_retries=2)
+
+
+def _model(gateway, profile_id):
     if not profile_id:
-        raise ValueError("--model-profile is required")
-    if profile_id not in store.profiles:
+        raise ValueError("a model profile is required")
+    if profile_id not in gateway.store.profiles:
         raise ValueError("unknown model profile: " + profile_id)
-    return gateway, GatewayModelPort(gateway, profile_id)
+    return GatewayModelPort(gateway, profile_id)
+
+
+def _role_profiles(values):
+    result = {}
+    for value in values or []:
+        if "=" not in value:
+            raise ValueError("--role-profile must be ROLE=PROFILE")
+        role, profile = value.split("=", 1)
+        role, profile = role.strip(), profile.strip()
+        if not role or not profile:
+            raise ValueError("--role-profile must be ROLE=PROFILE")
+        result[role] = profile
+    return result
 
 
 def _run(args):
@@ -30,9 +46,13 @@ def _run(args):
                        "subset_command": args.subset_command, "full_command": args.full_command,
                        "allow_execute": bool(args.allow_execute)})
         config = ScientistTwoConfig(**config)
-        gateway, model = _gateway(args.model_profile)
+        gateway = _gateway()
+        model = _model(gateway, args.model_profile)
+        role_profiles = dict(config.role_profiles)
+        role_profiles.update(_role_profiles(args.role_profile))
+        models = {role: _model(gateway, profile) for role, profile in role_profiles.items()}
         set_execution_authorized(args.allow_execute)
-        orchestrator = ScientistTwoOrchestrator(Path(args.output), config, model=model, source_root=Path.cwd())
+        orchestrator = ScientistTwoOrchestrator(Path(args.output), config, model=model, models=models, source_root=Path.cwd())
         state = orchestrator.run()
         _show({"run_id": state["run_id"], "status": state["status"], "current_stage": state["current_stage"],
                "best_idea": state.get("best_idea"), "integrity": state.get("integrity"),
@@ -63,6 +83,8 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     run.add_argument("--full-command", nargs="+", required=True)
     run.add_argument("--output", required=True)
     run.add_argument("--model-profile", required=True)
+    run.add_argument("--role-profile", action="append", default=[], metavar="ROLE=PROFILE",
+                     help="override the model profile for a role, e.g. coding=claude-code")
     run.add_argument("--config", default="")
     run.add_argument("--allow-execute", action="store_true")
     run.set_defaults(func=_run)

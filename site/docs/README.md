@@ -19,17 +19,49 @@
 
 | 入口 | 回答 |
 | --- | --- |
-| [`QUICKSTART.md`](https://github.com/Yangxc0414/research-agent/blob/main/QUICKSTART.md) | 10 分钟怎么跑起来；MCP、revision、AstraDraw、HTTP 最小命令 |
-| [`ARCHITECTURE.md`](https://github.com/Yangxc0414/research-agent/blob/main/ARCHITECTURE.md) | 哪些是稳定内核、哪些可扩展、当前实现到什么程度 |
-| [`integrations/README.md`](https://github.com/Yangxc0414/research-agent/blob/main/integrations/README.md) | Qoder / Claude Code / Zcode、人工门与项目目录 |
-| [`integrations/FRAMEWORKS.md`](https://github.com/Yangxc0414/research-agent/blob/main/integrations/FRAMEWORKS.md) | LangGraph / CrewAI / AutoGen / HTTP / Python SDK |
-| [`modules/README.md`](https://github.com/Yangxc0414/research-agent/blob/main/modules/README.md) | 模块 SPEC、扩展点与新模块流程 |
+| [`QUICKSTART.md`](QUICKSTART.md) | 10 分钟怎么跑起来；MCP、revision、AstraDraw、HTTP 最小命令 |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 哪些是稳定内核、哪些可扩展、当前实现到什么程度 |
+| [`integrations/README.md`](integrations/README.md) | Qoder / Claude Code / Zcode、人工门与项目目录 |
+| [`integrations/FRAMEWORKS.md`](integrations/FRAMEWORKS.md) | LangGraph / CrewAI / AutoGen / HTTP / Python SDK |
+| [`modules/README.md`](modules/README.md) | 模块 SPEC、扩展点与新模块流程 |
 
 ## 一键本地验收
 
 Windows 双击 `start-local.bat`，或运行 `python scripts/start_local.py`。启动器首次生成真实 CC-BY 冻结语料项目 `runtime_data/local-workbench-project`，然后打开 `http://127.0.0.1:5173`；runtime 位于 `http://127.0.0.1:8787`。不需要 API key，不安装依赖，流程停在 G1/G2 等人工门。
 
-本地最终确认与导出使用 `python -m research_agent closure finalize ...` + `closure export ...`；不需要 HMAC signer，但会明确标记 `human_approved_local`，不会冒充密码学签名。详见 [`QUICKSTART.md`](https://github.com/Yangxc0414/research-agent/blob/main/QUICKSTART.md#0b-一键启动本地工作台推荐)。
+本地最终确认与导出使用 `python -m research_agent closure finalize ...` + `closure export ...`；不需要 HMAC signer，但会明确标记 `human_approved_local`，不会冒充密码学签名。详见 [`QUICKSTART.md`](QUICKSTART.md#0b-一键启动本地工作台推荐)。
+
+## ScientistTwo 自主科研闭环（scientist-v2 分支）
+
+`scientist-v2` 分支参考 ScientistTwo 论文与项目网站，新增独立的问题驱动科研闭环，不替换现有六阶段 `research-flow`：
+
+- Limitation Extractor / Verifier；
+- Seed Idea Generator / Novelty Checker；
+- Baseline / Subset / Full-Set Coder 与 Critic / Engineer；
+- Idea Evolver / Selector；
+- Ablation Planner / Coder / Critic 与 Idea Refiner；
+- Initial Drafter / Draft Enhancer；
+- Peer Reviewer / Rebuttal Planner / Rebuttal Coder；
+- Meta Critic；
+- Validation Filter / Reference Verifier / Method-Code Auditor。
+
+入口：
+
+```bash
+python -m research_agent scientist-two run \
+  --problem "Improve the supplied baseline without changing the evaluation protocol." \
+  --repository path/to/repo \
+  --subset-command "{python}" run.py "{output_dir}" \
+  --full-command "{python}" run.py "{output_dir}" \
+  --output runtime_data/scientist-two \
+  --model-profile step5 \
+  --role-profile coding=step5 \
+  --allow-execute
+
+python -m research_agent scientist-two status --output runtime_data/scientist-two --run-id <RUN-ID>
+```
+
+本地执行必须显式 `--allow-execute`；系统不自动安装依赖、不自动投稿、不创建正式 Claim 或签名。设计说明见 [`modules/scientist-two/DESIGN.md`](modules/scientist-two/DESIGN.md)，契约见 [`modules/scientist-two/SPEC.md`](modules/scientist-two/SPEC.md)。
 
 ## 研究策略与当前机制投影
 
@@ -37,7 +69,7 @@ Windows 双击 `start-local.bat`，或运行 `python scripts/start_local.py`。�
 
 整体创新主线是**可信判定驱动的科研运行时**：稳定证据内核保证身份与门禁，方法/证据状态驱动过程模型编排，判定总线与类型化反馈把判定变成下一步约束，受治理租约与回滚承载外环自改进。变更维护进一步把 lineage impact 转成带输入哈希、依赖顺序与人工复核标记的 `MaintenanceTask` DAG，但不自动重跑或重写。当前已成立的是“证据—判定—行动”内环；过程模型是承载层，跨任务能力增益仍是待验证外环，不用结构指标代替效果指标。
 
-**下一代原型（2026-11-26）**：[`design/182`](https://github.com/Yangxc0414/research-agent/blob/main/design/182-%E7%A0%94%E7%A9%B6%E6%9C%AC%E8%B4%A8%E5%A5%91%E7%BA%A6-%E4%BB%8E%E9%80%9A%E7%94%A8%E6%95%88%E5%8A%9B%E8%A7%84%E5%88%99%E5%88%B0%E6%96%B9%E6%B3%95%E7%BB%91%E5%AE%9A%E7%BC%96%E6%8E%92.md) 把研究判定升级为方法绑定的效力契约：证据形态、独立单位、provenance、推论范围与翻转测试必须同时满足。`efficacy-compiler` v0.2.0 覆盖 10 种方法，仓库观察不能冒充因果、准实验必须带识别策略、问卷不能外推总体、设计有效性至少需要两个完整周期；状态仍为 `draft`、advisory，不创建 Claim。复现：`python scripts/efficacy_demo.py` 与 `python -m unittest tests.test_efficacy_compiler -v`。
+**下一代原型（2026-11-26）**：[`design/182`](design/182-研究本质契约-从通用效力规则到方法绑定编排.md) 把研究判定升级为方法绑定的效力契约：证据形态、独立单位、provenance、推论范围与翻转测试必须同时满足。`efficacy-compiler` v0.2.0 覆盖 10 种方法，仓库观察不能冒充因果、准实验必须带识别策略、问卷不能外推总体、设计有效性至少需要两个完整周期；状态仍为 `draft`、advisory，不创建 Claim。复现：`python scripts/efficacy_demo.py` 与 `python -m unittest tests.test_efficacy_compiler -v`。
 
 下面五张图是**同一系统的五个互补投影**，由 `scripts/build_demo_diagrams.py` 从当前实现生成；按 ① → ② → ③ → ④ → ⑤ 读。线型统一为：实线 = 前向/产出/消费，蓝实线 = 只读查询，红实线 = 默认拒绝/停止，青色虚线 = 已接通反馈（改变下一步），灰色虚线 = roadmap，红杠 = 人工门（不是流线）。图不是运行产物，也不把机制接通读成能力增益。
 
@@ -45,31 +77,31 @@ Windows 双击 `start-local.bat`，或运行 `python scripts/start_local.py`。�
 
 研究内容先决定方法，方法再由过程模型的端口依赖决定活动组合、覆盖与顺序。确认式先假设后取证；探索式先设计/取证再形成事后假设；SLR 走检索与综合，不伪造数值 Claim。阶段×方法推导序目前是 advisory；动态路径执行过程模型 DAG，经典路径仍按物理序执行并报告差异。T6b 否证携带、信念修订降权、同质化换轴、溯源失效、编排自检五条反馈默认关闭、逐环开启，不自动跨人工门。非统计方法缺少 Claim/Closure 通道时显式停在 `needs_evidence`。
 
-![方法驱动的研究主循环](https://github.com/Yangxc0414/research-agent/blob/main/site/assets/diagrams/01-process-loop.svg)
+![方法驱动的研究主循环](site/assets/diagrams/01-process-loop.svg)
 
 ### 图 ② 类型化记忆与学习证据准入
 
 新经验经四策略准入门，通过后写入类型化记忆图谱并投影为预算化记忆包；默认 `store_all` 保持现状，显式严格策略未过准入则拒绝，来源哈希过期拒绝注入。S2/S4 只有显式开启 `--memory-pack` 才消费。已实现的是准入/哈希/图谱/pack 机制，跨任务收益与默认注入策略仍未测。
 
-![类型化记忆与学习证据准入](https://github.com/Yangxc0414/research-agent/blob/main/site/assets/diagrams/02-memory-admission.svg)
+![类型化记忆与学习证据准入](site/assets/diagrams/02-memory-admission.svg)
 
 ### 图 ③ 科研持续委托闭环
 
 授权范围前置；waitpoint 程序快层做相关性检查，无关事件默认拒绝；相关事件写入追加式事件账本，由下一次 run 消费并标 acted。撤销/越界立即停止；当前是「多轮单次委托 + 显式事件账本」，不是常驻自主循环。
 
-![科研持续委托闭环](https://github.com/Yangxc0414/research-agent/blob/main/site/assets/diagrams/03-delegation-loop.svg)
+![科研持续委托闭环](site/assets/diagrams/03-delegation-loop.svg)
 
 ### 图 ④ 执行面与路由：真实三面
 
 事件当前经快层程序过滤到协调器；ExecPort 登记 `inprocess`（平台 3.8）、`bridge`（Harness² 3.12 桥）、`host_agent`（外部宿主）三个真实执行面。三者结果回执进入人工验收；慢层语义过滤、统一端口分派与独立外部监督仍是 roadmap，图中不画虚构进程池。
 
-![执行面与路由](https://github.com/Yangxc0414/research-agent/blob/main/site/assets/diagrams/04-execution-routing.svg)
+![执行面与路由](site/assets/diagrams/04-execution-routing.svg)
 
 ### 图 ⑤ 两条循环：可信执行与能力增益
 
 内层统计/实证路径已具备冻结协议 → RunCapsule/EA → 推论检查 → 人签 Claim → Closure/Lineage；外层已具备判定总线 → typed 反馈提案 → 默认拒绝 → 人采纳 → 版本/回滚点。机制接通不等于研究质量提升，held-out 跨任务能力增益仍未证明。
 
-![两条循环：可信执行与能力增益](https://github.com/Yangxc0414/research-agent/blob/main/site/assets/diagrams/05-two-loops.svg)
+![两条循环：可信执行与能力增益](site/assets/diagrams/05-two-loops.svg)
 
 ### 四条策略 → 方向 → 可证伪验证入口
 
@@ -97,14 +129,14 @@ Windows 双击 `start-local.bat`，或运行 `python scripts/start_local.py`。�
 
 | 文件 | 作用 |
 | --- | --- |
-| [`LICENSING.md`](https://github.com/Yangxc0414/research-agent/blob/main/LICENSING.md) | 许可证决策记录与发布前检查；**当前根 `LICENSE` 尚未选定，因此还不能对外宣称已开源授权** |
-| [`SECURITY.md`](https://github.com/Yangxc0414/research-agent/blob/main/SECURITY.md) | API key 只走环境变量、本地实验/外部 Skill/MCP/HTTP 的执行边界与漏洞报告方式 |
-| [`CONTRIBUTING.md`](https://github.com/Yangxc0414/research-agent/blob/main/CONTRIBUTING.md) | SPEC-first 工作流、模块版本规则、离线测试与外部适配器规则 |
-| [`THIRD_PARTY_NOTICES.md`](https://github.com/Yangxc0414/research-agent/blob/main/THIRD_PARTY_NOTICES.md) | AstraDraw、PyMuPDF、外部 Skill、研究快照与模板素材的许可边界 |
-| [`scripts/release_check.py`](https://github.com/Yangxc0414/research-agent/blob/main/scripts/release_check.py) | 发布面自检：交付文档、`.gitignore`、密钥与本地绝对路径泄漏 |
-| [`scripts/setup_mcp.py`](https://github.com/Yangxc0414/research-agent/blob/main/scripts/setup_mcp.py) | 一键生成当前 checkout 的本机 `.mcp.json`；拒绝覆盖已有配置，支持 `--print`/`--force` |
-| [`scripts/doctor.py`](https://github.com/Yangxc0414/research-agent/blob/main/scripts/doctor.py) | 本地环境自检：Python/MCP 启动器/Node/可选依赖/外部 Skill/key 存在性；不打印 key 值 |
-| [`.github/workflows/ci.yml`](https://github.com/Yangxc0414/research-agent/blob/main/.github/workflows/ci.yml) | CI：发布面自检 + 离线 Python 全测 + 前端 typecheck/unit/build |
+| [`LICENSING.md`](LICENSING.md) | 许可证决策记录与发布前检查；**当前根 `LICENSE` 尚未选定，因此还不能对外宣称已开源授权** |
+| [`SECURITY.md`](SECURITY.md) | API key 只走环境变量、本地实验/外部 Skill/MCP/HTTP 的执行边界与漏洞报告方式 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | SPEC-first 工作流、模块版本规则、离线测试与外部适配器规则 |
+| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | AstraDraw、PyMuPDF、外部 Skill、研究快照与模板素材的许可边界 |
+| [`scripts/release_check.py`](scripts/release_check.py) | 发布面自检：交付文档、`.gitignore`、密钥与本地绝对路径泄漏 |
+| [`scripts/setup_mcp.py`](scripts/setup_mcp.py) | 一键生成当前 checkout 的本机 `.mcp.json`；拒绝覆盖已有配置，支持 `--print`/`--force` |
+| [`scripts/doctor.py`](scripts/doctor.py) | 本地环境自检：Python/MCP 启动器/Node/可选依赖/外部 Skill/key 存在性；不打印 key 值 |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI：发布面自检 + 离线 Python 全测 + 前端 typecheck/unit/build |
 
 ```bash
 # 当前仓库：0 blockers；未选定 LICENSE 等作为 warning 显示
@@ -161,14 +193,14 @@ python -m research_agent.cli rsi gen propose --label "..." --patch fix.patch  # 
 
 ## 当前事实基线（摘要）
 
-> 完整台账（逐项读数、推翻与复现记录、度量口径）见 [docs/fact-baseline.md](https://github.com/Yangxc0414/research-agent/blob/main/docs/fact-baseline.md)。本节只保留"读代码前必须知道的事实"，细节一律以台账为准，避免两处漂移。
+> 完整台账（逐项读数、推翻与复现记录、度量口径）见 [docs/fact-baseline.md](docs/fact-baseline.md)。本节只保留"读代码前必须知道的事实"，细节一律以台账为准，避免两处漂移。
 
 - **证据闭合**：span-only 资格判定、RunCapsule/EA 完成判定、lineage 失效判定、供给判定；claim 只能由人签（或人写策略授权的 autopilot 代签，带 `[delegated:autopilot]` 与策略哈希）。
 - **人工门**：G1 想法选择 · G2 设计批准 · S5b 结果人签 · G5 闭包签署；MCP / HTTP / 前端零签名入口。
 - **接口面**：46 个 MCP 工具（以 `tools/list` 为准），MCP/HTTP/Python 共用 `framework_api.dispatch`。
 - **研究臂**：`study` 的声明式因子设计 + 95% 区间门 + 跨数据集复现计数；区间跨零即报 undecidable，不用点估计冒充方向。
 - **反馈**：4/4 环已接入下一步动作（机制层，默认关闭、逐环开启）；效果测量（M1 多 run、M2 跨任务）仍未完成。
-- **自进化**：`rsi` 是受治理控制面（候选 / 租约 / 撤销 / 双轨世代），演化对象仍限于检索参数与 harness，不是研究方法；方法级配方演化见 [design/83](https://github.com/Yangxc0414/research-agent/blob/main/design/83-%E7%A0%94%E7%A9%B6%E8%AE%B0%E5%BF%86%E5%9B%BE%E8%B0%B1%E4%B8%8E%E4%B8%89%E8%BD%B4%E8%87%AA%E6%94%B9%E8%BF%9B%E9%97%AD%E7%8E%AF.md)。
+- **自进化**：`rsi` 是受治理控制面（候选 / 租约 / 撤销 / 双轨世代），演化对象仍限于检索参数与 harness，不是研究方法；方法级配方演化见 [design/83](design/83-研究记忆图谱与三轴自改进闭环.md)。
 - **诚实边界**：fixture 结果不是证据；点估计不是方向；"跑通"不是"能力增益"；未实现项写在 roadmap，不写成"已支持"。
 - **测试读数**：全量离线套件以最近一次记录为准（见 fact-baseline 的"全量测试读数"条目），不在 README 手写会漂移的数字。
 
@@ -290,7 +322,7 @@ python -m research_agent.cli rsi gen propose --label "..." --patch fix.patch  # 
     └── 02-challenge-insight-tree.md                 ← 挑战→洞察树
 ```
 
-**设计档案的关系（`design/` 下 00–194 共 195 份编号文档 + 2 份组会纪要；导航与状态规则见 [design/README.md](https://github.com/Yangxc0414/research-agent/blob/main/design/README.md)，本节先展开 00–48，49–125 为近期反思/设计序列）**：`39-` 做系统级真实可用性与后端完整性审计，`40-` 对照 Claude Code 的分层，`41-` 把工作台收敛为“证据工作台”，`42-` 给出后端创新路线，`43-` 记录 Pages 前端镜像部署，`44-` 参考 Anthropic 的 subagent/loop 实践，提出单 Loop + Review Pack + 证据治理的收敛方向；以下先回顾 00–38。`38-` 把 AGENT4SCI 的评估隔离、复现基线、验证选择压力、工程/领域干预台账与过程审计映射到工作台：新增 EVAL 控制面、四个研究治理 Skills、held-out one-shot 与审计动作，并明确这些仍是 SIM 控制面而非真实测试隔离；`00-` 是文献与空白清单，回答"学界做到哪了"；`01-` 是判断与方向，回答"我们押哪条"；`02-` 把方向落成产品、功能与团队，回答"做什么、要几个人、怎么验收"；`03-` 是证据底账，回答"凭什么这么判断"；`04-` 把产品拆成可实现的流水线，回答"具体怎么跑、怎么算好、按什么顺序建"；`05-` 逐项对照 Google Co-Scientist、ScientistTwo、OpenRSI 与 PaperBenchX，回答"我们改了什么、差异在哪"；`06-` 单独展开文献阅读与综述（S1），定义阅读深度、claim 卡、争议矩阵、gap 卡、Q0 出口审计与增量监测；`07-` 展开执行侧验证层（RWVH），定义 Work/Judge、干净重跑、任务包、R/W/J 与 RWJT；`08-` 是对 00–07 与自身 v0.1 的二次反思：把创新单位从"模块"改为"任务与判定"，定义 RWJT/证据闭合稿件，给出创新栈与可宣称边界、W1–W3 的重叠人周、C1–C4 与论文/产品双轨道；`09-` 把这些主张落成一套可实现架构：五层组件、13 个 Agent 角色、9 个门禁、调度/预算/失败路由，以及文献、构思、确证、写作、传播五类流程的编排，并给出论文轨道最小闭环与产品轨道增量的分界；`10-` 把 2026 年 RSI / 自进化家族（Dream-RSI、Karl Workbench、RSIAgent、MASS、SkillCAT、两篇综述、RRSI 与 RSI-Anything）逐项对照，回答"它们优化的是策略/状态/记忆/工作流/技能/任务运行时，还是科研证据链"，给出七类结构性缺陷、我们的接入点、C1–C4 未覆盖的缺口与六个最小实验，结论是"不是 RSI，而是 RSI 的准入层与证据层"；`11-` 把这个结论落成自进化循环：用 EV1–EV4 四问门回答"为何被接受、能否跨循环保留、能否迁移、是否真的提升下一轮能力"，把准入写成有期限、可复评、可撤销的租约，并设计撤销沿 claim → 句 → 图的失效传播与留出集能力归因；v0.2 吸收 RSI-Anything 的 EV0 预测预筛、incumbent guard 与判定封存，明确"P8 只产候选，四问 + 租约才写入长期记忆"；v0.4 在 §9.1 把准入下沉到阶段执行协议（PF-…），回答"同一个阶段下一次怎么跑"，并明确它不生成、不修改也不替代 claim；`12-` 是对 RSI-Anything 的逐文件深读：它真正的优势是**运行契约 + 任务级准入 + 独立审计**，不是六阶段口号；公开代码里代码修复/GUI 是完整回路，实验室规划/反应优化是冻结推理，免疫科学未发布；我们上一版只借了三个点，漏了执行契约与交叉/条件确认两个面，因此新增 E1–E8、C1–C7、A1–A6，并把 EV0/EV2/EV4 的校准、pair incumbent、freeze-before-test、2×2 与 conditional confirmation 写实；`13-` 把前十二份文档中的创新主张、开源对照与需求验收合并成一次评审：主贡献收敛为 RWJT/证据闭合的“任务 + 测量”，claim 契约与硬门降为支撑，自进化四问/租约/过程协议降为待验证扩展，9 阶段与可调工作流归入工程（N0）；并给出 C2→C3→C1/C4→E7/E8 的最小验证顺序、需求对齐、kill criteria 与不可宣称清单；`14-` 是对产品与 demo 的第三次反思：追补 2026 年 ScientistOne/CoE、Anti-Autoresearch、EditPropBench 等新证据，承认"写作时证据绑定"正在商品化，把差异化从"证据链写作器"转到"证据运营工作台"——定义 RWMT（复现—写作维护任务），补齐稿件槽位、运行胶囊、变更集、闭包报告、签署者与成本账本六个缺失对象，以及导入体检、变更修复、语义支持、信念修订、反馈质量、多样性六个回路；给出 Demo 2.0 的体检→变更→签署三幕、12 周最小落地、C2/C3 的先后顺序与增补版不可宣称清单；`15-` 是对 `14-` 的调研补充与实现记录：补入 SoL-Pi、TruthInsightBench、Scientific Agent Skills、BenchShield、Agent Traces、NeuroTaint、OpenScience、OpenAI4S 等 2026 年 9–10 月工作，提出 Evidence Debt 与双轴审计两个待验证候选点，并记录 `#workbench` 的体检→检索→复现→变更→签署实现；两者冲突时以 `14-` 的 RWMT 产品主线为准；`16-` 调研 Scientific Agent Skills、Academic Research Skills、AI-Research-SKILLs、ARIS、AutoResearchClaw 等高 star 科研 skill：它们强在程序性知识目录、渐进加载、版本/测试与宿主分发，但多停在“技能目录 + 固定 recipe”；本文据此把架构收窄为**能力图 + 任务编译 + 技能运行时 + 证据权限**，并在 demo 增加“流程/技能”两个视图：配方可切换、可选阶段可跳过、证据权限随阶段关闭，技能加载为 pilot、运行产出 artifact、撤销后依赖产物进入复核；`17-` 把上层架构映射为 **BFF / Workflow / Knowledge / Execution / Skills / Evidence / Manuscript / Impact / Closure / Audit** 十个 bounded context：按证据对象而不是阶段/Agent/skill 拆服务，给出事件契约、Saga/outbox、四条硬不变量与 Phase 0–3 落地路径（毕设先模块化单体 + Execution/Skills worker，不一开始上十个容器）；v0.2 补内部模块设计：区分**服务/模块/插件**三种粒度，服务内按 API/Event→Application→Domain→Ports→Adapters 六边形分层，抽出 `RetrieverPort` / `JudgePort` / `WriterPort` / `ExporterPort` / `SkillRuntimePort` 五个可替换端口，给出插件 manifest 与 register→validate→dry-run→pilot→active→revoked 生命周期，并把毕设 MVP 收敛为 `web-bff` / `core` / `worker` 三个 deployable；`18-` 把部署与多智能体 skill 反思落成可公开访问的静态站点：Pages 只承载展示、真实公共检索与案例回放，Actions 做定时预计算，LLM/沙箱/密钥留在本地或边缘运行时；多智能体采用 1 个编排者 + 4 类职责角色 + 人工签核，交接用 typed handoff，skill 是过程包而非 Agent；`site/` 已实现并用 Playwright 验证 360–1440 无横向溢出；前端版式参考 `yangxc0414.github.io/agent-memory-push` 的宋体标题、等宽标签、淡蓝网格与细线排版，新增 13 项功能地图（输入/产物/状态），并新增单屏应用壳：左侧工作区导航 + 右侧活动视图；默认进入“接入项目”，可扫描本地文件夹、读取公开仓库元数据或加载示例，再进入 Auto Research；研究运行（9 阶段动画 + 对象流 + 指令级 COMMAND TRACE）、证据工作台（7 视图）、自进化（EV1–EV4 + 过程反馈）在同一 iframe 中切换，页面本身在桌面端不滚动；顶部“演示模式”可隐藏侧栏并放大运行台；前端 Demo 已部署到 `https://yangxc0414.github.io/research-agent/`（前端镜像仓库），主项目仓库仍未推送；`19-` 对照本地 RSI 任务出题规范（含 host 侧 supervisor 代码）反思我们的自进化：准入语法已足够细，但还缺固定实例、租约控制器、评测可见性边界与候选步账，故只有“准入状态与失效后果”的 SIM 演示，不能声称“越跑越强”；给出 E7/E8 的配对实验重写与 P0/P1 动作；`20-` 把开源框架按“浙大 SciToolAgent / 西湖 DeepScientist / Sakana / 港大 / 清华”拆开，结合仓库语言构成与 package.json 梳理引擎、UI、沙箱、skills 与评测形态，并明确 DeepScientist/CycleResearcher 属于西湖而非浙大、CAD&CG 的 learning_research 是方法论而非框架；`21-` 把这些证据落成可运行实现设计：React/TS/Vite + FastAPI/Pydantic + Postgres/Redis/对象存储 + Docker 沙箱 + DeepSeek（OpenAI 兼容）ModelGateway + SSE，定义 S0–S16 canonical 与 P0–P8 UI 映射、四条硬不变量、REST/SSE 契约、Skill manifest/下载/沙箱/dry-run/租约/撤销、自进化的固定实例/隐藏评测/step 账本，以及从真实任务到 Markdown/LaTeX/DOCX 论文草稿的证据闭合流水线；`22-` 把“工程架构”写成可验证的系统贡献：模块化单体/六边形/七个核心端口、claim/export/run/lease 四条不变量的代码强制、新增检索源/模型/Skill/体裁的扩展任务与绕过测试，并明确“用了分层/微服务”本身不是创新，创新是让证据闭合不可绕过且扩展面有界；`23-` 把现有开源自改进拆成四层（单轮迭代/持久工作区/模型策略学习/准入元评测），对照 RSI-Anything 的 retained pair、AutoResearchClaw 的 A-Evolve、ARIS 的独立 review loop、AutoResearch 的可恢复状态机、DeepScientist 的本地工作区与 skills、CycleResearcher 的模型级 RL，给出我们的 Lease-Gated Runtime：固定实例、public/hidden、step 账本、EV1–EV4、租约/撤销与人工准入，明确不训练模型、不自动改 claim；`24-` 把代码底座与 AstraDraw/工作台集成写成工程反思：SPEC 驱动最小修改、artifact/gate 中介、SVG provenance、论文/基金槽位，以及 H1–H4 待验证假设；不把 fixture 结果写成效果结论。`25-` 把“自己做 research / 自己追踪 RSI”拆成研究执行、改进、元 RSI 三层，明确当前只有受治理控制面（StepLedger/Lease/MetaTracker），没有真实 evaluator 或能力增益。`26-` 调研免训练 RSI 的关键论文（RRSI/DGM/SICA/SIFT/GEPA/ACE/MASS/ReasoningBank），确定我们的路线是“冻结模型 + 可改科研 harness + fixed public/hidden/OOD/regression + archive/regularized selection + 人签租约”，并明确尚未接真实 evaluator。`27-` 把 00–26 的创新主张收敛成“主张→机制→仓库落地点→证据→缺口”的总账，机器可读镜像 `research_agent/web/data/innovations.json` 由 `scripts/verify-innovation-claims.py` 逐条校验（28/28 通过），工作台“创新逻辑”视图只读展示；它明确主贡献仍是 RWJT/证据闭合与测量，自进化是待验证扩展。`30-` 用 arXiv API 快照筛选 100 篇自进化/RSI 文献（2022–2026），按基础机制、自改与进化、科研自动化、记忆/技能/上下文、RSI 治理/评测五簇建立可核验目录，并对 16 篇做机制—证据—边界深读：核心结论是自评不可信、约 22% 的 RSI 研究审计了 ≥2 次完整重跑、没有 universal artifact，我们的仓库应定位为“受治理 harness 改进”而非 RSI。`28-` 做仓库全量技术审计：实际跑通 fixture/CC-BY/ChemLab→claim→protocol→bibliography→paper slots→closure 11/11→sign；逐项列出 S5 split 非真 held-out、hidden 未 sealed、只消费两个 target、patch 只查 target 子串、closure 只做结构检查等 P0/P1 缺口；记录本轮 run scope 修复与工作台/Live 的 arm/scope 语义改造。`29-` 把模型接入落成受控 Model Gateway：OpenAI / Anthropic / Azure / OpenAI-compatible 四类端点；密钥只走环境变量或 runtime session 内存，不落仓库、不回传浏览器；OpenAI 用 `reasoning_effort`、Anthropic 用 `thinking.budget_tokens`，兼容端点用 `extra_body`；提供 Provider/Profile/Binding 三层配置、`/api/models*` 只读状态/探测/调用审计，以及 `site/models/` 模型接入页；当前只有 `rsi propose-model --profile` 是 WIRED，其他模块明确标 CONFIG ONLY，不偷偷改变行为。`31-` 把产品从“演示”推进到“可用的静态单页任务客户端”：`site/agent/` 三模式（调研/实验/全自动）、左侧“新的任务/搜索/工作区/最近任务”、新建任务弹窗、RUN/EVIDENCE/EVOLUTION 上下文、全自动在 claim 人工门暂停、候选 EV1–EV4/lease/回滚、RUN 阶段可展开、左下角“设置与工具”（版本/自动展开/自动滚动/减少动效/模型配置/插件/导出/重置）、localStorage 持久化；所有数据标 SIM，不接 API。`32-` 把模型设置拆成“模型能力/平台策略”两层：context_window/max_output_tokens/thinking_supported 来自接入配置或模型文档，前端只选已声明档位；提供 Codex 式离散思考滑块、最大上下文/回复长度、上下文压缩（off/auto/aggressive）、触发阈值、保留轮数与摘要 tokens；模型页 Profile 增加相应字段，静态版只更新本地状态与预览。`33-` 把“运行中插话”做成受治理的 Guidance 对象：自动运行中输入指导→排队→下一检查点应用；暂停/继续/单步/签核是显式命令；指导只改执行策略，不改 claim/EA/gate；RUN 上下文可见 `GUIDE-id/status/scope`，未来映射到 `POST /api/runs/{id}/guidance` + SSE。`34-` 把 MCP server 作为受控插件接入：GitHub MCP 使用官方远程 `https://api.githubcopilot.com/mcp/`（Streamable HTTP/OAuth/只读优先），前端支持插件面板、按对话启用、工具调用逐次审批与 `UNTRUSTED` 结果；本轮仍是静态登记/模拟，真实 MCP transport 留给 runtime adapter。`35-` 把工作台从单文件脚本迁到可部署的 Vite/React/TS 工程：domain/store/adapter 分层、自动运行与 claim 门的纯 reducer、static adapter、Docker/Nginx 与 Pages 构建；它解决的是可维护与可部署，不改变“静态演示、不调用模型、不产生真实 claim”的边界。`36-` 对整个 S1–S16 + RSI 做真实度审计，记录首次落盘的真实 ChemLab 签署链、`lineage build/verify/impact` 与数据集变更传播（14 个下游节点 stale、export blocked），并明确 S1→Claim、预注册、hidden/sealed、语义支持等尚未完成的边界；招牌主张从“自动科研”收敛为“闭合后维护”。`37-` 用桌面/移动截图审计前端每个区域的交互状态，修复新建实验任务虚增阶段、自动运行中切模式/切任务/新建任务悬挂、命令面板越门与重置动作、冻结/运行阶段计数不同步等 59 类逻辑问题，并把剩余风险（focus trap、URL 路由、真实 runtime）写明；`37-` 还记录 S1 六面向覆盖审计与 S2 假设收敛卡（10 个内置 Skills、`LiteratureBrief`/`IdeaBrief` 的缺口不会静默通过）。`oss/` 是开源代码底本，回答"别人的机制具体长什么样"。产品首发中文核刊与项目申报书，但能力层覆盖全科研流程，不绑定场景。
+**设计档案的关系（`design/` 下 00–194 共 195 份编号文档 + 2 份组会纪要；导航与状态规则见 [design/README.md](design/README.md)，本节先展开 00–48，49–125 为近期反思/设计序列）**：`39-` 做系统级真实可用性与后端完整性审计，`40-` 对照 Claude Code 的分层，`41-` 把工作台收敛为“证据工作台”，`42-` 给出后端创新路线，`43-` 记录 Pages 前端镜像部署，`44-` 参考 Anthropic 的 subagent/loop 实践，提出单 Loop + Review Pack + 证据治理的收敛方向；以下先回顾 00–38。`38-` 把 AGENT4SCI 的评估隔离、复现基线、验证选择压力、工程/领域干预台账与过程审计映射到工作台：新增 EVAL 控制面、四个研究治理 Skills、held-out one-shot 与审计动作，并明确这些仍是 SIM 控制面而非真实测试隔离；`00-` 是文献与空白清单，回答"学界做到哪了"；`01-` 是判断与方向，回答"我们押哪条"；`02-` 把方向落成产品、功能与团队，回答"做什么、要几个人、怎么验收"；`03-` 是证据底账，回答"凭什么这么判断"；`04-` 把产品拆成可实现的流水线，回答"具体怎么跑、怎么算好、按什么顺序建"；`05-` 逐项对照 Google Co-Scientist、ScientistTwo、OpenRSI 与 PaperBenchX，回答"我们改了什么、差异在哪"；`06-` 单独展开文献阅读与综述（S1），定义阅读深度、claim 卡、争议矩阵、gap 卡、Q0 出口审计与增量监测；`07-` 展开执行侧验证层（RWVH），定义 Work/Judge、干净重跑、任务包、R/W/J 与 RWJT；`08-` 是对 00–07 与自身 v0.1 的二次反思：把创新单位从"模块"改为"任务与判定"，定义 RWJT/证据闭合稿件，给出创新栈与可宣称边界、W1–W3 的重叠人周、C1–C4 与论文/产品双轨道；`09-` 把这些主张落成一套可实现架构：五层组件、13 个 Agent 角色、9 个门禁、调度/预算/失败路由，以及文献、构思、确证、写作、传播五类流程的编排，并给出论文轨道最小闭环与产品轨道增量的分界；`10-` 把 2026 年 RSI / 自进化家族（Dream-RSI、Karl Workbench、RSIAgent、MASS、SkillCAT、两篇综述、RRSI 与 RSI-Anything）逐项对照，回答"它们优化的是策略/状态/记忆/工作流/技能/任务运行时，还是科研证据链"，给出七类结构性缺陷、我们的接入点、C1–C4 未覆盖的缺口与六个最小实验，结论是"不是 RSI，而是 RSI 的准入层与证据层"；`11-` 把这个结论落成自进化循环：用 EV1–EV4 四问门回答"为何被接受、能否跨循环保留、能否迁移、是否真的提升下一轮能力"，把准入写成有期限、可复评、可撤销的租约，并设计撤销沿 claim → 句 → 图的失效传播与留出集能力归因；v0.2 吸收 RSI-Anything 的 EV0 预测预筛、incumbent guard 与判定封存，明确"P8 只产候选，四问 + 租约才写入长期记忆"；v0.4 在 §9.1 把准入下沉到阶段执行协议（PF-…），回答"同一个阶段下一次怎么跑"，并明确它不生成、不修改也不替代 claim；`12-` 是对 RSI-Anything 的逐文件深读：它真正的优势是**运行契约 + 任务级准入 + 独立审计**，不是六阶段口号；公开代码里代码修复/GUI 是完整回路，实验室规划/反应优化是冻结推理，免疫科学未发布；我们上一版只借了三个点，漏了执行契约与交叉/条件确认两个面，因此新增 E1–E8、C1–C7、A1–A6，并把 EV0/EV2/EV4 的校准、pair incumbent、freeze-before-test、2×2 与 conditional confirmation 写实；`13-` 把前十二份文档中的创新主张、开源对照与需求验收合并成一次评审：主贡献收敛为 RWJT/证据闭合的“任务 + 测量”，claim 契约与硬门降为支撑，自进化四问/租约/过程协议降为待验证扩展，9 阶段与可调工作流归入工程（N0）；并给出 C2→C3→C1/C4→E7/E8 的最小验证顺序、需求对齐、kill criteria 与不可宣称清单；`14-` 是对产品与 demo 的第三次反思：追补 2026 年 ScientistOne/CoE、Anti-Autoresearch、EditPropBench 等新证据，承认"写作时证据绑定"正在商品化，把差异化从"证据链写作器"转到"证据运营工作台"——定义 RWMT（复现—写作维护任务），补齐稿件槽位、运行胶囊、变更集、闭包报告、签署者与成本账本六个缺失对象，以及导入体检、变更修复、语义支持、信念修订、反馈质量、多样性六个回路；给出 Demo 2.0 的体检→变更→签署三幕、12 周最小落地、C2/C3 的先后顺序与增补版不可宣称清单；`15-` 是对 `14-` 的调研补充与实现记录：补入 SoL-Pi、TruthInsightBench、Scientific Agent Skills、BenchShield、Agent Traces、NeuroTaint、OpenScience、OpenAI4S 等 2026 年 9–10 月工作，提出 Evidence Debt 与双轴审计两个待验证候选点，并记录 `#workbench` 的体检→检索→复现→变更→签署实现；两者冲突时以 `14-` 的 RWMT 产品主线为准；`16-` 调研 Scientific Agent Skills、Academic Research Skills、AI-Research-SKILLs、ARIS、AutoResearchClaw 等高 star 科研 skill：它们强在程序性知识目录、渐进加载、版本/测试与宿主分发，但多停在“技能目录 + 固定 recipe”；本文据此把架构收窄为**能力图 + 任务编译 + 技能运行时 + 证据权限**，并在 demo 增加“流程/技能”两个视图：配方可切换、可选阶段可跳过、证据权限随阶段关闭，技能加载为 pilot、运行产出 artifact、撤销后依赖产物进入复核；`17-` 把上层架构映射为 **BFF / Workflow / Knowledge / Execution / Skills / Evidence / Manuscript / Impact / Closure / Audit** 十个 bounded context：按证据对象而不是阶段/Agent/skill 拆服务，给出事件契约、Saga/outbox、四条硬不变量与 Phase 0–3 落地路径（毕设先模块化单体 + Execution/Skills worker，不一开始上十个容器）；v0.2 补内部模块设计：区分**服务/模块/插件**三种粒度，服务内按 API/Event→Application→Domain→Ports→Adapters 六边形分层，抽出 `RetrieverPort` / `JudgePort` / `WriterPort` / `ExporterPort` / `SkillRuntimePort` 五个可替换端口，给出插件 manifest 与 register→validate→dry-run→pilot→active→revoked 生命周期，并把毕设 MVP 收敛为 `web-bff` / `core` / `worker` 三个 deployable；`18-` 把部署与多智能体 skill 反思落成可公开访问的静态站点：Pages 只承载展示、真实公共检索与案例回放，Actions 做定时预计算，LLM/沙箱/密钥留在本地或边缘运行时；多智能体采用 1 个编排者 + 4 类职责角色 + 人工签核，交接用 typed handoff，skill 是过程包而非 Agent；`site/` 已实现并用 Playwright 验证 360–1440 无横向溢出；前端版式参考 `yangxc0414.github.io/agent-memory-push` 的宋体标题、等宽标签、淡蓝网格与细线排版，新增 13 项功能地图（输入/产物/状态），并新增单屏应用壳：左侧工作区导航 + 右侧活动视图；默认进入“接入项目”，可扫描本地文件夹、读取公开仓库元数据或加载示例，再进入 Auto Research；研究运行（9 阶段动画 + 对象流 + 指令级 COMMAND TRACE）、证据工作台（7 视图）、自进化（EV1–EV4 + 过程反馈）在同一 iframe 中切换，页面本身在桌面端不滚动；顶部“演示模式”可隐藏侧栏并放大运行台；前端 Demo 已部署到 `https://yangxc0414.github.io/research-agent/`（前端镜像仓库），主项目仓库仍未推送；`19-` 对照本地 RSI 任务出题规范（含 host 侧 supervisor 代码）反思我们的自进化：准入语法已足够细，但还缺固定实例、租约控制器、评测可见性边界与候选步账，故只有“准入状态与失效后果”的 SIM 演示，不能声称“越跑越强”；给出 E7/E8 的配对实验重写与 P0/P1 动作；`20-` 把开源框架按“浙大 SciToolAgent / 西湖 DeepScientist / Sakana / 港大 / 清华”拆开，结合仓库语言构成与 package.json 梳理引擎、UI、沙箱、skills 与评测形态，并明确 DeepScientist/CycleResearcher 属于西湖而非浙大、CAD&CG 的 learning_research 是方法论而非框架；`21-` 把这些证据落成可运行实现设计：React/TS/Vite + FastAPI/Pydantic + Postgres/Redis/对象存储 + Docker 沙箱 + DeepSeek（OpenAI 兼容）ModelGateway + SSE，定义 S0–S16 canonical 与 P0–P8 UI 映射、四条硬不变量、REST/SSE 契约、Skill manifest/下载/沙箱/dry-run/租约/撤销、自进化的固定实例/隐藏评测/step 账本，以及从真实任务到 Markdown/LaTeX/DOCX 论文草稿的证据闭合流水线；`22-` 把“工程架构”写成可验证的系统贡献：模块化单体/六边形/七个核心端口、claim/export/run/lease 四条不变量的代码强制、新增检索源/模型/Skill/体裁的扩展任务与绕过测试，并明确“用了分层/微服务”本身不是创新，创新是让证据闭合不可绕过且扩展面有界；`23-` 把现有开源自改进拆成四层（单轮迭代/持久工作区/模型策略学习/准入元评测），对照 RSI-Anything 的 retained pair、AutoResearchClaw 的 A-Evolve、ARIS 的独立 review loop、AutoResearch 的可恢复状态机、DeepScientist 的本地工作区与 skills、CycleResearcher 的模型级 RL，给出我们的 Lease-Gated Runtime：固定实例、public/hidden、step 账本、EV1–EV4、租约/撤销与人工准入，明确不训练模型、不自动改 claim；`24-` 把代码底座与 AstraDraw/工作台集成写成工程反思：SPEC 驱动最小修改、artifact/gate 中介、SVG provenance、论文/基金槽位，以及 H1–H4 待验证假设；不把 fixture 结果写成效果结论。`25-` 把“自己做 research / 自己追踪 RSI”拆成研究执行、改进、元 RSI 三层，明确当前只有受治理控制面（StepLedger/Lease/MetaTracker），没有真实 evaluator 或能力增益。`26-` 调研免训练 RSI 的关键论文（RRSI/DGM/SICA/SIFT/GEPA/ACE/MASS/ReasoningBank），确定我们的路线是“冻结模型 + 可改科研 harness + fixed public/hidden/OOD/regression + archive/regularized selection + 人签租约”，并明确尚未接真实 evaluator。`27-` 把 00–26 的创新主张收敛成“主张→机制→仓库落地点→证据→缺口”的总账，机器可读镜像 `research_agent/web/data/innovations.json` 由 `scripts/verify-innovation-claims.py` 逐条校验（28/28 通过），工作台“创新逻辑”视图只读展示；它明确主贡献仍是 RWJT/证据闭合与测量，自进化是待验证扩展。`30-` 用 arXiv API 快照筛选 100 篇自进化/RSI 文献（2022–2026），按基础机制、自改与进化、科研自动化、记忆/技能/上下文、RSI 治理/评测五簇建立可核验目录，并对 16 篇做机制—证据—边界深读：核心结论是自评不可信、约 22% 的 RSI 研究审计了 ≥2 次完整重跑、没有 universal artifact，我们的仓库应定位为“受治理 harness 改进”而非 RSI。`28-` 做仓库全量技术审计：实际跑通 fixture/CC-BY/ChemLab→claim→protocol→bibliography→paper slots→closure 11/11→sign；逐项列出 S5 split 非真 held-out、hidden 未 sealed、只消费两个 target、patch 只查 target 子串、closure 只做结构检查等 P0/P1 缺口；记录本轮 run scope 修复与工作台/Live 的 arm/scope 语义改造。`29-` 把模型接入落成受控 Model Gateway：OpenAI / Anthropic / Azure / OpenAI-compatible 四类端点；密钥只走环境变量或 runtime session 内存，不落仓库、不回传浏览器；OpenAI 用 `reasoning_effort`、Anthropic 用 `thinking.budget_tokens`，兼容端点用 `extra_body`；提供 Provider/Profile/Binding 三层配置、`/api/models*` 只读状态/探测/调用审计，以及 `site/models/` 模型接入页；当前只有 `rsi propose-model --profile` 是 WIRED，其他模块明确标 CONFIG ONLY，不偷偷改变行为。`31-` 把产品从“演示”推进到“可用的静态单页任务客户端”：`site/agent/` 三模式（调研/实验/全自动）、左侧“新的任务/搜索/工作区/最近任务”、新建任务弹窗、RUN/EVIDENCE/EVOLUTION 上下文、全自动在 claim 人工门暂停、候选 EV1–EV4/lease/回滚、RUN 阶段可展开、左下角“设置与工具”（版本/自动展开/自动滚动/减少动效/模型配置/插件/导出/重置）、localStorage 持久化；所有数据标 SIM，不接 API。`32-` 把模型设置拆成“模型能力/平台策略”两层：context_window/max_output_tokens/thinking_supported 来自接入配置或模型文档，前端只选已声明档位；提供 Codex 式离散思考滑块、最大上下文/回复长度、上下文压缩（off/auto/aggressive）、触发阈值、保留轮数与摘要 tokens；模型页 Profile 增加相应字段，静态版只更新本地状态与预览。`33-` 把“运行中插话”做成受治理的 Guidance 对象：自动运行中输入指导→排队→下一检查点应用；暂停/继续/单步/签核是显式命令；指导只改执行策略，不改 claim/EA/gate；RUN 上下文可见 `GUIDE-id/status/scope`，未来映射到 `POST /api/runs/{id}/guidance` + SSE。`34-` 把 MCP server 作为受控插件接入：GitHub MCP 使用官方远程 `https://api.githubcopilot.com/mcp/`（Streamable HTTP/OAuth/只读优先），前端支持插件面板、按对话启用、工具调用逐次审批与 `UNTRUSTED` 结果；本轮仍是静态登记/模拟，真实 MCP transport 留给 runtime adapter。`35-` 把工作台从单文件脚本迁到可部署的 Vite/React/TS 工程：domain/store/adapter 分层、自动运行与 claim 门的纯 reducer、static adapter、Docker/Nginx 与 Pages 构建；它解决的是可维护与可部署，不改变“静态演示、不调用模型、不产生真实 claim”的边界。`36-` 对整个 S1–S16 + RSI 做真实度审计，记录首次落盘的真实 ChemLab 签署链、`lineage build/verify/impact` 与数据集变更传播（14 个下游节点 stale、export blocked），并明确 S1→Claim、预注册、hidden/sealed、语义支持等尚未完成的边界；招牌主张从“自动科研”收敛为“闭合后维护”。`37-` 用桌面/移动截图审计前端每个区域的交互状态，修复新建实验任务虚增阶段、自动运行中切模式/切任务/新建任务悬挂、命令面板越门与重置动作、冻结/运行阶段计数不同步等 59 类逻辑问题，并把剩余风险（focus trap、URL 路由、真实 runtime）写明；`37-` 还记录 S1 六面向覆盖审计与 S2 假设收敛卡（10 个内置 Skills、`LiteratureBrief`/`IdeaBrief` 的缺口不会静默通过）。`oss/` 是开源代码底本，回答"别人的机制具体长什么样"。产品首发中文核刊与项目申报书，但能力层覆盖全科研流程，不绑定场景。
 
 **三条贯穿全链的设计约束**：一是**产物契约**——每阶段产物共用同一信封（`artifact_id / type / version / status / inputs / produced_by / verified_by / content_hash`），无上游 ID 不得产出，冻结产物只能出新版本，失效沿下游传播（`04-` §2.14）；二是**三权分离**——提议、执行、判定由不同角色在不同上下文中完成，探索性运行不得写入证据图谱（`04-` §2.10、`02-` FR-4）；三是**只认重跑**——结果 claim 必须来自 `scored` verdict 与 `EA(source=rerun)`，没有 `EA` 就没有稿件数字，未解析槽位阻止导出（`04-` §2.14.1、`07-` §5/§10）。四是**准入即租约**——技能、工作流与策略不是"写入即永久"，而是带版本、谱系、适用范围、依赖快照与复评周期的租约；`active` 才能用于确证运行，`probation` 只进 shadow，`revoked` 沿证据图传播并阻断导出（`11-` §3.2）。
 
@@ -298,7 +330,7 @@ python -m research_agent.cli rsi gen propose --label "..." --patch fix.patch  # 
 
 ## 开源代码快照
 
-`oss/` 下是 11 个完整参考项目的本地快照（AutoResearchClaw、autoresearch、ARIS、Auto-Empirical-Research-Skills、SoL-Pi、EvoMap/AutoResearch、Automated-AI-Web-Researcher-Ollama、awesome-autoresearch、AutoSci、RSI-Anything、OpenRSI-Index），保留 commit、许可证与入口说明；另有 3 个 2026-10-23 增补的**策展技能快照**（Scientific Agent Skills / Academic Research Skills / AI-Research-SKILLs），只保留 README、LICENSE 与代表性 `SKILL.md`（19 源文件 / 579.4 KB），用于对照技能组织与加载方式。它是**对照用的代码底本，不是产品依赖**。PaperBenchX 无本地代码，仅作外部项目口径参照。索引与能力矩阵见 [`oss/README.md`](oss-skills.md)。
+`oss/` 下是 11 个完整参考项目的本地快照（AutoResearchClaw、autoresearch、ARIS、Auto-Empirical-Research-Skills、SoL-Pi、EvoMap/AutoResearch、Automated-AI-Web-Researcher-Ollama、awesome-autoresearch、AutoSci、RSI-Anything、OpenRSI-Index），保留 commit、许可证与入口说明；另有 3 个 2026-10-23 增补的**策展技能快照**（Scientific Agent Skills / Academic Research Skills / AI-Research-SKILLs），只保留 README、LICENSE 与代表性 `SKILL.md`（19 源文件 / 579.4 KB），用于对照技能组织与加载方式。它是**对照用的代码底本，不是产品依赖**。PaperBenchX 无本地代码，仅作外部项目口径参照。索引与能力矩阵见 [`oss/README.md`](oss/README.md)。
 
 ---
 

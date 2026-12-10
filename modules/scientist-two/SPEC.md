@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.2.0
+version: 0.3.0
 status: pilot
 owner: research-agent
 inputs:
@@ -83,6 +83,20 @@ invariants:
 - Result Comparison Agent；
 - Integrity Audit Agents。
 
+### 模型角色路由
+
+默认所有角色使用 `--model-profile`。CLI 可通过重复参数 `--role-profile ROLE=PROFILE` 或配置中的 `role_profiles` 为单个角色覆盖模型，例如：
+
+```bash
+--model-profile gemini-flash \
+--role-profile coding=claude-code \
+--role-profile ablation=claude-code \
+--role-profile rebuttal=claude-code \
+--role-profile writing=claude-code
+```
+
+角色路由只改变模型供给，不改变阶段契约、执行授权或证据边界。
+
 ### 阶段
 
 1. **Limitation Extraction**：从问题与代码库提取可行动限制，Verifier 检查是否足以指导改进。
@@ -124,7 +138,7 @@ invariants:
 初始版本提供：
 
 - 模块化 orchestrator 与持久化状态；
-- 模型角色路由；
+- 模型角色路由与 `--role-profile ROLE=PROFILE` 覆盖；
 - 本地仓库快照、代码写入和命令执行；
 - Baseline Coder 失败修复；
 - Subset/Full-Set Critic 与 Engineer 有界精炼；
@@ -154,6 +168,8 @@ invariants:
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.3.0 · status=pilot · 支持默认模型 Profile 与逐角色 `--role-profile ROLE=PROFILE` 覆盖，复现论文中通用模型与 Coding/Ablation/Rebuttal/Enhancer 模型分工。
 
 - 2026-12-10 · v0.2.0 · status=pilot · 补齐 Baseline Coder、Subset/Full-Set Engineer、Idea Refiner、Meta Critic 与三类 Integrity Agent；实现消融和 meta-review 的重新实验闭环；增加受保护评估文件与 JSON 修复。
 

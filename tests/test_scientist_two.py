@@ -134,6 +134,17 @@ class ScientistTwoTest(unittest.TestCase):
         self.assertEqual(result["writes"], 1)
         self.assertEqual(model.coding_calls, 2)
 
+    def test_role_specific_model_profiles_are_used(self):
+        class MarkerModel:
+            def __init__(self, marker):
+                self.marker = marker
+            def complete(self, messages, json_mode=True):
+                return json.dumps({"marker": self.marker})
+        orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config,
+            model=MarkerModel("default"), models={"coding": MarkerModel("coding")})
+        self.assertEqual(orchestrator._call("coding", "coding-agent.md", {})["marker"], "coding")
+        self.assertEqual(orchestrator._call("writing", "initial-drafter.md", {})["marker"], "default")
+
     def test_execution_requires_explicit_authorization(self):
         set_execution_authorized(False)
         orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel())
