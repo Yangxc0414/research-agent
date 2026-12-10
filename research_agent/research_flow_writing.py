@@ -1055,8 +1055,11 @@ def _layout(layout, references, plan, component_count, *, policy=None):
     other_max = sum(budgets[key]["max"] for key in SECTIONS if key not in primary)
     if primary and major_min <= other_max:
         raise ValueError("primary sections must occupy the majority of the body")
+    check_prose_numbers = layout.get("check_prose_numbers", defaults.get("check_prose_numbers", False))
+    if type(check_prose_numbers) is not bool:
+        raise ValueError("check_prose_numbers must be boolean")
     return {"language": language, "target_pages": pages, "section_budgets": budgets,
-            "profile_id": profile_id or "default",
+            "profile_id": profile_id or "default", "check_prose_numbers": check_prose_numbers,
             "profile_note": profile.get("note", ""), "section_weights": dict(weights),
             "delivery_preferences": copy.deepcopy(profile.get("delivery_preferences", {})),
             "budget_policy": {"unit": "han_characters_plus_latin_words" if language == "zh" else "words",
@@ -1324,7 +1327,14 @@ def _registered_design_numbers(plan):
     return allowed
 
 
-def _check_prose(text, section, references, plan, contexts, field, code_excerpts=None, *, artifact_refs=()):
+def _check_prose(text, section, references, plan, contexts, field, code_excerpts=None, *, artifact_refs=(),
+                 check_numbers=True, warning_sink=None):
+    def number_problem(message):
+        if check_numbers:
+            raise _ProseNumberError(message)
+        if warning_sink is not None and message not in warning_sink:
+            warning_sink.append(message)
+
     if "{{" in text or "}}" in text or re.search(r"\b(?:TODO|TBD|PLACEHOLDER)\b", text, re.I):
         raise ValueError("unknown or model-authored placeholder")
     if re.search(r"<[^>]+>|```|^\s*#|^\s*\||https?://|\]\(", text, re.M):
@@ -1365,10 +1375,16 @@ def _check_prose(text, section, references, plan, contexts, field, code_excerpts
         cited_numbers = set()
         for ref in citation_ids:
             cited_numbers.update(source_numbers.get(ref, set()))
-        design_context = re.search(r"\b(?:threshold|target|maximum|minimum|criterion|budget)\b|阈值|目标|上限|下限|判据|预算", sentence, re.I)
+        design_context = re.search(r"\b(?:thresholds?|targets?|maximums?|minimums?|criteri(?:on|a)|guardrails?|budgets?)\b|阈值|目标|上限|下限|判据|预算", sentence, re.I)
         explicit_measurement = re.search(r"\b(?:measured|observed|measurement|observation|accuracy|score|gain|metric|obtained|loss|error|outcome|failure|performance|estimate|resultant|output|response|prediction|reading|finding|assay|calculated|computed|empirical|recorded)\b|result(?!\s+vector\s+uses)\b|测得|观测|误差|达到", sentence, re.I)
         soft_measurement = re.search(r"\b(?:value|rate)\b|数值|比率", sentence, re.I)
-        suppress_design_numbers = bool(explicit_measurement or (soft_measurement and not design_context))
+        hypothetical_design = bool(
+            design_context
+            and re.search(r"\b(?:would|could)\s+(?:pass|fail)\b", sentence, re.I)
+            and not re.search(r"\b(?:measured|observed|obtained|recorded|empirical|is|are|was|were|achieved|reached)\b|测得|观测", sentence, re.I)
+        )
+        suppress_design_numbers = bool((explicit_measurement and not hypothetical_design)
+                                       or (soft_measurement and not design_context))
         if design_context and not suppress_design_numbers:
             math_constants.update({"0", "1"})
         if suppress_design_numbers:
@@ -1389,7 +1405,7 @@ def _check_prose(text, section, references, plan, contexts, field, code_excerpts
             hint = ("; sentence: " + sentence_hint) if sentence_hint else ""
             if source_hints:
                 hint += "; available sources: " + "; ".join(source_hints)
-            raise _ProseNumberError(
+            number_problem(
                 "unregistered prose number in %s.%s (%s); measured results belong in program slots%s"
                 % (section, field, values, hint)
             )
@@ -1400,24 +1416,28 @@ def _check_prose(text, section, references, plan, contexts, field, code_excerpts
                     sentence, re.I,
                 )
                 if measurement:
-                    raise _ProseNumberError(
+                    number_problem(
                         "prewritten metric result in %s.%s (%s = %s) belongs in a result slot"
                         % (section, field, metric["id"], measurement.group(1)[:32])
                     )
 
 
-def _section_content(reply, section, references, plan, contexts, code_excerpts=None, *, artifact_refs=()):
+def _section_content(reply, section, references, plan, contexts, code_excerpts=None, *, artifact_refs=(),
+                     check_numbers=True, warning_sink=None):
     title = _text(reply.get("title"), "section title", 150)
     text = _text(reply.get("text"), "section text", 250000)
-    _check_prose(title, section, references, plan, contexts, "title", code_excerpts)
-    _check_prose(text, section, references, plan, contexts, "text", code_excerpts, artifact_refs=artifact_refs)
+    number_options = {"check_numbers": check_numbers, "warning_sink": warning_sink}
+    _check_prose(title, section, references, plan, contexts, "title", code_excerpts, **number_options)
+    _check_prose(text, section, references, plan, contexts, "text", code_excerpts, artifact_refs=artifact_refs,
+                 **number_options)
     contributions, comparisons = [], []
     if section == "introduction":
         entries = reply.get("contributions")
         if isinstance(entries, list):
             contributions = [_text(item, "contribution", 400) for item in entries if isinstance(item, str) and item.strip()]
             for index, item in enumerate(contributions, 1):
-                _check_prose(item, section, references, plan, contexts, "contributions[%d]" % index, code_excerpts)
+                _check_prose(item, section, references, plan, contexts, "contributions[%d]" % index, code_excerpts,
+                             **number_options)
     if section == "related_work":
         rows = reply.get("comparisons", [])
         if not isinstance(rows, list):
@@ -1432,7 +1452,7 @@ def _section_content(reply, section, references, plan, contexts, code_excerpts=N
             comparison = {key: _text(row.get(key), key, 300) for key in ("approach", "gap")}
             for key, value in comparison.items():
                 _check_prose("[%s] %s" % (ref, value), section, references, plan, contexts,
-                             "comparisons[%d].%s" % (index, key), code_excerpts)
+                             "comparisons[%d].%s" % (index, key), code_excerpts, **number_options)
             comparisons.append(dict(comparison, reference_id=ref))
     return title, text, contributions, comparisons
 
@@ -1679,6 +1699,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
         review_model = _CallMeter(review_model, agent_calls)
     outline_prompt = ""
     outline, code_excerpts, writing_warnings = {}, [], []
+    number_options = {"check_numbers": layout["check_prose_numbers"], "warning_sink": writing_warnings}
     storyline, artifact_plan = "", []
     slots = _slots(experiment_plan)
     rq_details = {question["id"]: {"question": question["question"], "kind": question["kind"],
@@ -1804,7 +1825,8 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                                         if isinstance(row, dict) and row.get("reference_id") in known_refs]
             title, text, section_contributions, section_comparisons = _section_content(
                 reply, section, references, experiment_plan, contexts,
-                code_excerpts if section in ("method", "experiments", "discussion") else [], artifact_refs=artifact_refs)
+                code_excerpts if section in ("method", "experiments", "discussion") else [], artifact_refs=artifact_refs,
+                **number_options)
             preferences = layout.get("delivery_preferences", {})
             if section == "introduction" and preferences.get("introduction_contributions") and not section_contributions:
                 raise ValueError("reused introduction does not meet the eight-page contribution preference")
@@ -1863,7 +1885,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                 title, text, section_contributions, section_comparisons = _section_content(
                     reply, section, references, experiment_plan, contexts,
                     code_excerpts if section in ("method", "experiments", "discussion") else [],
-                    artifact_refs=artifact_refs,
+                    artifact_refs=artifact_refs, **number_options,
                 )
             except ValueError as exc:
                 if attempt:
@@ -1913,7 +1935,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                             trimmed_title, trimmed_text, trimmed_contributions, trimmed_comparisons = _section_content(
                                 trimmed_reply, section, references, experiment_plan, contexts,
                                 code_excerpts if section in ("method", "experiments", "discussion") else [],
-                                artifact_refs=artifact_refs)
+                                artifact_refs=artifact_refs, **number_options)
                             trimmed_count = _word_count(trimmed_text, layout["language"])
                             if section == "introduction":
                                 trimmed_count += sum(_word_count(item, layout["language"]) for item in trimmed_contributions)
@@ -1996,7 +2018,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                     title, text, section_contributions, section_comparisons = _section_content(
                         candidate, section_id, references, experiment_plan, contexts,
                         code_excerpts if section_id in ("method", "experiments", "discussion") else [],
-                        artifact_refs=artifact_refs)
+                        artifact_refs=artifact_refs, **number_options)
                     count = _word_count(text, layout["language"])
                     if section_id == "introduction":
                         count += sum(_word_count(item, layout["language"]) for item in section_contributions)
@@ -2144,7 +2166,11 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                         "introduction_contributions": bool(contributions) if layout.get("delivery_preferences", {}).get("introduction_contributions") else True,
                         "related_work_comparison_table": bool(comparisons) if layout.get("delivery_preferences", {}).get("related_work_comparison_table") else True,
                         "registered_citations": True,
-                        "program_owned_slots": True, "no_prewritten_effects": True, "model_semantic_review": semantic},
+                        "program_owned_slots": True,
+                        "prose_number_check_enabled": layout["check_prose_numbers"],
+                        "no_prewritten_effects": not any(message.startswith(("unregistered prose number", "prewritten metric result"))
+                                                        for message in writing_warnings),
+                        "model_semantic_review": semantic},
                         "budget_deviations": budget_deviations, "readiness_blockers": readiness_blockers,
                         "not_evaluated_fields": not_evaluated,
                         "editorial_issues": editorial_issues,
@@ -2153,9 +2179,10 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                         "review_supply": review_supply,
                         "agent_calls": agent_calls,
                         "limitations": ["semantic review is model-assisted, not a proof of entailment", "page target is a content budget, not physical pagination"]
+                                       + ([] if layout["check_prose_numbers"] else ["prose number hard check is disabled; numeric warnings require human review"])
                                        + ([] if review_supply["independent"] else ["semantic review shares the writing model supply; it is not an independent review"])},
               "experiment_plan_sha256": plan_hash, "fixture_mode": bool(matrix["fixture_mode"]),
-              "submission_ready": False, "warnings": list(matrix["warnings"])}
+              "submission_ready": False, "warnings": list(matrix["warnings"]) + writing_warnings}
     if experiment_plan.get("code_sha256"):
         result["code_sha256"] = experiment_plan["code_sha256"]
     if table_builder is not None and previous_paper is None:

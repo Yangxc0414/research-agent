@@ -28,7 +28,7 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act 
     {matrix.data_readiness && <div className="rf-source">
       <strong>数据准备状态</strong>
       <p>{matrix.data_readiness.impact}</p>
-      <ul>{matrix.data_readiness.datasets.map((dataset) => <li key={dataset.dataset_id}>
+      <ul>{(matrix.data_readiness.datasets ?? []).map((dataset) => <li key={dataset.dataset_id}>
         {dataset.dataset_id} · {dataset.path} · {dataset.status} · 数据契约：{dataset.contract_status ?? "未声明"} · 字段/切分核对：{dataset.validation_status}
       </li>)}</ul>
     </div>}
@@ -169,7 +169,7 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
     {paper.writing_inputs?.method_facts.data_readiness && <div className="rf-source">
       <strong>数据准备状态</strong>
       <p>{paper.writing_inputs.method_facts.data_readiness.impact}</p>
-      <ul>{paper.writing_inputs.method_facts.data_readiness.datasets.map((dataset) => <li key={dataset.dataset_id}>
+      <ul>{(paper.writing_inputs.method_facts.data_readiness.datasets ?? []).map((dataset) => <li key={dataset.dataset_id}>
         {dataset.dataset_id} · {dataset.path} · {dataset.status} · 数据契约：{dataset.contract_status ?? "未声明"} · 字段/切分核对：{dataset.validation_status}
       </li>)}</ul>
     </div>}

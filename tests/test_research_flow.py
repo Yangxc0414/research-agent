@@ -773,6 +773,7 @@ for cell in plan['cells']:
         service = ResearchFlowService(self.project, source_root=self.root, gateway=ModelGateway(store, keys),
                                       executor=InlineExecutor())
         with mock.patch.dict("os.environ", {"DEEPSEEK_API_KEY": "", "ZHIPU_API_KEY": ""}):
+            self.assertEqual(service._model("literature", "M1").request_timeout, 600)
             self.assertEqual(service._model("literature", "M1").profile_id, "glm-flash")
             with self.assertRaisesRegex(ModelRequiredError, "尚未绑定"):
                 service._model("idea", "M2")

@@ -9,6 +9,7 @@ export interface ModelProviderEntry {
   apiFormat: ApiFormat;
   baseUrl: string;
   apiKeyEnv: string;
+  allowPrivateNetwork?: boolean;
   builtin?: boolean;
   sourceUrl?: string;
 }
@@ -31,7 +32,7 @@ const BUILTIN_PROVIDERS: ModelProviderEntry[] = [
   { id: "google", name: "Google Gemini", apiFormat: "openai_compatible", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", apiKeyEnv: "GEMINI_API_KEY", builtin: true },
   { id: "deepseek", name: "DeepSeek", apiFormat: "openai_compatible", baseUrl: "https://api.deepseek.com/v1", apiKeyEnv: "DEEPSEEK_API_KEY", builtin: true },
   { id: "alibaba", name: "阿里云百炼", apiFormat: "openai_compatible", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", apiKeyEnv: "DASHSCOPE_API_KEY", builtin: true },
-  { id: "local-openai", name: "本地 OpenAI 兼容网关", apiFormat: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", apiKeyEnv: "LOCAL_LLM_API_KEY", builtin: true }
+  { id: "local-openai", name: "本地 OpenAI 兼容网关", apiFormat: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", apiKeyEnv: "LOCAL_LLM_API_KEY", allowPrivateNetwork: true, builtin: true }
 ];
 
 function loadSaved(): { providers: ModelProviderEntry[]; customProfiles: ModelProfile[] } {

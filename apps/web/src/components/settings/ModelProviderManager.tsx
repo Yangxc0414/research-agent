@@ -34,7 +34,8 @@ function emptyDraft(): ProviderDraft {
     name: "新供应商",
     apiFormat: "openai_chat",
     baseUrl: "",
-    apiKeyEnv: "CUSTOM_MODEL_API_KEY"
+    apiKeyEnv: "CUSTOM_MODEL_API_KEY",
+    allowPrivateNetwork: false
   };
 }
 
@@ -44,7 +45,8 @@ function toDraft(provider: ModelProviderEntry): ProviderDraft {
     name: provider.name,
     apiFormat: provider.apiFormat,
     baseUrl: provider.baseUrl,
-    apiKeyEnv: provider.apiKeyEnv
+    apiKeyEnv: provider.apiKeyEnv,
+    allowPrivateNetwork: Boolean(provider.allowPrivateNetwork)
   };
 }
 
@@ -268,6 +270,16 @@ export function ModelProviderManager({ onRuntimeChanged }: { onRuntimeChanged: (
             <label className="field"><span>Base URL</span>
               <input value={draft.baseUrl} disabled={Boolean(selected?.builtin)} spellCheck={false} placeholder="https://api.example.com/v1" onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })} />
             </label>
+            <label className="field"><span>私网访问</span>
+              <span className="check-row">
+                <button type="button" disabled={Boolean(selected?.builtin)}
+                  className={`check-pill${draft.allowPrivateNetwork ? " is-on" : ""}`}
+                  onClick={() => setDraft({ ...draft, allowPrivateNetwork: !draft.allowPrivateNetwork })}>
+                  {draft.allowPrivateNetwork ? "✓ " : ""}信任私网 IP（允许 HTTP）
+                </button>
+              </span>
+            </label>
+            <p className="settings-note">仅在地址为私网 IP 字面量时生效；公网 IP 和域名仍强制 HTTPS，密钥只应在可信内网中通过 HTTP 传输。</p>
             <div className="two-fields">
               <label className="field"><span>API 格式</span>
                 <select value={draft.apiFormat} disabled={Boolean(selected?.builtin)} onChange={(event) => setDraft({ ...draft, apiFormat: event.target.value as ProviderDraft["apiFormat"] })}>

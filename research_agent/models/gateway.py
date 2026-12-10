@@ -243,13 +243,15 @@ class ModelGateway:
         provider_id: str,
         secret: str,
         receipt: Optional[Dict[str, Any]] = None,
+        timeout_override: Optional[int] = None,
     ) -> Dict[str, Any]:
         data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request_timeout = self.timeout if timeout_override is None else max(5, min(int(timeout_override), 600))
         last: Optional[ModelCallError] = None
         for attempt in range(self.max_retries + 1):
             request = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                with urllib.request.urlopen(request, timeout=request_timeout) as response:
                     raw_bytes = response.read()
                     raw = raw_bytes.decode("utf-8", errors="replace")
                 if receipt is not None:
@@ -284,8 +286,15 @@ class ModelGateway:
                     continue
                 raise error
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                reason = getattr(exc, "reason", None)
+                detail = type(exc).__name__
+                if reason is not None:
+                    detail += " (%s)" % type(reason).__name__
+                    reason_text = str(reason).strip()
+                    if reason_text:
+                        detail += ": " + reason_text[:200]
                 error = ModelCallError(
-                    "network error: " + redact_text(type(exc).__name__, secret),
+                    "network error: " + redact_text(detail, secret),
                     provider=provider_id,
                     retryable=True,
                 )
@@ -309,6 +318,7 @@ class ModelGateway:
         json_mode_override: Optional[bool] = None,
         host_module: str = "",
         host_purpose: str = "",
+        timeout_override: Optional[int] = None,
     ) -> ModelResponse:
         try:
             response = self._complete(
@@ -318,6 +328,7 @@ class ModelGateway:
                 json_mode_override,
                 host_module,
                 host_purpose,
+                timeout_override,
             )
         except Exception as exc:
             self._notify_call(profile_id, None, False, str(exc))
@@ -342,6 +353,7 @@ class ModelGateway:
         json_mode_override: Optional[bool] = None,
         host_module: str = "",
         host_purpose: str = "",
+        timeout_override: Optional[int] = None,
     ) -> ModelResponse:
         if not messages:
             raise ModelConfigError("messages must not be empty")
@@ -370,6 +382,7 @@ class ModelGateway:
             provider.provider_id,
             key,
             receipt=call_receipt,
+            timeout_override=timeout_override,
         )
         latency_ms = int((time.monotonic() - started) * 1000)
         if provider.kind == "anthropic":
@@ -499,9 +512,10 @@ class ModelGateway:
 class GatewayModelPort(ModelPort):
     """ModelPort adapter for FrozenModelProposer and other consumers."""
 
-    def __init__(self, gateway: ModelGateway, profile_id: str):
+    def __init__(self, gateway: ModelGateway, profile_id: str, request_timeout: Optional[int] = None):
         self.gateway = gateway
         self.profile_id = profile_id
+        self.request_timeout = request_timeout
         profile = gateway.store.profile(profile_id)
         self.model_id = "%s:%s" % (profile.provider_id, profile.model)
         self.provider_id = str(profile.provider_id)
@@ -510,5 +524,6 @@ class GatewayModelPort(ModelPort):
 
     def complete(self, messages: List[Dict[str, Any]], json_mode: bool = True) -> str:
         return self.gateway.complete(
-            self.profile_id, messages, json_mode_override=bool(json_mode)
+            self.profile_id, messages, json_mode_override=bool(json_mode),
+            timeout_override=self.request_timeout,
         ).text

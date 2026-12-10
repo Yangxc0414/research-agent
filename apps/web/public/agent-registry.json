@@ -1,7 +1,7 @@
 {
   "schema_version": "workspace-0.1",
   "source": "modules/*/SPEC.md",
-  "generated_at": "2026-12-08T11:53:46+00:00",
+  "generated_at": "2026-12-10T11:07:54+00:00",
   "count": 42,
   "agents": [
     {
@@ -849,7 +849,7 @@
       "id": "integration",
       "name": "通用 MCP 与项目目录",
       "stage": "META",
-      "version": "0.81.0",
+      "version": "0.80.0",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [
@@ -1613,7 +1613,7 @@
       "id": "research-flow",
       "name": "六阶段科研主流程",
       "stage": "M1-M6",
-      "version": "0.37.0",
+      "version": "0.41.0",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [

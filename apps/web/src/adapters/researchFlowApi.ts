@@ -78,7 +78,7 @@ export interface ExecutionPlan {
 export interface DataReadiness {
   ready: boolean; files_present: boolean; validation_status: string; missing_dataset_ids: string[];
   impact: string; experiment_executed: boolean;
-  datasets: Array<{ dataset_id: string; path: string; present: boolean; status: string; contract_status?: string;
+  datasets?: Array<{ dataset_id: string; path: string; present: boolean; status: string; contract_status?: string;
     validation_status: string; sha256: string; bytes: number }>;
 }
 export interface RQDimension {

@@ -170,6 +170,7 @@ export async function syncProviderToRuntime(
     label: provider.name,
     base_url: provider.baseUrl,
     api_key_env: provider.apiKeyEnv,
+    allow_private_network: Boolean(provider.allowPrivateNetwork),
     models
   };
   await request("/api/models/providers", payload);

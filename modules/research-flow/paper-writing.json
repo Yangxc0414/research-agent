@@ -4,7 +4,7 @@
     "For conformal risk control, the loss must be non-increasing as conservatism increases; do not describe it as non-decreasing.",
     "In related work, the closest mechanisms are admission, calibration and evaluation; group detector or attack-evaluation papers briefly."
   ],
-  "default_layout": {"profile_id": "meeting_8p", "language": "zh", "target_pages": 8},
+  "default_layout": {"profile_id": "meeting_8p", "language": "zh", "target_pages": 8, "check_prose_numbers": false},
   "section_requirements": {
     "abstract": "Open with the wider task and recent progress. Sentence 3 specifies the unresolved challenge. Then propose the concrete design that addresses it. Reserve one representative measured result and its defensible practical implication for verified evidence.",
     "introduction": "Break the challenge into concrete parts and use an illustrative example. Explain how the approach responds and leave room for the main verified observation. Choose the smallest coherent contribution list and return it as contributions. Keep the combined prose and contribution list in budget.",

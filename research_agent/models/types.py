@@ -93,23 +93,31 @@ def validate_base_url(url: str, allow_private_network: bool = False) -> str:
     host = parsed.hostname.lower()
     if host in _METADATA_HOSTS:
         raise ModelConfigError("metadata endpoints are not allowed")
-    if parsed.scheme == "http" and not _is_loopback(host):
-        raise ModelConfigError(
-            "cleartext http is only allowed for localhost/127.0.0.1; use https "
-            "or explicitly run a local gateway"
-        )
-    if not allow_private_network and not _is_loopback(host):
+    address = None
+    if not _is_loopback(host):
         try:
             address = ipaddress.ip_address(host)
         except ValueError:
-            address = None
-        if address is not None and (
-            address.is_private or address.is_loopback or address.is_link_local
-            or address.is_reserved
-        ):
-            raise ModelConfigError(
-                "private-network base_url requires allow_private_network=true"
-            )
+            pass
+    private_target = bool(address is not None and (
+        address.is_private or address.is_loopback or address.is_link_local
+        or address.is_reserved
+    ))
+    if private_target and not allow_private_network:
+        raise ModelConfigError(
+            "private-network base_url requires allow_private_network=true"
+        )
+    cleartext_private = bool(address is not None and address.is_private and not (
+        address.is_loopback or address.is_link_local or address.is_reserved
+        or address.is_multicast or address.is_unspecified
+    ))
+    if parsed.scheme == "http" and not _is_loopback(host) and not (
+        allow_private_network and cleartext_private
+    ):
+        raise ModelConfigError(
+            "cleartext http is only allowed for localhost/127.0.0.1 or an explicitly "
+            "authorized private IP; use https for public endpoints"
+        )
     if parsed.username or parsed.password:
         raise ModelConfigError("base_url must not contain credentials")
     return value

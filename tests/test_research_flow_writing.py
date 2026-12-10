@@ -183,12 +183,14 @@ def matrix():
     return generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel())
 
 
-def artifacts(model=None, layout=None):
+def artifacts(model=None, layout=None, check_numbers=True):
     rq = matrix()
     plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
+    layout = dict(layout or {"language": "en", "target_pages": 6})
+    if check_numbers is not None:
+        layout["check_prose_numbers"] = check_numbers
     paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                         layout=layout or {"language": "en", "target_pages": 6},
-                                         model=model or FakePaperModel())
+                                         layout=layout, model=model or FakePaperModel())
     return rq, plan, paper
 
 
@@ -962,6 +964,27 @@ class ResearchFlowPaperTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sentence: The prior threshold was 0.8.*available sources: 0.8: REF-01"):
             _check_prose("The prior threshold was 0.8.", "method", paper["references"], plan, contexts, "text")
 
+    def test_prose_number_check_defaults_off_and_preserves_other_guards(self):
+        def edit(payload, reply):
+            if payload["section_id"] == "abstract":
+                reply["text"] += " We measured 27.5% accuracy."
+        model = FakePaperModel(edit)
+        _, _, paper = artifacts(model, check_numbers=None)
+        self.assertFalse(paper["layout"]["check_prose_numbers"])
+        self.assertFalse(paper["audit"]["checks"]["prose_number_check_enabled"])
+        self.assertFalse(paper["audit"]["checks"]["no_prewritten_effects"])
+        self.assertTrue(paper["audit"]["ok"])
+        self.assertIn("27.5% accuracy", paper["markdown"])
+        self.assertTrue(any("unregistered prose number" in warning and "27.5%" in warning
+                            for warning in paper["warnings"]))
+        with self.assertRaisesRegex(ValueError, "unregistered prose number"):
+            artifacts(FakePaperModel(edit), check_numbers=True)
+        bad_citation = FakePaperModel(lambda payload, reply: reply.update(text=reply["text"] + " [REF-99]"))
+        with self.assertRaisesRegex(ValueError, "illegal citation"):
+            artifacts(bad_citation, check_numbers=None)
+        with self.assertRaisesRegex(ValueError, "check_prose_numbers must be boolean"):
+            artifacts(layout={"language": "en", "target_pages": 6, "check_prose_numbers": "false"}, check_numbers=None)
+
     def test_background_numbers_outside_method_are_left_to_semantic_review(self):
         def edit(payload, reply):
             if payload["section_id"] == "introduction":
@@ -1014,7 +1037,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
         model = FakePaperModel(lambda p, r: r.update(text=r["text"] + " The prior threshold was 99.7."))
         with self.assertRaisesRegex(ValueError, "unregistered prose number"):
             generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                         layout={"language": "en", "target_pages": 6}, model=model)
+                                         layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=model)
 
     def test_explicit_source_code_threshold_remains_a_design_number(self):
         rq = matrix()
@@ -1026,7 +1049,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
             if payload["section_id"] == "method":
                 reply["text"] += " The threshold is 0.8."
         paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                             layout={"language": "en", "target_pages": 6},
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True},
                                              model=FakePaperModel(edit))
         self.assertIn("threshold is 0.8", paper["markdown"])
 
@@ -1040,7 +1063,24 @@ class ResearchFlowPaperTest(unittest.TestCase):
                 reply["text"] += " The measured accuracy was 0.8."
         with self.assertRaisesRegex(ValueError, "unregistered prose number"):
             generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                         layout={"language": "en", "target_pages": 6}, model=FakePaperModel(edit))
+                                         layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=FakePaperModel(edit))
+
+    def test_registered_guardrail_criteria_allow_hypothetical_rate(self):
+        rq = matrix()
+        plan = build_experiment_plan(rq, rq["default_selected_ids"], dict(
+            CONFIG, rq_designs=[dict(copy.deepcopy(DESIGNS[0]), rq_id="RQ1",
+                                     decision_criteria=["Support requires marginal_fpr <= 0.05."])]))
+        sentence = ("A marginal FPR at or below the 0.05 guardrail in the registered decision criteria would pass "
+                    "this rule while the affected stratum experiences a far higher block rate, and the evidence "
+                    "score—built from the same features that define the failing regime—gives no warning.")
+        _check_prose(sentence, "introduction", [], plan, {}, "text")
+        for observed in ("The measured marginal FPR would pass the 0.05 guardrail.",
+                         "The accuracy was 0.05 and would pass the guardrail."):
+            with self.subTest(observed=observed):
+                with self.assertRaisesRegex(ValueError, "unregistered prose number"):
+                    _check_prose(observed, "introduction", [], plan, {}, "text")
+        with self.assertRaisesRegex(ValueError, "unregistered prose number"):
+            _check_prose(sentence.replace("0.05", "0.06"), "method", [], plan, {}, "text")
 
     def test_decision_criteria_ignore_ids_and_parse_scientific_numbers(self):
         rq = matrix()
@@ -1052,7 +1092,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
             if payload["section_id"] == "method":
                 reply["text"] += " The thresholds are 1e-3 and .5."
         paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                             layout={"language": "en", "target_pages": 6}, model=FakePaperModel(edit))
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=FakePaperModel(edit))
         self.assertIn("thresholds are 1e-3 and .5", paper["markdown"])
 
     def test_decision_criteria_numbers_normalize_and_allow_design_context(self):
@@ -1064,7 +1104,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
             if payload["section_id"] == "method":
                 reply["text"] += " The threshold value is 0.5, the maximum rate is 0.5, the target value is 1, and the scientific threshold is 1e-3."
         paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                             layout={"language": "en", "target_pages": 6}, model=FakePaperModel(edit))
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=FakePaperModel(edit))
         self.assertIn("threshold value is 0.5", paper["markdown"])
         self.assertIn("scientific threshold is 1e-3", paper["markdown"])
 

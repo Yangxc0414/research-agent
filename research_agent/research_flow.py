@@ -551,7 +551,7 @@ class ResearchFlowService:
         from urllib.parse import urlsplit
 
         from .adapters.research_models import model_for_profile
-        from .models import GatewayStore, ModelGateway
+        from .models import GatewayModelPort, GatewayStore, ModelGateway
         from .models.store import default_store_path
 
         gateway = self.gateway or ModelGateway(GatewayStore(default_store_path()))
@@ -564,6 +564,9 @@ class ResearchFlowService:
             model, _ = model_for_profile(bound, module=module, purpose=purpose, gateway=gateway, strict=False)
             if model is None:
                 raise StageModelConfigError("阶段绑定的模型 %s 不可用，请检查模型档案和供应商密钥。" % bound)
+            if isinstance(model, GatewayModelPort):
+                # Research-stage JSON generation can take minutes; connectivity probes keep the gateway default.
+                model.request_timeout = 600
             return model
         profile_ids = dict.fromkeys(
             ["deepseek-flash-max", "deepseek"] + sorted(store.profiles)
@@ -579,6 +582,8 @@ class ResearchFlowService:
                 continue
             model, _ = model_for_profile(profile_id, module=module, purpose=purpose, gateway=gateway, strict=False)
             if model is not None:
+                if isinstance(model, GatewayModelPort):
+                    model.request_timeout = 600
                 return model
         raise StageModelConfigError("当前阶段尚未绑定模型，也没有可用的 DeepSeek 默认配置。请在阶段绑定中选择模型。")
 

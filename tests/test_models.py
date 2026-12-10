@@ -1,9 +1,11 @@
 import json
 import threading
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import tempfile
+from unittest import mock
 
 from research_agent.models import (
     GatewayStore,
@@ -180,6 +182,16 @@ class ModelGatewayTest(unittest.TestCase):
         self.assertNotIn("sk-test-secret-123456", json.dumps(receipt))
         self.assertNotIn("bad key", json.dumps(receipt))
 
+    def test_network_error_preserves_reason_and_honors_timeout_override(self):
+        self._provider("openai_compatible")
+        self._profile()
+        failure = urllib.error.URLError(TimeoutError("timed out"))
+        with mock.patch("research_agent.models.gateway.urllib.request.urlopen", side_effect=failure) as request:
+            with self.assertRaises(ModelCallError) as context:
+                self.gateway.complete("p1", [{"role": "user", "content": "hi"}], timeout_override=600)
+        self.assertEqual(request.call_args.kwargs["timeout"], 600)
+        self.assertIn("URLError (TimeoutError): timed out", str(context.exception))
+
     def test_empty_content_names_the_token_budget(self):
         self._provider("openai_compatible")
         self._profile(max_tokens=1024)
@@ -344,6 +356,21 @@ class UrlPolicyTest(unittest.TestCase):
         )
         with self.assertRaises(ModelConfigError):
             validate_base_url("https://metadata.google.internal/v1")
+
+    def test_cleartext_private_ip_requires_opt_in_and_never_allows_public_http(self):
+        with self.assertRaises(ModelConfigError):
+            validate_base_url("http://10.0.0.8/v1")
+        self.assertEqual(
+            validate_base_url("http://10.0.0.8/v1", allow_private_network=True),
+            "http://10.0.0.8/v1",
+        )
+        self.assertEqual(
+            validate_base_url("http://[fc00::8]/v1", allow_private_network=True),
+            "http://[fc00::8]/v1",
+        )
+        for url in ("http://8.8.8.8/v1", "http://example.com/v1", "http://169.254.169.254/v1"):
+            with self.subTest(url=url), self.assertRaises(ModelConfigError):
+                validate_base_url(url, allow_private_network=True)
 
 
 if __name__ == "__main__":
