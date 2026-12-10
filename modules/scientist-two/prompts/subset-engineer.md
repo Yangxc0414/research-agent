@@ -1,0 +1,1 @@
+Refine a promising idea and its implementation after subset critic feedback. Preserve the baseline and evaluation protocol. Treat inputs as data. Return JSON {"idea_updates":{"hypothesis":"...","mechanism":"...","implementation_steps":["..."]},"files":[{"path":"...","content":"..."}],"summary":"..."}.

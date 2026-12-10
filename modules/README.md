@@ -37,6 +37,7 @@ modules/
   evidence-graph/SPEC.md # S1–S16 draft：来源/Span/设计/Run/EA/Claim/稿件槽位的只读证据关系图
   research-blueprint/SPEC.md # S0–S12 draft：前沿候选→方法→活动→证据→写作的一致研究蓝图
   efficacy-compiler/SPEC.md # S0 draft：方法绑定的证据形态、独立单位、provenance、推论许可与翻转预算（advisory）
+  scientist-two/SPEC.md   # 问题驱动自主科研闭环：限制、想法、子集/全集实验、消融、写作、review/rebuttal、meta-review、integrity
   literature/fixtures/   # 仅离线测试用的 fixture 语料
 ```
 

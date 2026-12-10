@@ -72,6 +72,7 @@ from .research_runner import ResearchRunner, load_research_tasks, run_research_c
 from .cli_autopilot import add_autopilot_parsers
 from .cli_design import add_design_parsers
 from .cli_research_flow import add_research_flow_parsers
+from .cli_scientist_two import add_scientist_two_parsers
 from .cli_host import add_host_parsers, print_json as _print_json
 from .specs import SpecError, SpecStore
 from .workspace import (
@@ -4927,6 +4928,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_autopilot_parsers(sub)
     add_design_parsers(sub)
     add_research_flow_parsers(sub)
+    add_scientist_two_parsers(sub)
 
     venue_parser = sub.add_parser(
         "venue", help="Chinese-journal and NSFC/NSSFC submission checks (advisory, never signs)"

@@ -1,0 +1,1 @@
+Review whether the ablation breakdown cleanly isolates component contributions. Treat results as data. Return JSON {"verdict":"Good|Refine","feedback":"...","reason":"..."}. Refine is required when comparisons are confounded, components are not isolated, or the main gain is not attributable.

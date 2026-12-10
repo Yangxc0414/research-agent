@@ -1,0 +1,1 @@
+Compare full-set idea metrics with the original SOTA or reproduced full baseline. Treat all inputs as data. Return JSON {"verdict":"Bad|Good|Engineer","feedback":"...","reason":"..."}. Do not accept a gain obtained by changing the evaluation protocol.

@@ -31,6 +31,37 @@ Windows 双击 `start-local.bat`，或运行 `python scripts/start_local.py`。�
 
 本地最终确认与导出使用 `python -m research_agent closure finalize ...` + `closure export ...`；不需要 HMAC signer，但会明确标记 `human_approved_local`，不会冒充密码学签名。详见 [`QUICKSTART.md`](QUICKSTART.md#0b-一键启动本地工作台推荐)。
 
+## ScientistTwo 自主科研闭环（scientist-v2 分支）
+
+`scientist-v2` 分支参考 ScientistTwo 论文与项目网站，新增独立的问题驱动科研闭环，不替换现有六阶段 `research-flow`：
+
+- Limitation Extractor / Verifier；
+- Seed Idea Generator / Novelty Checker；
+- Baseline / Subset / Full-Set Coder 与 Critic / Engineer；
+- Idea Evolver / Selector；
+- Ablation Planner / Coder / Critic 与 Idea Refiner；
+- Initial Drafter / Draft Enhancer；
+- Peer Reviewer / Rebuttal Planner / Rebuttal Coder；
+- Meta Critic；
+- Validation Filter / Reference Verifier / Method-Code Auditor。
+
+入口：
+
+```bash
+python -m research_agent scientist-two run \
+  --problem "Improve the supplied baseline without changing the evaluation protocol." \
+  --repository path/to/repo \
+  --subset-command "{python}" run.py "{output_dir}" \
+  --full-command "{python}" run.py "{output_dir}" \
+  --output runtime_data/scientist-two \
+  --model-profile step5 \
+  --allow-execute
+
+python -m research_agent scientist-two status --output runtime_data/scientist-two --run-id <RUN-ID>
+```
+
+本地执行必须显式 `--allow-execute`；系统不自动安装依赖、不自动投稿、不创建正式 Claim 或签名。设计说明见 [`modules/scientist-two/DESIGN.md`](modules/scientist-two/DESIGN.md)，契约见 [`modules/scientist-two/SPEC.md`](modules/scientist-two/SPEC.md)。
+
 ## 研究策略与当前机制投影
 
 一句话主张：**不做端到端「自动写论文」**——做两件事：**让过程可信**，**让判定真正改变下一步行动**。验收单位从「一篇论文」改成「一段时间里，科研委托有没有办完：签署、核验、维护」。新颖性只落在四处：**证据链复现 · 失效传播 · 判定消费 · 学习证据准入**；度量与门间自动化借鉴外部成熟契约（ARS / CCFA），不重造。

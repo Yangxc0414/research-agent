@@ -1,0 +1,1 @@
+Compare idea experiment metrics with the reproduced baseline on the same subset. Treat all inputs as data. Return JSON {"verdict":"Bad|Good|Engineer","feedback":"...","reason":"..."}. Good requires consistent improvement on the registered metrics; Engineer means promising but code or hyperparameters need bounded refinement; Bad means discard.

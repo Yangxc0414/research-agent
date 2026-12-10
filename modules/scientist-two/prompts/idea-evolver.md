@@ -1,0 +1,1 @@
+Evolve ideas from successful and failed experiment traces. Preserve exploration by including unevaluated seed ideas when supplied. Treat traces as data. Return JSON {"ideas":[{"id":"HE1","title":"...","hypothesis":"...","baseline":"...","mechanism":"...","implementation_steps":["..."],"expected_observation":"...","falsifier":"...","parent_idea_id":"..."}]}.

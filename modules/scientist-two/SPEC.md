@@ -1,0 +1,160 @@
+---
+id: scientist-two
+name: ScientistTwo 自主科研闭环
+stage: M1-M6
+version: 0.2.0
+status: pilot
+owner: research-agent
+inputs:
+  - ScientificProblem
+  - RepositoryReference
+  - BenchmarkConfiguration
+  - ModelGatewayConfiguration
+  - ExplicitExecutionAuthorization
+outputs:
+  - ScientistTwoRun
+  - LimitationSet
+  - IdeaPool
+  - ExperimentTraces
+  - AblationReport
+  - Manuscript
+  - ReviewRebuttalReport
+  - MetaReviewReport
+  - IntegrityReport
+tools:
+  - scientist-two.run
+  - scientist-two.status
+gates: []
+invariants:
+  - 复现 ScientistTwo 的问题驱动闭环，不把已有六阶段 research-flow 改成单指标优化器
+  - 每个阶段都由候选生成、critic 判定和有界 refine 组成
+  - 子集筛选通过后才能进入全集实验
+  - 想法进化同时利用成功与失败 traces，并保留未评估种子想法
+  - 消融必须隔离组件贡献，精炼结果必须重新验证
+  - peer-review 必须能触发补充实验，而不是只改文字
+  - meta-review 可以回退到想法、消融和重新写稿
+  - 所有代码、结果、稿件和审阅产物哈希绑定并持久化
+  - 本地执行必须显式 --allow-execute，不自动安装依赖，不自动发布或签核
+  - fixture 只用于流程验证，不得冒充真实 SOTA 或科学结论
+---
+
+# ScientistTwo 自主科研闭环
+
+## Purpose
+
+在独立 `scientist-v2` 分支中参考 ScientistTwo 论文与项目网站，复现其问题驱动的自主科研智能体。目标输入是一个科学问题和可执行代码库，输出是论文、可复现代码、实验 traces、消融结果、同行评审/rebuttal 记录、meta-review 记录和完整性审计。
+
+## Contract
+
+### 运行状态
+
+一次运行保存在：
+
+```text
+<output>/<RUN-ID>/scientist-two-state.json
+```
+
+状态包含：
+
+- `schema_version/run_id/problem/repository_path`；
+- `status/current_stage`；
+- `config`；
+- `limitations/ideas/traces/best_idea`；
+- `ablation_report/manuscript/reviews/meta_reviews`；
+- `integrity`；
+- 每个阶段的 attempt、error 和 artifact 哈希。
+
+所有写操作使用原子 JSON。阶段失败保留具体错误，不用模板成功掩盖失败。
+
+### Agent 角色
+
+- Limitation Extractor / Verifier；
+- Novelty Checker；
+- Idea Generator / Evolver；
+- Baseline / Subset / Full-Set Coding Agent；
+- Subset / Full-Set Critic / Engineer；
+- Selector；
+- Ablation Planner / Coder / Critic；
+- Initial Drafter；
+- Peer Reviewer；
+- Rebuttal Planner / Coder；
+- Paper Enhancer；
+- Meta Reviewer；
+- Result Comparison Agent；
+- Integrity Audit Agents。
+
+### 阶段
+
+1. **Limitation Extraction**：从问题与代码库提取可行动限制，Verifier 检查是否足以指导改进。
+2. **Seed Idea Generation**：生成初始 idea，Novelty Checker 评分并按新颖性排序。
+3. **Subset Evaluation**：复现 baseline，实施 top-N idea，Critic 输出 Bad/Good/Engineer，Engineer 有界修正。
+4. **Full-Set Evaluation**：仅对 subset Good idea 扩展全集，Critic/Engineer 再次筛选。
+5. **Idea Evolution**：利用全部 traces 生成 evolved ideas，同时探索未评估 seed ideas，Selector 选择 best idea。
+6. **Ablation**：Planner 生成组件移除计划，Coder 执行，Critic 判断组件分解是否干净，必要时精炼并重新验证。
+7. **Drafting**：根据 best idea、主结果和消融结果生成完整会议格式稿件。
+8. **Peer Review / Rebuttal**：Reviewer 按 1–10 打分；低于阈值时 Planner 生成补充实验，Coder 执行，Enhancer 更新稿件。
+9. **Meta Review**：Accept 或 Refine；Refine 可回到想法、消融和重新写稿。
+10. **Integrity Audit**：score verification、spec compliance、reference verification、method-code alignment。
+
+### 默认预算
+
+复现论文附录配置：
+
+- limitation 最多 16 轮；
+- 每轮想法实验评估 2 个候选：1 个 seed + 1 个 evolved；
+- 想法实验最多 4 轮，累计 4 个成功 idea 后提前停止；
+- engineering 最多 2 轮；
+- ablation refinement 最多 1 次；
+- peer review 最多 2 轮，ScholarPeer 风格阈值 8；
+- review-based refinement 最多 1 次；
+- meta refinement 最多 2 轮。
+
+### 执行边界
+
+- 代码仓库复制到独立工作副本；
+- 命令使用 argv，不使用 shell；
+- 环境变量过滤，日志和回执持久化；
+- `--allow-execute` 是当次运行显式授权；
+- 路径检查和过滤环境不是 OS 沙箱；
+- 不自动安装依赖；
+- 不自动创建 Claim、EA、签名、正式发布或 submission_ready。
+
+## Current Implementation
+
+初始版本提供：
+
+- 模块化 orchestrator 与持久化状态；
+- 模型角色路由；
+- 本地仓库快照、代码写入和命令执行；
+- Baseline Coder 失败修复；
+- Subset/Full-Set Critic 与 Engineer 有界精炼；
+- 子集/全集实验协议；
+- 限制、idea、trace、消融、稿件、评审和 meta-review 数据结构；
+- Ablation Critic → Full-Set Engineer → Result Comparison → 重新消融闭环；
+- Meta-Review Critic → Idea Refiner → 重新实验/消融/写稿闭环；
+- Validation Filter、Reference Verifier、Method-Code Auditor 三类完整性审计；
+- 受保护评估文件，阻止 Coding Agent 修改评测协议；
+- JSON Prompt 契约与一次定向 JSON 修复；
+- CLI `scientist-two run/status`；
+- toy benchmark 与假模型端到端测试。
+
+## Boundaries
+
+- 不复现 ScientistTwo 的私有数据、模型 Prompt 或 107 个真实 benchmark；
+- 不声称复现论文中的 SOTA 或审稿分数；
+- 不把合成 fixture 结果当成真实科学发现；
+- 不替代正式科研签名、伦理审查或发表决定。
+
+## Minimal Change Workflow
+
+1. 先更新本规格；
+2. 实现 Agent 契约和状态转换；
+3. 增加 fake model / fake executor 测试；
+4. 运行 toy benchmark 端到端测试；
+5. 再接入真实模型和真实仓库。
+
+## Changelog
+
+- 2026-12-10 · v0.2.0 · status=pilot · 补齐 Baseline Coder、Subset/Full-Set Engineer、Idea Refiner、Meta Critic 与三类 Integrity Agent；实现消融和 meta-review 的重新实验闭环；增加受保护评估文件与 JSON 修复。
+
+- 2026-12-10 · v0.1.0 · status=draft · 建立 ScientistTwo 复现模块契约、Agent 角色、阶段预算、执行边界和 CLI 计划。

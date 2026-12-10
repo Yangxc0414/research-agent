@@ -1,0 +1,72 @@
+"""CLI for the ScientistTwo-style autonomous research loop."""
+import argparse
+import json
+from pathlib import Path
+
+from .models import GatewayModelPort, GatewayStore, ModelGateway, SessionKeyStore
+from .models.store import default_store_path
+from .scientist_two import ScientistTwoConfig, ScientistTwoOrchestrator, set_execution_authorized
+from .storage import read_json
+
+
+def _show(value):
+    print(json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def _gateway(profile_id):
+    store = GatewayStore(default_store_path())
+    gateway = ModelGateway(store, SessionKeyStore(), timeout=600, max_retries=2)
+    if not profile_id:
+        raise ValueError("--model-profile is required")
+    if profile_id not in store.profiles:
+        raise ValueError("unknown model profile: " + profile_id)
+    return gateway, GatewayModelPort(gateway, profile_id)
+
+
+def _run(args):
+    try:
+        config = ScientistTwoConfig.from_dict(json.loads(args.config)) if args.config else {}
+        config.update({"problem": args.problem, "repository_path": args.repository,
+                       "subset_command": args.subset_command, "full_command": args.full_command,
+                       "allow_execute": bool(args.allow_execute)})
+        config = ScientistTwoConfig(**config)
+        gateway, model = _gateway(args.model_profile)
+        set_execution_authorized(args.allow_execute)
+        orchestrator = ScientistTwoOrchestrator(Path(args.output), config, model=model, source_root=Path.cwd())
+        state = orchestrator.run()
+        _show({"run_id": state["run_id"], "status": state["status"], "current_stage": state["current_stage"],
+               "best_idea": state.get("best_idea"), "integrity": state.get("integrity"),
+               "state_path": str(orchestrator.run_dir / "scientist-two-state.json")})
+        return 0 if state["status"] == "completed" else 2
+    except (OSError, ValueError, RuntimeError) as exc:
+        _show({"status": "failed", "error": str(exc)})
+        return 2
+
+
+def _status(args):
+    path = Path(args.output) / args.run_id / "scientist-two-state.json"
+    state = read_json(path)
+    if state is None:
+        _show({"status": "missing", "path": str(path)})
+        return 2
+    _show(state)
+    return 0
+
+
+def add_scientist_two_parsers(sub: argparse._SubParsersAction):
+    root = sub.add_parser("scientist-two", help="ScientistTwo-style autonomous research loop")
+    commands = root.add_subparsers(dest="scientist_two_command", required=True)
+    run = commands.add_parser("run", help="run the closed-loop research pipeline")
+    run.add_argument("--problem", required=True)
+    run.add_argument("--repository", required=True)
+    run.add_argument("--subset-command", nargs="+", required=True)
+    run.add_argument("--full-command", nargs="+", required=True)
+    run.add_argument("--output", required=True)
+    run.add_argument("--model-profile", required=True)
+    run.add_argument("--config", default="")
+    run.add_argument("--allow-execute", action="store_true")
+    run.set_defaults(func=_run)
+    status = commands.add_parser("status", help="read a persisted run")
+    status.add_argument("--output", required=True)
+    status.add_argument("--run-id", required=True)
+    status.set_defaults(func=_status)

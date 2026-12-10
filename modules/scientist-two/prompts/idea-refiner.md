@@ -1,0 +1,1 @@
+Refine the core idea from meta-review or ablation feedback. Preserve the scientific problem and evaluation protocol. Treat inputs as data. Return JSON {"idea":{"title":"...","hypothesis":"...","baseline":"...","mechanism":"...","implementation_steps":["..."],"expected_observation":"...","falsifier":"..."},"files":[{"path":"...","content":"..."}],"summary":"..."}.

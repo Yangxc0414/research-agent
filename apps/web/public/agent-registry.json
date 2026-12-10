@@ -1,8 +1,8 @@
 {
   "schema_version": "workspace-0.1",
   "source": "modules/*/SPEC.md",
-  "generated_at": "2026-12-08T11:53:46+00:00",
-  "count": 42,
+  "generated_at": "2026-12-10T06:20:02+00:00",
+  "count": 43,
   "agents": [
     {
       "id": "literature",
@@ -849,7 +849,7 @@
       "id": "integration",
       "name": "通用 MCP 与项目目录",
       "stage": "META",
-      "version": "0.81.0",
+      "version": "0.80.0",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [
@@ -1646,6 +1646,43 @@
         "Python 3.8兼容，不自动安装依赖，不修改原始用户仓库"
       ],
       "spec": "modules/research-flow/SPEC.md"
+    },
+    {
+      "id": "scientist-two",
+      "name": "ScientistTwo 自主科研闭环",
+      "stage": "M1-M6",
+      "version": "0.2.0",
+      "status": "pilot",
+      "owner": "research-agent",
+      "outputs": [
+        "ScientistTwoRun",
+        "LimitationSet",
+        "IdeaPool",
+        "ExperimentTraces",
+        "AblationReport",
+        "Manuscript",
+        "ReviewRebuttalReport",
+        "MetaReviewReport",
+        "IntegrityReport"
+      ],
+      "tools": [
+        "scientist-two.run",
+        "scientist-two.status"
+      ],
+      "gates": [],
+      "invariants": [
+        "复现 ScientistTwo 的问题驱动闭环，不把已有六阶段 research-flow 改成单指标优化器",
+        "每个阶段都由候选生成、critic 判定和有界 refine 组成",
+        "子集筛选通过后才能进入全集实验",
+        "想法进化同时利用成功与失败 traces，并保留未评估种子想法",
+        "消融必须隔离组件贡献，精炼结果必须重新验证",
+        "peer-review 必须能触发补充实验，而不是只改文字",
+        "meta-review 可以回退到想法、消融和重新写稿",
+        "所有代码、结果、稿件和审阅产物哈希绑定并持久化",
+        "本地执行必须显式 --allow-execute，不自动安装依赖，不自动发布或签核",
+        "fixture 只用于流程验证，不得冒充真实 SOTA 或科学结论"
+      ],
+      "spec": "modules/scientist-two/SPEC.md"
     },
     {
       "id": "signal-distill",

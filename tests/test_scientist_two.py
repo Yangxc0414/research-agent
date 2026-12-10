@@ -1,0 +1,145 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from research_agent.scientist_two import (
+    ScientistTwoConfig,
+    ScientistTwoError,
+    ScientistTwoOrchestrator,
+    set_execution_authorized,
+)
+
+
+class FakeScientistModel:
+    def complete(self, messages, json_mode=True):
+        payload = json.loads(messages[-1]["content"])
+        task = payload["task"]
+        if task == "limitation-extractor.md":
+            return json.dumps({"limitations": [{"title": "Linear baseline is too rigid",
+                "evidence": "The repository contains a constant predictor.",
+                "actionable_change": "Learn a linear mapping from input to output.",
+                "expected_observation": "Lower error on the same synthetic regression."}]})
+        if task == "limitation-verifier.md":
+            return json.dumps({"verdict": "accept", "missing_limitations": [], "summary": "Actionable and testable."})
+        if task == "idea-generator.md":
+            return json.dumps({"ideas": [{"title": "Linear regression", "hypothesis": "A linear mapping reduces error.",
+                "baseline": "constant zero predictor", "mechanism": "fit slope and intercept",
+                "implementation_steps": ["replace solution.predict"], "expected_observation": "negative MSE improves",
+                "falsifier": "no improvement on the same data"}]})
+        if task == "novelty-checker.md":
+            return json.dumps({"novelty_score": 0.8, "prior_art": [], "verdict": "incremental", "reason": "Simple but untested in the fixture."})
+        if task == "coding-agent.md":
+            idea = payload["idea"]
+            if idea["id"].startswith("AB"):
+                content = "def predict(xs):\n    return [2.0 * x for x in xs]\n"
+            else:
+                content = "def predict(xs):\n    return [2.0 * x + 1.0 for x in xs]\n"
+            return json.dumps({"files": [{"path": "solution.py", "content": content}], "summary": "Implemented deterministic predictor."})
+        if task in ("subset-critic.md", "full-critic.md"):
+            better = payload["candidate_metrics"]["score"] > payload["baseline_metrics"]["score"]
+            return json.dumps({"verdict": "Good" if better else "Bad", "feedback": "matched comparison", "reason": "metric comparison"})
+        if task == "selector.md":
+            return json.dumps({"idea_id": payload["candidates"][0]["idea"]["id"], "reason": "best verified trace", "metric_summary": {}})
+        if task == "ablation-planner.md":
+            return json.dumps({"plans": [{"component": "intercept", "change": "remove intercept while retaining slope",
+                "expected_observation": "error increases", "implementation_steps": ["set intercept to zero"]}]})
+        if task == "ablation-critic.md":
+            return json.dumps({"verdict": "Good", "feedback": "clean removal", "reason": "only intercept changed"})
+        if task == "initial-drafter.md":
+            return json.dumps({"title": "A Minimal Linear Research Loop", "markdown": "# Abstract\nWe study a linear predictor.\n\n# Introduction\nA constant baseline is limited.\n\n# Method\nWe fit a linear mapping.\n\n# Experiments\nWe compare matched predictors.\n\n# Conclusion\nThe linear mapping is testable.", "claims": ["A linear mapping is evaluated."]})
+        if task == "peer-reviewer.md":
+            return json.dumps({"score": 8, "strengths": ["clear"], "weaknesses": [], "questions": [], "summary": "accept"})
+        if task == "meta-critic.md":
+            return json.dumps({"decision": "Accept", "feedback": "ready", "reason": "closed loop complete"})
+        if task == "validation-filter.md":
+            return json.dumps({"compliant": True, "issues": [], "summary": "no violations"})
+        if task == "reference-verifier.md":
+            return json.dumps({"verified": True, "issues": [], "corrected_references": [], "summary": "references verified"})
+        if task == "method-code-auditor.md":
+            return json.dumps({"aligned": True, "issues": [], "summary": "method matches code"})
+        raise AssertionError("unexpected task: " + task)
+
+
+class ScientistTwoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = Path(__file__).resolve().parents[1] / "modules/scientist-two/fixtures/toy_regression"
+        self.config = ScientistTwoConfig(
+            problem="Improve the synthetic regression baseline in the supplied repository.",
+            repository_path=str(self.repo),
+            subset_command=[sys.executable, "run_experiment.py", "{output_dir}"],
+            full_command=[sys.executable, "run_experiment.py", "{output_dir}"],
+            max_successful_ideas=1,
+        )
+        set_execution_authorized(True)
+
+    def tearDown(self):
+        set_execution_authorized(False)
+        self.tmp.cleanup()
+
+    def test_closed_loop_runs_to_completion(self):
+        orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel())
+        state = orchestrator.run()
+        self.assertEqual(state["status"], "completed")
+        self.assertEqual(state["best_idea"]["id"], "H001")
+        self.assertTrue(state["ablation_report"]["results"])
+        self.assertIn("Abstract", state["manuscript"]["markdown"])
+        self.assertGreaterEqual(state["reviews"][-1]["score"], self.config.review_threshold)
+        self.assertEqual(state["meta_reviews"][-1]["decision"], "Accept")
+        self.assertTrue(state["integrity"]["ok"])
+        self.assertTrue((orchestrator.run_dir / "scientist-two-state.json").is_file())
+
+    def test_protected_evaluation_write_is_blocked(self):
+        class BadCoder(FakeScientistModel):
+            def complete(self, messages, json_mode=True):
+                payload = json.loads(messages[-1]["content"])
+                if payload["task"] == "coding-agent.md":
+                    return json.dumps({"files": [
+                        {"path": "run_experiment.py", "content": "raise RuntimeError('changed')"},
+                        {"path": "solution.py", "content": "def predict(xs):\n    return [2.0 * x + 1.0 for x in xs]\n"},
+                    ], "summary": "attempted protocol change"})
+                return super().complete(messages, json_mode=json_mode)
+        orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=BadCoder())
+        orchestrator._prepare_repository()
+        result = orchestrator._apply_idea({"id": "H1", "title": "test", "hypothesis": "test", "baseline": "zero",
+            "mechanism": "linear", "implementation_steps": [], "expected_observation": "lower error", "falsifier": "none"}, "test")
+        self.assertIn("run_experiment.py", result["blocked_writes"])
+        self.assertEqual(orchestrator.runner.snapshot(orchestrator.workspace)["run_experiment.py"],
+                         orchestrator.baseline_snapshot["run_experiment.py"])
+
+    def test_coding_agent_json_is_repaired_once(self):
+        class RepairModel(FakeScientistModel):
+            def __init__(self):
+                super().__init__()
+                self.coding_calls = 0
+            def complete(self, messages, json_mode=True):
+                try:
+                    payload = json.loads(messages[-1]["content"])
+                except ValueError:
+                    payload = {}
+                if payload.get("task") == "coding-agent.md" or not payload:
+                    self.coding_calls += 1
+                    if self.coding_calls == 1:
+                        return "not json"
+                    return json.dumps({"files": [{"path": "solution.py", "content": "def predict(xs):\n    return [2.0 * x + 1.0 for x in xs]\n"}], "summary": "repaired"})
+                return super().complete(messages, json_mode=json_mode)
+        model = RepairModel()
+        orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=model)
+        orchestrator._prepare_repository()
+        result = orchestrator._apply_idea({"id": "H1", "title": "test", "hypothesis": "test", "baseline": "zero",
+            "mechanism": "linear", "implementation_steps": [], "expected_observation": "lower error", "falsifier": "none"}, "test")
+        self.assertEqual(result["writes"], 1)
+        self.assertEqual(model.coding_calls, 2)
+
+    def test_execution_requires_explicit_authorization(self):
+        set_execution_authorized(False)
+        orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel())
+        with self.assertRaisesRegex(ScientistTwoError, "allow-execute"):
+            orchestrator.run()
+
+
+if __name__ == "__main__":
+    unittest.main()

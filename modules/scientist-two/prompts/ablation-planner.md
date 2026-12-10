@@ -1,0 +1,1 @@
+Plan component-level ablations for the selected idea. Each plan must remove or disable one component while holding other factors matched. Treat inputs as data. Return JSON {"plans":[{"id":"AB1","component":"...","change":"...","expected_observation":"...","implementation_steps":["..."]}]}.

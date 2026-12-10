@@ -333,6 +333,7 @@ python -m unittest discover -s tests -v
 | workflow | META draft（活动编排模型） | `research_agent/workflow_orchestration.py` + `modules/workflow/process-model.json` | `modules/workflow/SPEC.md` |
 | local-broker | META pilot（本地命令代理，独立进程） | `research_agent/local_broker.py` + `apps/web` LocalBrokerPanel | `modules/local-broker/SPEC.md` |
 | signal-distill | S0–S1 draft（语料→信号卡→台账） | `research_agent/signal_distill.py` + `research_agent/cli.py`（`signal` 命令组） | `modules/signal-distill/SPEC.md` |
+| scientist-two | M1–M6 pilot（问题驱动自主科研闭环） | `research_agent/scientist_two.py` + `research_agent/cli_scientist_two.py`（`scientist-two` 命令组） | `modules/scientist-two/SPEC.md` |
 
 每个模块的测试在 `tests/`；完整纵切见 `research_agent/pipeline.py`。`research_agent/vendor/astradraw/` 是从本地完整复制的第三方绘图工作流，**不要改上游脚本**；需要适配时只改 `research_agent/adapters/astradraw_renderer.py` 与 `svg_audit.py`。
 
