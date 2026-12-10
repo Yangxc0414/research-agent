@@ -294,6 +294,29 @@ class ScientistTwoOrchestrator:
         }
         self.baseline_snapshot: Dict[str, str] = {}
 
+    @classmethod
+    def resume(cls, run_dir: Path, *, model=None, models: Optional[Dict[str, Any]] = None,
+               runner: Optional[LocalRunner] = None, source_root: Optional[Path] = None,
+               novelty_searcher=None):
+        run_dir = Path(run_dir).resolve()
+        state = read_json(run_dir / "scientist-two-state.json")
+        if not isinstance(state, dict):
+            raise ScientistTwoError("cannot resume a missing run state")
+        config = ScientistTwoConfig.from_dict(state["config"])
+        obj = cls(run_dir.parent, config, model=model, models=models, runner=runner,
+                  source_root=source_root, novelty_searcher=novelty_searcher)
+        obj.run_id = state["run_id"]
+        obj.run_dir = run_dir
+        obj.workspace = run_dir / "workspace"
+        obj.baseline_workspace = run_dir / "baseline"
+        obj.state = state
+        if obj.baseline_workspace.is_dir():
+            obj.baseline_snapshot = obj.runner.snapshot(obj.baseline_workspace)
+        return obj
+
+    def _done(self, stage: str) -> bool:
+        return any(row.get("stage") == stage for row in self.state.get("artifacts", []))
+
     def _save(self, stage: str, artifact: Any = None, status: str = "running") -> None:
         self.state["current_stage"] = stage
         self.state["status"] = status
@@ -749,6 +772,8 @@ class ScientistTwoOrchestrator:
         return manuscript
 
     def _heldout_review(self) -> dict:
+        if self.state["heldout_reviews"]:
+            return self.state["heldout_reviews"][-1]
         review = self._call("review", "peer-reviewer.md", {
             "manuscript": self.state["manuscript"], "traces": self.state["traces"],
             "ablation_report": self.state["ablation_report"], "threshold": self.config.review_threshold,
@@ -761,8 +786,8 @@ class ScientistTwoOrchestrator:
         return review
 
     def peer_review(self) -> dict:
-        review_round = 0
-        rebuttal_round = 0
+        review_round = len([row for row in self.state["reviews"] if row.get("reviewer_style") == self.config.reviewer_style])
+        rebuttal_round = len(self.state["rebuttals"])
         while True:
             review = self._call("review", "peer-reviewer.md", {
                 "manuscript": self.state["manuscript"], "traces": self.state["traces"],
@@ -805,7 +830,7 @@ class ScientistTwoOrchestrator:
             review_round += 1
 
     def meta_review(self) -> dict:
-        for round_index in range(self.config.max_meta_rounds):
+        for round_index in range(len(self.state["meta_reviews"]), self.config.max_meta_rounds):
             review = self._call("meta", "meta-critic.md", {
                 "manuscript": self.state["manuscript"], "peer_reviews": self.state["reviews"],
                 "traces": self.state["traces"], "ablation_report": self.state["ablation_report"],
@@ -916,20 +941,33 @@ class ScientistTwoOrchestrator:
         return report
 
     def run(self) -> dict:
-        self.run_dir.mkdir(parents=True, exist_ok=False)
+        resuming = bool(self.state.get("artifacts"))
+        self.run_dir.mkdir(parents=True, exist_ok=resuming)
         try:
             self._prepare_repository()
-            self.extract_limitations()
-            self.generate_ideas()
-            self.evaluate_ideas()
-            best = self.evolve_ideas()
-            if not best:
-                raise ScientistTwoError("no successful idea after bounded experimentation")
-            self.run_ablations()
-            self.draft()
-            self.peer_review()
-            self.meta_review()
-            self.integrity_audit()
+            if not self._done("limitations"):
+                self.extract_limitations()
+            if not self._done("seed_ideas"):
+                self.generate_ideas()
+            if not self._done("subset_full_evaluation"):
+                self.state["traces"] = []
+                self.evaluate_ideas()
+            if not self._done("idea_selection"):
+                seed_ids = {row["id"] for row in self.state["ideas"] if row["id"].startswith("H")}
+                self.state["traces"] = [row for row in self.state["traces"] if row["idea_id"] in seed_ids]
+                best = self.evolve_ideas()
+                if not best:
+                    raise ScientistTwoError("no successful idea after bounded experimentation")
+            if not self._done("ablation"):
+                self.run_ablations()
+            if not self._done("manuscript"):
+                self.draft()
+            if not self._done("peer_review"):
+                self.peer_review()
+            if not self._done("meta_review"):
+                self.meta_review()
+            if not self._done("integrity"):
+                self.integrity_audit()
             self.state["status"] = "completed"
             self._save("completed", status="completed")
             return self.state

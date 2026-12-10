@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.7.0
+version: 0.8.0
 status: pilot
 owner: research-agent
 inputs:
@@ -65,6 +65,8 @@ invariants:
 - 每个阶段的 attempt、error 和 artifact 哈希。
 
 所有写操作使用原子 JSON。阶段失败保留具体错误，不用模板成功掩盖失败。
+
+`ScientistTwoOrchestrator.resume()` 与 CLI `scientist-two resume` 可从持久化状态继续，跳过已有 artifact 的完成阶段；未完成实验会清理该阶段部分 traces 后重跑，review/meta-review 从已有轮次继续。恢复不重复执行已完成阶段的模型调用。
 
 ### Agent 角色
 
@@ -169,6 +171,7 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 - 受保护评估文件，阻止 Coding Agent 修改评测协议；
 - JSON Prompt 契约与一次定向 JSON 修复；
 - CLI `scientist-two run/status`；
+- `scientist-two resume` 与阶段级幂等恢复；
 - toy benchmark 与假模型端到端测试。
 
 ## Boundaries
@@ -187,6 +190,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.8.0 · status=pilot · 增加 resume 与阶段级幂等恢复，跳过已完成 artifact，未完成实验清理部分 traces 后重跑，review/meta-review 从已有轮次继续。
 
 - 2026-12-10 · v0.7.0 · status=pilot · 增加 cost ledger，记录模型调用、估算 token、延迟、实验时长与可配置 token/VM 成本；未配置价格时明确 not_configured。
 

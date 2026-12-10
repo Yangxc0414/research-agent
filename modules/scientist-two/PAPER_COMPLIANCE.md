@@ -9,6 +9,7 @@
 |---|---|---|
 | Human 给出 problem，AI 端到端产出 paper + code | CLI 输入 problem/repository，输出 state/manuscript/code | ✅ |
 | 每阶段 candidate → critic → refine，最多 N 轮 | 限制、实验、消融、review、meta 均有有界循环 | ✅ |
+| 长周期运行中断后可恢复 | `resume` 跳过完成阶段，未完成阶段幂等重跑 | ✅ |
 | 无预设单指标目标， holistic multi-dataset benchmark | benchmark grid + 汇总/逐数据集指标 | 🟡 默认仍可单数据集 |
 | 子集筛选后全集验证 | subset Good 才进入 full | ✅ |
 | 5–6 个组件消融 | Planner 可生成任意数量 | 🟡 |

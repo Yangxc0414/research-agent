@@ -194,6 +194,8 @@ limitations
 - 代码快照；
 - 执行回执。
 
+`resume` 读取同一 state，跳过已有 artifact 的阶段；未完成实验清理部分 traces 后重跑，review/meta-review 从已有轮次继续。
+
 ## 5. 执行模型
 
 - 仓库复制到独立工作副本；
@@ -239,6 +241,5 @@ limitations
 ## 8. 下一步
 
 1. 官方 ICLR 2025 模板与 PDF 排版；
-2. 增加 resume 和 stage-level idempotency；
-3. 用真实 benchmark 仓库替换 toy fixture；
-4. 增加独立 reviewer 和外部 ground truth。
+2. 用真实 benchmark 仓库替换 toy fixture；
+3. 增加独立 reviewer 和外部 ground truth。

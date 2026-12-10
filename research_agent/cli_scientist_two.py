@@ -79,6 +79,26 @@ def _run(args):
         return 2
 
 
+def _resume(args):
+    try:
+        gateway = _gateway()
+        model = _model(gateway, args.model_profile)
+        role_profiles = _role_profiles(args.role_profile)
+        models = {role: _model(gateway, profile) for role, profile in role_profiles.items()}
+        novelty_searcher = ArxivNoveltySearch(allow_network=bool(args.allow_novelty_search))
+        set_execution_authorized(args.allow_execute)
+        orchestrator = ScientistTwoOrchestrator.resume(Path(args.output) / args.run_id, model=model, models=models,
+                                                        novelty_searcher=novelty_searcher, source_root=Path.cwd())
+        state = orchestrator.run()
+        _show({"run_id": state["run_id"], "status": state["status"], "current_stage": state["current_stage"],
+               "best_idea": state.get("best_idea"), "integrity": state.get("integrity"),
+               "state_path": str(orchestrator.run_dir / "scientist-two-state.json")})
+        return 0 if state["status"] == "completed" else 2
+    except (OSError, ValueError, RuntimeError) as exc:
+        _show({"status": "failed", "error": str(exc)})
+        return 2
+
+
 def _status(args):
     path = Path(args.output) / args.run_id / "scientist-two-state.json"
     state = read_json(path)
@@ -111,6 +131,14 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     run.add_argument("--allow-novelty-search", action="store_true",
                      help="allow arXiv novelty retrieval; titles and abstracts remain clue-only")
     run.set_defaults(func=_run)
+    resume = commands.add_parser("resume", help="resume a persisted run and skip completed stages")
+    resume.add_argument("--output", required=True)
+    resume.add_argument("--run-id", required=True)
+    resume.add_argument("--model-profile", required=True)
+    resume.add_argument("--role-profile", action="append", default=[], metavar="ROLE=PROFILE")
+    resume.add_argument("--allow-execute", action="store_true")
+    resume.add_argument("--allow-novelty-search", action="store_true")
+    resume.set_defaults(func=_resume)
     status = commands.add_parser("status", help="read a persisted run")
     status.add_argument("--output", required=True)
     status.add_argument("--run-id", required=True)

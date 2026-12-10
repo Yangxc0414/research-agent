@@ -181,6 +181,17 @@ class ScientistTwoTest(unittest.TestCase):
         self.assertTrue(full)
         self.assertEqual(set(full[0]["dataset_metrics"]), {"toy-a", "toy-b"})
 
+    def test_resume_skips_completed_stages(self):
+        first = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel())
+        state = first.run()
+        calls = len(state["model_calls"])
+        artifacts = len(state["artifacts"])
+        resumed = ScientistTwoOrchestrator.resume(first.run_dir, model=FakeScientistModel())
+        state = resumed.run()
+        self.assertEqual(state["status"], "completed")
+        self.assertEqual(len(state["model_calls"]), calls)
+        self.assertEqual(len(state["artifacts"]), artifacts)
+
     def test_execution_requires_explicit_authorization(self):
         set_execution_authorized(False)
         orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel())

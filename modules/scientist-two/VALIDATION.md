@@ -2,7 +2,7 @@
 
 ## 1. 自动化测试
 
-- `tests/test_scientist_two.py`：9 项通过；
+- `tests/test_scientist_two.py`：10 项通过；
   - fake model + real local executor 的完整闭环；
   - 显式执行授权；
   - Coding Agent JSON 修复；
@@ -10,7 +10,8 @@
   - 角色模型路由；
   - 实验后规范违规立即拒绝；
   - 双 reviewer 与 ICLR LaTeX 输出；
-  - 多 dataset benchmark grid。
+  - 多 dataset benchmark grid；
+  - resume 幂等恢复。
 - 模块、工作区和插件派生文件 targeted tests：40 项通过。
 - 全量离线套件：2443 项；既有 signal-distill、缺失 ignored runtime_data 等基线失败仍存在。新增 CLI 导致的 plugin 派生文件漂移已通过 `python -m research_agent plugin export` 修复。
 

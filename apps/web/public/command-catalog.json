@@ -1,9 +1,9 @@
 {
   "schema_version": "workspace-0.1",
-  "generated_at": "2026-12-10T08:47:07+00:00",
-  "count": 261,
+  "generated_at": "2026-12-10T09:01:28+00:00",
+  "count": 262,
   "curated": 59,
-  "derived": 202,
+  "derived": 203,
   "commands": [
     {
       "id": "study.baseline",
@@ -1757,6 +1757,15 @@
       "label": "story",
       "syntax": "python -m research_agent rsi story",
       "description": "usage: research_agent rsi story [-h] --ledger LEDGER [--output OUTPUT]",
+      "safety": "catalog_only",
+      "curated": false
+    },
+    {
+      "id": "scientist-two.resume",
+      "group": "scientist-two",
+      "label": "resume",
+      "syntax": "python -m research_agent scientist-two resume",
+      "description": "usage: research_agent scientist-two resume [-h] --output OUTPUT --run-id\n                                           RUN_ID --model-profile\n                                           MODEL_PROFILE\n                                           [--role-profile ROLE=PROFILE]\n                                           [--allow-execute]\n                                           [--allow-novelty-search]",
       "safety": "catalog_only",
       "curated": false
     },
