@@ -49,7 +49,8 @@ def _run(args):
                        "input_token_price_per_million": args.input_token_price,
                        "output_token_price_per_million": args.output_token_price,
                        "vm_cost_per_hour": args.vm_hourly_cost,
-                       "compile_pdf": bool(args.compile_pdf), "latex_compiler": args.latex_compiler})
+                       "compile_pdf": bool(args.compile_pdf), "latex_compiler": args.latex_compiler,
+                       "latex_template": args.latex_template})
         if args.frontier_context:
             context = read_json(Path(args.frontier_context))
             if not isinstance(context, (dict, list)):
@@ -115,6 +116,8 @@ def _render(args):
     try:
         orchestrator = ScientistTwoOrchestrator.resume(Path(args.output) / args.run_id, source_root=Path.cwd())
         orchestrator.config.latex_compiler = args.latex_compiler
+        orchestrator.config.latex_template = args.latex_template
+        orchestrator._write_latex()
         receipt = orchestrator._render_pdf()
         _show(receipt)
         return 0 if receipt.get("ok") else 2
@@ -154,6 +157,7 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     run.add_argument("--vm-hourly-cost", type=float, default=0.0, help="USD per execution hour")
     run.add_argument("--compile-pdf", action="store_true", help="compile manuscript.tex with the local LaTeX toolchain")
     run.add_argument("--latex-compiler", default="pdflatex")
+    run.add_argument("--latex-template", choices=("iclr-like", "scientisttwo"), default="iclr-like")
     run.add_argument("--allow-novelty-search", action="store_true",
                      help="allow arXiv novelty retrieval; titles and abstracts remain clue-only")
     run.set_defaults(func=_run)
@@ -173,6 +177,7 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     render.add_argument("--output", required=True)
     render.add_argument("--run-id", required=True)
     render.add_argument("--latex-compiler", default="pdflatex")
+    render.add_argument("--latex-template", choices=("iclr-like", "scientisttwo"), default="iclr-like")
     render.set_defaults(func=_render)
     status = commands.add_parser("status", help="read a persisted run")
     status.add_argument("--output", required=True)

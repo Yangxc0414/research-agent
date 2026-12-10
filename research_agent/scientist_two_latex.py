@@ -27,15 +27,28 @@ def _sections(markdown: str) -> List[Dict[str, str]]:
     return rows
 
 
-def render_iclr_latex(manuscript: Dict, state: Dict) -> str:
-    parts = [r"\documentclass[10pt]{article}",
-             r"\usepackage[utf8]{inputenc}", r"\usepackage[margin=1in]{geometry}",
-             r"\usepackage{booktabs}", r"\usepackage{graphicx}", r"\title{" + _escape(manuscript.get("title", "Untitled")) + "}",
-             r"\author{Anonymous Submission}", r"\date{}", r"\begin{document}", r"\maketitle"]
-    for section in _sections(manuscript.get("markdown", "")):
+def render_iclr_latex(manuscript: Dict, state: Dict, template: str = "iclr-like") -> str:
+    sections = _sections(manuscript.get("markdown", ""))
+    if template == "scientisttwo":
+        parts = [r"\documentclass[11pt,a4paper,goog]{google}",
+                 r"\usepackage[utf8]{inputenc}", r"\usepackage{booktabs}", r"\usepackage{graphicx}",
+                 r"\usepackage{hyperref}",
+                 r"\title{" + _escape(manuscript.get("title", "Untitled")) + "}",
+                 r"\author{Anonymous Submission}", r"\date{}"]
+        abstract = next((row["text"].strip() for row in sections if row["title"].lower() == "abstract"), "")
+        if abstract:
+            parts.append(r"\begin{abstract}" + _escape(abstract) + r"\end{abstract}")
+        parts.extend([r"\begin{document}", r"\maketitle"])
+    else:
+        parts = [r"\documentclass[10pt]{article}",
+                 r"\usepackage[utf8]{inputenc}", r"\usepackage[margin=1in]{geometry}",
+                 r"\usepackage{booktabs}", r"\usepackage{graphicx}", r"\title{" + _escape(manuscript.get("title", "Untitled")) + "}",
+                 r"\author{Anonymous Submission}", r"\date{}", r"\begin{document}", r"\maketitle"]
+    for section in sections:
         name = section["title"].lower()
         if name in ("abstract",):
-            parts.append(r"\begin{abstract}" + _escape(section["text"].strip()) + r"\end{abstract}")
+            if template != "scientisttwo":
+                parts.append(r"\begin{abstract}" + _escape(section["text"].strip()) + r"\end{abstract}")
         else:
             parts.append(r"\section{" + _escape(section["title"]) + "}")
             parts.append(_escape(section["text"].strip()))
@@ -62,8 +75,12 @@ def render_iclr_latex(manuscript: Dict, state: Dict) -> str:
     return "\n".join(parts) + "\n"
 
 
-def write_iclr_latex(run_dir: Path, manuscript: Dict, state: Dict) -> Path:
-    path = Path(run_dir) / "manuscript.tex"
+def write_iclr_latex(run_dir: Path, manuscript: Dict, state: Dict, template: str = "iclr-like") -> Path:
+    run_dir = Path(run_dir)
+    path = run_dir / "manuscript.tex"
     with path.open("w", encoding="utf-8", newline="\n") as handle:
-        handle.write(render_iclr_latex(manuscript, state))
+        handle.write(render_iclr_latex(manuscript, state, template=template))
+    if template == "scientisttwo":
+        source = Path(__file__).resolve().parents[1] / "modules/scientist-two/fixtures/latex/google.cls"
+        (run_dir / "google.cls").write_bytes(source.read_bytes())
     return path

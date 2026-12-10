@@ -3,7 +3,7 @@
 ## 1. 自动化测试
 
 - `tests/test_scientist_two.py`：10 项通过；
-- `tests/test_scientist_two_pdf.py`：2 项通过；
+- `tests/test_scientist_two_pdf.py`：3 项通过；
   - fake model + real local executor 的完整闭环；
   - 显式执行授权；
   - Coding Agent JSON 修复；
@@ -76,7 +76,8 @@ Integrity 发现：
 - 默认 5–6 个消融；
 - frontier context 自动导出与续跑；
 - cost ledger 与多 dataset benchmark grid；
-- 本地 MiKTeX PDF 编译 smoke 通过。
+- 本地 MiKTeX PDF 编译 smoke 通过；
+- 论文实际 `google.cls` 模板真实编译通过。
 
 逐条对照见 `PAPER_COMPLIANCE.md`。
 

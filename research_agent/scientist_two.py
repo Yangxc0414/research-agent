@@ -97,6 +97,7 @@ class ScientistTwoConfig:
     vm_cost_per_hour: float = 0.0
     compile_pdf: bool = False
     latex_compiler: str = "pdflatex"
+    latex_template: str = "iclr-like"
 
     def __post_init__(self):
         if not 2 <= len(self.problem.strip()) <= 4000:
@@ -129,6 +130,8 @@ class ScientistTwoConfig:
         if any(isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0
                for value in (self.input_token_price_per_million, self.output_token_price_per_million, self.vm_cost_per_hour)):
             raise ScientistTwoError("cost prices must be nonnegative numbers")
+        if self.latex_template not in ("iclr-like", "scientisttwo"):
+            raise ScientistTwoError("latex_template must be iclr-like or scientisttwo")
 
     @classmethod
     def from_dict(cls, value: dict) -> "ScientistTwoConfig":
@@ -759,7 +762,7 @@ class ScientistTwoOrchestrator:
         return receipt
 
     def _write_latex(self) -> None:
-        path = write_iclr_latex(self.run_dir, self.state["manuscript"], self.state)
+        path = write_iclr_latex(self.run_dir, self.state["manuscript"], self.state, template=self.config.latex_template)
         self.state["manuscript_latex"] = path.name
         self._save("manuscript_latex", {"path": path.name})
 

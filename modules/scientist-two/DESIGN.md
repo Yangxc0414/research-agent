@@ -224,7 +224,7 @@ limitations
 - Google Search 的完整 novelty retrieval；
 - 107 个真实 benchmark；
 - ScholarPeer 和 Stanford Agentic Reviewer 的真实服务；
-- 官方 ICLR 2025 LaTeX 模板与 PDF 排版；
+- 官方 ICLR 2025 LaTeX 模板；当前提供本项目 `iclr-like` 与论文源码实际使用的 `scientisttwo/google.cls` 两种可编译模板；
 - 论文中的 SOTA 和审稿分数。
 
 `frontier_context` 可携带上一轮 best idea/results/code，实现迭代 frontier expansion；`original_sota_metrics` 供 Full-Set Critic 对比原始 SOTA。每次运行完成自动导出 `frontier-context.json`，包含 best idea、汇总/逐数据集指标、代码 workspace 与 SHA、稿件哈希、两类 review、integrity 和 cost ledger；下一轮通过 `--frontier-context` 读取，实现自动滚动。
@@ -240,6 +240,6 @@ limitations
 
 ## 8. 下一步
 
-1. 官方 ICLR 2025 模板与 PDF 排版；
+1. 官方 ICLR 2025 模板（当前为论文 `google.cls` 与非官方 `iclr-like`）；
 2. 用真实 benchmark 仓库替换 toy fixture；
 3. 增加独立 reviewer 和外部 ground truth。

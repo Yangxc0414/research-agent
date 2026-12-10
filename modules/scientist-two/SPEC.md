@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.10.0
+version: 0.11.0
 status: pilot
 owner: research-agent
 inputs:
@@ -135,6 +135,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 
 `compile_pdf=true` 或 CLI `scientist-two render` 调用本地 LaTeX 编译器生成 PDF，保存 stdout/stderr、PDF SHA 和 `pdf-receipt.json`。编译器不可用或编译失败时明确返回失败，不伪造 PDF；本地编译不是 OS 沙箱。
 
+`latex_template` 支持 `iclr-like`（本项目生成的非官方模板）与 `scientisttwo`（论文源码实际使用的 `google.cls`，附来源 NOTICE）。ScientistTwo 模板把 abstract 放在 `\begin{document}` 之前，并复制 class 文件到运行目录后编译。
+
 `benchmark_grid` 可声明多个 `{dataset, command, metrics_file?}` 行。subset 与 full-set 都会逐数据集执行，向 Critic 同时提供汇总指标和 `dataset_metrics`，避免用单一 split 代替论文的完整 benchmark grid。CLI 通过 `--benchmark-grid grid.json` 读取。
 
 运行保存 `cost_ledger`：模型调用次数、模型延迟、估算输入/输出 token、实验执行时长和估算美元成本。token 价格为 `--input-token-price` / `--output-token-price`（每百万 token），VM 价格为 `--vm-hourly-cost`；未配置价格时明确标记 `not_configured`，不伪装成零成本。
@@ -178,6 +180,7 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 - `scientist-two resume` 与阶段级幂等恢复；
 - 自动 `frontier-context.json` 导出与 `scientist-two frontier`；
 - 本地 LaTeX PDF 编译与 `scientist-two render`；
+- `iclr-like` 与论文实际 `scientisttwo/google.cls` 双模板；
 - toy benchmark 与假模型端到端测试。
 
 ## Boundaries
@@ -196,6 +199,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.11.0 · status=pilot · 增加 `scientisttwo/google.cls` 论文实际模板，修正 abstract 位置并通过真实 MiKTeX 编译；保留 `iclr-like` 非官方模板。
 
 - 2026-12-10 · v0.10.0 · status=pilot · 增加本地 LaTeX PDF 编译、PDF 哈希与渲染回执；支持 `--compile-pdf` 和 `scientist-two render`，编译器不可用或失败时明确返回。
 

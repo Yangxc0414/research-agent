@@ -86,7 +86,7 @@
     "research_frontier_fetch",
     "research_frontier_distill"
   ],
-  "cli_commands": 261,
+  "cli_commands": 264,
   "prompts": [
     "start-research",
     "review-draft",
