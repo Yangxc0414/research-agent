@@ -58,6 +58,8 @@ class FakeScientistModel:
             return json.dumps({"score": 8, "strengths": ["clear"], "weaknesses": [], "questions": [], "summary": "accept"})
         if task == "meta-critic.md":
             return json.dumps({"decision": "Accept", "feedback": "ready", "reason": "closed loop complete"})
+        if task == "baseline-auditor.md":
+            return json.dumps({"reproduced": True, "issues": [], "summary": "baseline reproduced"})
         if task == "validation-filter.md":
             return json.dumps({"compliant": True, "issues": [], "summary": "no violations"})
         if task == "reference-verifier.md":
@@ -184,6 +186,7 @@ class ScientistTwoTest(unittest.TestCase):
         full = [row for row in state["traces"] if row["stage"] == "full"]
         self.assertTrue(full)
         self.assertEqual(set(full[0]["dataset_metrics"]), {"toy-a", "toy-b"})
+        self.assertTrue(state["integrity"]["score_details"]["dataset_metrics"])
 
     def test_resume_skips_completed_stages(self):
         first = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel())

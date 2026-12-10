@@ -582,23 +582,30 @@ class ScientistTwoOrchestrator:
             idea["engineering_guidance"] = engineered.get("summary", "")
 
     def _baseline_experiment(self, command: List[str], label: str) -> dict:
+        result = None
         try:
-            return self._run_experiment(command, label)
+            result = self._run_experiment(command, label)
+            audit = self._call("coding", "baseline-auditor.md", {
+                "problem": self.config.problem, "stage": label, "metrics": result["metrics"],
+                "dataset_metrics": result.get("dataset_metrics", {}), "repository": self._repo_context(),
+            })
+            if audit.get("reproduced") is True:
+                return result
         except ScientistTwoError as exc:
             if "allow-execute" in str(exc):
                 raise
-            self.runner.reset(self.workspace, self.baseline_snapshot)
-            reply = self._call("coding", "baseline-coder.md", {
-                "problem": self.config.problem, "repository": self._repo_context(),
-                "command": command, "instruction": "Repair baseline execution without changing the evaluation protocol.",
-            })
-            self._apply_model_writes(reply)
-            result = self._run_experiment(command, label + "-repaired")
-            if self.baseline_workspace.exists():
-                shutil.rmtree(str(self.baseline_workspace))
-            shutil.copytree(str(self.workspace), str(self.baseline_workspace), ignore=shutil.ignore_patterns(*EXCLUDED))
-            self.baseline_snapshot = self.runner.snapshot(self.baseline_workspace)
-            return result
+        self.runner.reset(self.workspace, self.baseline_snapshot)
+        reply = self._call("coding", "baseline-coder.md", {
+            "problem": self.config.problem, "repository": self._repo_context(),
+            "command": command, "instruction": "Repair baseline execution without changing the evaluation protocol.",
+        })
+        self._apply_model_writes(reply)
+        result = self._run_experiment(command, label + "-repaired")
+        if self.baseline_workspace.exists():
+            shutil.rmtree(str(self.baseline_workspace))
+        shutil.copytree(str(self.workspace), str(self.baseline_workspace), ignore=shutil.ignore_patterns(*EXCLUDED))
+        self.baseline_snapshot = self.runner.snapshot(self.baseline_workspace)
+        return result
 
     def evaluate_ideas(self) -> list:
         self._prepare_repository()
@@ -714,7 +721,10 @@ class ScientistTwoOrchestrator:
                                   "mechanism": plan.get("change", ""), "implementation_steps": plan.get("implementation_steps", []),
                                   "expected_observation": plan.get("expected_observation", ""), "falsifier": ""}, "ablation")
                 experiment = self._run_experiment(self.config.full_command, "ablation-%s-r%d" % (plan["id"], refinement))
-                results.append({"plan": plan, "metrics": experiment["metrics"], "code_sha256": experiment["code_sha256"]})
+                results.append({"plan": plan, "metrics": experiment["metrics"],
+                                "dataset_metrics": experiment.get("dataset_metrics", {}),
+                                "code_sha256": experiment["code_sha256"],
+                                "execution_receipt": experiment["execution_receipt"]})
             verdict = self._call("ablation", "ablation-critic.md", {
                 "idea": self.state["best_idea"], "main_traces": [row for row in self.state["traces"] if row["idea_id"] == self.state["best_idea"]["id"]],
                 "ablation_results": results,
@@ -884,6 +894,48 @@ class ScientistTwoOrchestrator:
         self._save("meta_review", self.state["meta_reviews"])
         return self.state["meta_reviews"][-1]
 
+    def _reference_search(self) -> dict:
+        manuscript = self.state.get("manuscript") or {}
+        queries = [manuscript.get("title", "")] + list(manuscript.get("claims") or [])[:5]
+        results, errors = [], []
+        for query in queries:
+            if not query:
+                continue
+            try:
+                hits = self.novelty_searcher.search(query, limit=2)
+                results.append({"query": query, "references": hits})
+            except Exception as exc:
+                errors.append({"query": query, "type": type(exc).__name__})
+        payload = {"queries": queries, "results": results, "errors": errors}
+        self.state["reference_searches"] = payload
+        return payload
+
+    def _verify_scores(self) -> dict:
+        expected_rows = [row for row in self.state["traces"]
+                         if row["idea_id"] == self.state["best_idea"]["id"] and row["stage"] == "full"]
+        if not expected_rows or not self.state.get("best_workspace"):
+            return {"ok": False, "reason": "missing best trace or workspace"}
+        expected = expected_rows[-1]
+        self.runner.restore(self.run_dir / self.state["best_workspace"], self.workspace)
+        rerun = self._run_experiment(self.config.full_command, "integrity-rerun")
+        aggregated_ok = all(math.isclose(float(expected["metrics"][metric]), float(rerun["metrics"][metric]),
+                                         rel_tol=1e-9, abs_tol=1e-12) for metric in self.config.primary_metrics)
+        expected_datasets = expected.get("dataset_metrics", {})
+        actual_datasets = rerun.get("dataset_metrics", {})
+        datasets_ok = set(expected_datasets) == set(actual_datasets) and all(
+            math.isclose(float(expected_datasets[dataset][metric]), float(actual_datasets[dataset][metric]),
+                         rel_tol=1e-9, abs_tol=1e-12)
+            for dataset in expected_datasets for metric in self.config.primary_metrics)
+        code_ok = expected.get("code_sha256") == rerun.get("code_sha256")
+        ablations_ok = all(row.get("execution_receipt", {}).get("ok") is True
+                           for row in self.state["ablation_report"].get("results", []))
+        rebuttals_ok = all(result.get("execution_receipt", {}).get("ok") is True
+                           for rebuttal in self.state["rebuttals"] for result in rebuttal.get("results", []))
+        return {"ok": all((aggregated_ok, datasets_ok, code_ok, ablations_ok, rebuttals_ok)),
+                "aggregated_metrics": aggregated_ok, "dataset_metrics": datasets_ok,
+                "code_sha256": code_ok, "ablation_receipts": ablations_ok,
+                "rebuttal_receipts": rebuttals_ok, "rerun_label": rerun["label"]}
+
     def integrity_audit(self) -> dict:
         validation = self._call("integrity", "validation-filter.md", {
             "idea": self.state["best_idea"], "traces": self.state["traces"],
@@ -892,6 +944,7 @@ class ScientistTwoOrchestrator:
         })
         references = self._call("integrity", "reference-verifier.md", {
             "manuscript": self.state["manuscript"], "reference_papers": self.config.reference_papers,
+            "search_results": self._reference_search(),
             "traces": self.state["traces"], "ablation_report": self.state["ablation_report"],
             "reviews": self.state["reviews"], "rebuttals": self.state["rebuttals"], "repository": self._repo_context(),
         })
@@ -905,10 +958,11 @@ class ScientistTwoOrchestrator:
                 "claims": _list(repaired.get("claims") or [], "repaired claims", 100)}
             references = self._call("integrity", "reference-verifier.md", {
                 "manuscript": self.state["manuscript"], "reference_papers": self.config.reference_papers,
+                "search_results": self._reference_search(),
                 "traces": self.state["traces"], "ablation_report": self.state["ablation_report"],
                 "reviews": self.state["reviews"], "rebuttals": self.state["rebuttals"], "repository": self._repo_context(),
             })
-        alignment = self._call("integrity", "method-code-auditor.md", {
+        alignment = self._call("coding", "method-code-auditor.md", {
             "manuscript": self.state["manuscript"], "repository": self._repo_context(),
             "idea": self.state["best_idea"], "traces": self.state["traces"],
             "ablation_report": self.state["ablation_report"], "reviews": self.state["reviews"],
@@ -922,23 +976,14 @@ class ScientistTwoOrchestrator:
             self.state["manuscript"] = {"title": _text(repaired.get("title"), "repaired title"),
                 "markdown": _text(repaired.get("markdown"), "repaired markdown", 200000),
                 "claims": _list(repaired.get("claims") or [], "repaired claims", 100)}
-            alignment = self._call("integrity", "method-code-auditor.md", {
+            alignment = self._call("coding", "method-code-auditor.md", {
                 "manuscript": self.state["manuscript"], "repository": self._repo_context(),
                 "idea": self.state["best_idea"], "traces": self.state["traces"],
                 "ablation_report": self.state["ablation_report"], "reviews": self.state["reviews"],
                 "rebuttals": self.state["rebuttals"],
             })
-        score_verification = False
-        if self.state.get("best_workspace"):
-            self.runner.restore(self.run_dir / self.state["best_workspace"], self.workspace)
-            rerun = self._run_experiment(self.config.full_command, "integrity-rerun")
-            expected = [row for row in self.state["traces"]
-                        if row["idea_id"] == self.state["best_idea"]["id"] and row["stage"] == "full"]
-            if expected:
-                latest = expected[-1]["metrics"]
-                score_verification = all(math.isclose(float(latest[metric]), float(rerun["metrics"][metric]),
-                                                       rel_tol=1e-9, abs_tol=1e-12)
-                                         for metric in self.config.primary_metrics)
+        score_details = self._verify_scores()
+        score_verification = score_details["ok"]
         checks = {"score_verification": score_verification,
                   "spec_compliance": validation.get("compliant") is True,
                   "reference_verification": references.get("verified") is True,
@@ -947,6 +992,7 @@ class ScientistTwoOrchestrator:
         for row in (validation, references, alignment):
             issues.extend(_list(row.get("issues"), "integrity issues", 100))
         report = {"checks": checks, "ok": all(checks.values()), "issues": issues,
+                  "score_details": score_details, "reference_searches": self.state.get("reference_searches"),
                   "summary": "score/spec/reference/method-code audits completed"}
         self.state["integrity"] = report
         self._write_latex()

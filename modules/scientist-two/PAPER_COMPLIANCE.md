@@ -32,7 +32,7 @@
 
 | 论文机制 | 当前实现 | 状态 |
 |---|---|---|
-| Baseline Coder 复现 subset baseline | 失败时修复 | 🟡 默认不主动调用 |
+| Baseline Coder 复现 subset baseline | 主动 reproduction audit，异常时修复 | ✅ |
 | Subset Coder 实现 idea | 已实现 | ✅ |
 | Subset Critic：Bad/Good/Engineer | 已实现 | ✅ |
 | Subset Engineer 最多 2 轮 | 已实现 | ✅ |
@@ -93,11 +93,11 @@
 
 | 论文机制 | 当前实现 | 状态 |
 |---|---|---|
-| Score verification：重跑仓库复现每个报告数字 | best workspace 真正重跑并核对主指标 | ✅ |
+| Score verification：重跑仓库复现每个报告数字 | best workspace 重跑，核对汇总/逐数据集指标、代码 SHA、消融/rebuttal 回执 | ✅ |
 | Specification compliance：实验后立即过滤 reward hacking | 每次实验后 Validation Filter | ✅ |
-| Reference verification：search-augmented 检查 | 最终检查 + arXiv novelty references | 🟡 |
+| Reference verification：search-augmented 检查 | Verifier 前执行检索并传入 search results | 🟡 arXiv 非 Google Search |
 | 引用错误后 Writer 修复并复检 | 已实现 | ✅ |
-| Method-code alignment：Coding Agent 审计 | 最终检查 | 🟡 |
+| Method-code alignment：Coding Agent 审计 | `coding` 角色审计 | ✅ |
 | 审计报告交给 Writer 修正方法节 | 已实现 | ✅ |
 | 四类 audit 全部通过才输出 | 已实现 | ✅ |
 

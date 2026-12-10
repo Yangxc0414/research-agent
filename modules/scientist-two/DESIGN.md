@@ -55,7 +55,7 @@
 
 实现：
 
-- `_baseline_experiment()`：baseline 失败时调用 Baseline Coder；
+- `_baseline_experiment()`：baseline 运行后主动审计，异常时调用 Baseline Coder；
 - `_evaluate_candidate()`：代码写入、benchmark grid 逐数据集实验、立即 Validation Filter、Critic、Engineer 循环；
 - subset Good 后才能进入 full-set；
 - 每轮最多 2 个候选，最多 4 轮，累计 4 个成功 idea 后停止；
@@ -153,7 +153,7 @@
 
 实现：
 
-- `integrity_audit()` 分别调用三个模型角色；score verification 重新运行 best workspace 并核对主指标；引用或方法审计失败时调用 Writer 修复并复检；
+- `integrity_audit()` 分别调用三个模型角色；score verification 重新运行 best workspace，核对汇总/逐数据集指标、代码 SHA、消融与 rebuttal 回执；Reference Verifier 接收真实检索结果；Method-Code Auditor 使用 coding 角色；引用或方法审计失败时调用 Writer 修复并复检；
 - score verification 检查 trace 是否有成功 execution receipt；
 - 受保护评估文件阻止 Coding Agent 改评测协议；
 - 所有 artifact、代码快照、日志和回执持久化。

@@ -68,6 +68,10 @@ Integrity 发现：
 ## 5. 论文机制补齐
 
 - 实验后立即 Validation Filter；
+- Baseline 主动审计；
+- Reference Verifier 检索增强；
+- Coding 角色 Method-Code Audit；
+- 汇总/逐数据集 Score Verification；
 - Integrity 真正重跑 best workspace；
 - 引用/方法审计失败后 Writer 修复并复检；
 - ScholarPeer 风格 in-distribution review + Stanford Agentic Reviewer 风格 held-out review；
