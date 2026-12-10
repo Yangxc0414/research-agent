@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import threading
 import uuid
@@ -29,6 +30,11 @@ STAGES = (
 )
 STAGE_IDS = tuple(item[0] for item in STAGES)
 SOURCES = {"local", "real", "arxiv", "fixture"}
+# Design/197: post-placeholder optional artwork jobs. One slot per kind; the two kinds may run
+# concurrently (disjoint read/write fields) while same-kind jobs stay serial.
+ASSET_KINDS = ("figure", "table")
+ASSET_ACTIONS = {"optimize_paper_figure": "figure", "optimize_paper_tables": "table"}
+ASSET_JOB_STATUSES = ("running", "succeeded", "needs_review", "failed", "stale", "abandoned")
 _PROMPTS = Path(__file__).resolve().parents[1] / "modules" / "research-flow" / "prompts"
 LOG = logging.getLogger(__name__)
 MAX_CONTEXT_CHARS = 180000
@@ -316,7 +322,7 @@ def _repositories(context, role):
 
 class ResearchFlowService:
     def __init__(self, project: Path, *, source_root: Path, local_corpus=None, real_corpus=None,
-                 gateway=None, executor=None):
+                 gateway=None, executor=None, asset_executor=None):
         self.project = Path(project).resolve()
         self.source_root = Path(source_root).resolve()
         self.executor_settings_path = self.source_root / "runtime_data" / "method-executor.json"
@@ -325,18 +331,25 @@ class ResearchFlowService:
         self.gateway = gateway
         self.executor = executor or ThreadPoolExecutor(max_workers=2, thread_name_prefix="research-flow")
         self._owns_executor = executor is None
+        # Asset jobs get their own pool: two long DSH tasks must not starve whole-paper
+        # generation for other sessions on the shared executor (design/197 §4.3).
+        self.asset_executor = asset_executor or ThreadPoolExecutor(max_workers=2, thread_name_prefix="research-flow-asset")
+        self._owns_asset_executor = asset_executor is None
         self._futures = {}
+        self._asset_futures = {}
         self._mutex = threading.RLock()
 
     def shutdown(self):
         if self._owns_executor:
             self.executor.shutdown(wait=False)
+        if self._owns_asset_executor:
+            self.asset_executor.shutdown(wait=False)
 
     def capabilities(self):
         return {"local_corpus": bool(self.local_corpus and self.local_corpus.is_dir()),
                 "real_corpus": bool(self.real_corpus and self.real_corpus.is_file()),
                 "network_sources": ["arxiv"], "project_label": self.project.name,
-                "rq_matrix_reuse": True,
+                "rq_matrix_reuse": True, "paper_asset_optimization": True,
                 "stages": [{"id": key, "label": label} for key, label in STAGES]}
 
     def _domain_decision(self, domain, config, payload):
@@ -466,14 +479,48 @@ class ResearchFlowService:
                     stage["status"], stage["error"] = "needs_input", str(exc)
             stage.pop("artifact_ref", None)
         future = self._futures.get(state["session_id"])
-        if public["status"] == "running" and (future is None or future.done()):
+        stage_running = any(item.get("status") == "running" for item in public["stages"])
+        asset_active = bool(self._active_asset_kinds(state["session_id"]))
+        if public["status"] == "running" and stage_running and (future is None or future.done()):
             public["interrupted"] = True
+        elif public["status"] == "running" and not stage_running and not asset_active:
+            # Session-level running came only from (now interrupted or finished) asset jobs;
+            # readers see a waiting workspace while the old draft stays readable (design/197 §4.3).
+            public["status"] = "waiting"
+        public["paper_asset_jobs"] = self._public_asset_jobs(state)
         for artifact in public["artifacts"]:
             artifact["url"] = "/api/research/flows/%s/artifacts/%s" % (state["session_id"], artifact["id"])
             artifact.pop("path", None)
         public.pop("input_refs", None)
         public.pop("generation_token", None)
         return public
+
+    def _public_asset_jobs(self, state):
+        jobs = deepcopy(state.get("paper_asset_jobs") or {})
+        root = self._root(state["session_id"])
+        for kind in ASSET_KINDS:
+            job = jobs.get(kind)
+            if job is None:
+                jobs[kind] = None
+                continue
+            job.pop("job_token", None)
+            if job.get("status") == "running":
+                future = self._asset_futures.get((state["session_id"], kind))
+                if future is None or future.done():
+                    job["interrupted"] = True
+                else:
+                    # Live progress comes from the job directory only; it never commits and so
+                    # never bumps the revision other buttons depend on (design/197 §4.3).
+                    phase = ""
+                    try:
+                        progress = read_json(_inside(root, root / "stages" / "paper" / "jobs"
+                                                     / str(job.get("job_id") or "") / "progress.json"))
+                        candidate = progress.get("phase") if isinstance(progress, dict) else None
+                        phase = candidate if isinstance(candidate, str) else ""
+                    except (ResearchFlowError, OSError, ValueError):
+                        phase = ""
+                    job["progress"] = phase
+        return jobs
 
     def get(self, session_id):
         with self._mutex:
@@ -543,7 +590,8 @@ class ResearchFlowService:
                  "stages": [{"id": key, "label": label, "status": "pending", "attempt": 0,
                              "error": "", "artifact_ref": None} for key, label in STAGES],
                  "decisions": {"domain": self._domain_decision(domain, config, payload)},
-                 "input_refs": {}, "artifacts": [], "warnings": [], "submission_ready": False}
+                 "input_refs": {}, "artifacts": [], "warnings": [], "submission_ready": False,
+                 "paper_asset_jobs": {}}
         with self._lock(root.name):
             self._commit(state, "research.domain_selected")
         return self._start(root.name, "problem", state["revision"])
@@ -1251,24 +1299,13 @@ class ResearchFlowService:
 
         rewrite = state["config"].get("paper_rewrite") or {}
         previous_paper = read_json(self.artifact_path(state["session_id"], rewrite["artifact_id"])) if rewrite.get("artifact_id") else None
-        table_builder = None
-        configured_patch = os.environ.get("RESEARCH_M5_DSH_PATCH")
-        default_patch = self.source_root.parent / "产出" / "dsh-credentials.patch.yml"
-        if previous_paper is None and (configured_patch or default_patch.is_file()):
-            from .paper_table_dsh import design_m5_tables
-
-            patch = Path(configured_patch).expanduser() if configured_patch else default_patch
-            attempt = self._stage(state, "paper")["attempt"]
-            directory = self._root(state["session_id"]) / "stages" / "paper" / str(attempt) / "table-dsh"
-
-            def table_builder(plan, paper, language):
-                return design_m5_tables(plan, paper, language, directory=directory, patch=patch)
-
+        # Design/197 §4.4: the first draft always ships the default method figure and default
+        # tables; DSH table styling is an explicit post-draft action, not a silent first call.
         paper = generate_preexperiment_paper(state["domain"], problem, solution, matrix, plan,
                     layout=state["config"]["layout"], model=self._model("paper", "M5 complete pre-experiment paper"),
                     technology=technology, method_facts=method_facts, read_code=read_code,
                     reference_cards=load_reference_cards() if previous_paper is None else None,
-                    previous_paper=previous_paper, rewrite_sections=rewrite.get("sections"), table_builder=table_builder,
+                    previous_paper=previous_paper, rewrite_sections=rewrite.get("sections"),
                     review_model=self._bound_model("judge", "M5 independent manuscript review"))
         return paper, {}
 
@@ -1281,6 +1318,8 @@ class ResearchFlowService:
                 future = self._futures.get(session_id)
                 if future is not None and not future.done():
                     raise ResearchFlowConflict("本研究正在生成，请等待当前任务完成")
+                if self._active_asset_kinds(session_id):
+                    raise ResearchFlowConflict("图表优化任务正在运行，请等待任务完成后再启动整稿生成")
                 stage = self._stage(state, stage_id)
                 stage.update({"status": "running", "error": "", "attempt": stage["attempt"] + 1})
                 state.update({"status": "running", "current_stage": stage_id, "generation_token": uuid.uuid4().hex})
@@ -1359,6 +1398,22 @@ class ResearchFlowService:
             raise ResearchFlowConflict("当前步骤仍在运行")
 
     def action(self, session_id, action, revision, payload):
+        if action in ASSET_ACTIONS:
+            kind = ASSET_ACTIONS[action]
+            with self._mutex, self._lock(session_id):
+                state = self._load(session_id)
+                self._validate_revision(state, revision)
+                if kind in self._active_asset_kinds(session_id):
+                    raise ResearchFlowConflict("同类图表优化任务正在运行，请等待当前任务完成")
+                current = state["current_stage"]
+                stage = self._stage(state)
+                snapshot = self._start_asset_job(state, session_id, kind, payload, current, stage)
+            # The session file lock is released before submitting so an inline executor cannot
+            # deadlock the worker on its own commit (design/197 §4.3); the mutex still keeps the
+            # same-kind gate atomic with the submission.
+            with self._mutex:
+                self._asset_futures[(session_id, kind)] = self.asset_executor.submit(self._asset_work, snapshot, kind)
+            return self.get(session_id)
         next_stage = None
         reuse_matrix = False
         with self._mutex, self._lock(session_id):
@@ -1366,6 +1421,12 @@ class ResearchFlowService:
             self._validate_revision(state, revision)
             current = state["current_stage"]
             stage = self._stage(state)
+            active_assets = self._active_asset_kinds(session_id)
+            if active_assets:
+                # Design/197 §4.3: whole-paper operations wait while any artwork job runs; the
+                # other artwork kind stays available and read requests are never blocked.
+                if action in ("confirm_paper", "revise", "retry"):
+                    raise ResearchFlowConflict("图表优化任务正在运行，请等待任务完成后再做整稿操作")
             if action == "select_problem":
                 from .research_flow_radar import solution_stage_card
 
@@ -1474,6 +1535,7 @@ class ResearchFlowService:
             elif action == "confirm_paper":
                 _require(current == "paper" and stage["status"] == "awaiting_confirmation", "请先生成完整占位论文")
                 self._fresh_method(state)
+                self._abandon_interrupted_asset_jobs(state, session_id)
                 paper = self._artifact(state, "paper")
                 _require(payload.get("paper_sha256") == paper.get("paper_sha256") and (paper.get("audit") or {}).get("ok"), "请先核对当前版本论文和章节预算")
                 for item in state["artifacts"]:
@@ -1542,6 +1604,7 @@ class ResearchFlowService:
             elif action == "revise":
                 target = str(payload.get("from_stage") or "")
                 _require(target in STAGE_IDS and STAGE_IDS.index(target) <= STAGE_IDS.index(current), "只能修改已经到达的阶段")
+                self._abandon_interrupted_asset_jobs(state, session_id)
                 reuse_matrix = payload.get("reuse_matrix", False)
                 _require(type(reuse_matrix) is bool, "reuse_matrix 必须为布尔值")
                 _require(not reuse_matrix or (target == "experiment" and current in ("paper", "results")),
@@ -1633,3 +1696,366 @@ class ResearchFlowService:
                 _require(path.is_dir(), "本地仓库路径不存在或不在允许根目录内")
                 raw = path.relative_to(self.source_root).as_posix()
             state["config"]["repository_path"] = raw
+
+    # ------------------------------------------------------------------ artwork asset jobs
+
+    def _active_asset_kinds(self, session_id):
+        """Kinds whose in-memory job future is still running; interrupted jobs do not count."""
+        active = []
+        for kind in ASSET_KINDS:
+            future = self._asset_futures.get((session_id, kind))
+            if future is not None and not future.done():
+                active.append(kind)
+        return active
+
+    def _dsh_patch_path(self):
+        configured = os.environ.get("RESEARCH_M5_DSH_PATCH")
+        if configured:
+            return Path(configured).expanduser()
+        return self.source_root.parent / "产出" / "dsh-credentials.patch.yml"
+
+    def _asset_capabilities(self, kind):
+        """Local prerequisites for a DSH artwork job; callers report the missing list verbatim."""
+        from .figure_dsh import DEFAULT_CATALOG, SKILL
+
+        patch = self._dsh_patch_path()
+        missing = []
+        if not patch.is_file():
+            missing.append("DSH 补丁（%s）" % patch.name)
+        if not Path(DEFAULT_CATALOG).is_file():
+            missing.append("论文图表素材库 catalog")
+        if not SKILL.is_file():
+            missing.append("AstraDraw Skill")
+        if not shutil.which("dsh"):
+            missing.append("dsh CLI")
+        return patch, missing
+
+    def _abandon_interrupted_asset_jobs(self, state, session_id):
+        """Confirming H5 or revising abandons interrupted jobs; their work is never auto-applied."""
+        for kind in ASSET_KINDS:
+            job = (state.get("paper_asset_jobs") or {}).get(kind)
+            if isinstance(job, dict) and job.get("status") == "running" \
+                    and kind not in self._active_asset_kinds(session_id):
+                job.update(status="abandoned", finished_at=now_iso(), progress="",
+                           error="用户在优化中断后推进了整稿操作，任务已放弃；半成品未装入论文")
+
+    def _asset_job_inputs(self, state, kind, paper):
+        if kind == "figure":
+            method_text = next((row.get("text") for row in paper.get("sections") or []
+                                if row.get("id") == "method"), "")
+            _require(isinstance(method_text, str) and method_text.strip(), "当前稿没有可绘制的方法节")
+            # A1's artifact_plan carries the intended placement; drafts without a plan entry
+            # still have a FIG-METHOD slot, so fall back to the double-column text width.
+            plan_entry = next((row for row in paper.get("artifact_plan") or []
+                               if isinstance(row, dict) and row.get("artifact") == "FIG-METHOD"), None)
+            _, solution = self._selected(state)
+            labels = [str(item.get("name", item.get("title")) if isinstance(item, dict) else item)
+                      for item in (solution.get("components") or [])]
+            return {"kind": kind, "method_section": method_text, "components": labels,
+                    "artifact_plan_entry": deepcopy(plan_entry),
+                    "paper_width_mm": 85 if isinstance(plan_entry, dict)
+                    and plan_entry.get("width") == "single" else 183,
+                    "language": (paper.get("layout") or {}).get("language", "zh")}
+        return {"kind": kind, "rq_details": deepcopy(paper.get("rq_details") or {}),
+                "slots": deepcopy(paper.get("slots") or []),
+                "language": (paper.get("layout") or {}).get("language", "zh")}
+
+    def _start_asset_job(self, state, session_id, kind, payload, current, stage):
+        """Validate and register one artwork job, then return the committed snapshot to submit.
+
+        The caller submits the worker after the session file lock is released; the job is
+        already durable in the session state at that point, so a crash between commit and
+        submit simply shows up as an interrupted (recoverable) job.
+        """
+        _require(current == "paper" and stage["status"] == "awaiting_confirmation",
+                 "只有当前论文阶段已生成且待确认时才能优化图表")
+        paper = self._artifact(state, "paper")
+        _require((paper.get("audit") or {}).get("ok") is True,
+                 "论文未通过硬性审计，请先处理阻断项；不能借图表优化推进")
+        provided = str(payload.get("paper_sha256") or "")
+        if provided != paper.get("paper_sha256"):
+            raise ResearchFlowConflict("页面稿件不是最新版本，请刷新后再优化图表")
+        resume = payload.get("resume", False)
+        _require(type(resume) is bool, "resume 必须为布尔值")
+        _unused_patch, missing = self._asset_capabilities(kind)
+        _require(not missing, "图表优化缺少本地能力：" + "、".join(missing))
+        root = self._root(session_id)
+        jobs = state.setdefault("paper_asset_jobs", {})
+        prior = jobs.get(kind)
+        reuse_job = None
+        if isinstance(prior, dict) and prior.get("status") == "running" \
+                and kind not in self._active_asset_kinds(session_id):
+            if resume:
+                reuse_job = prior
+            else:
+                prior.update(status="abandoned", finished_at=now_iso(), progress="",
+                             error="中断后未续跑，本槽已按新任务重新开始")
+        job_id = str(reuse_job.get("job_id")) if reuse_job else "asset-" + uuid.uuid4().hex[:12]
+        job_dir = _inside(root, root / "stages" / "paper" / "jobs" / job_id)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        inputs = self._asset_job_inputs(state, kind, paper)
+        if reuse_job:
+            # A resumed job keeps its directory and input snapshot; anything the current draft
+            # changed in this job's read fields means the snapshot is no longer the baseline.
+            saved = read_json(job_dir / "inputs.json") or {}
+            comparable = ("method_section", "components", "artifact_plan_entry", "paper_width_mm",
+                          "rq_details", "slots", "language")
+            _require(all(saved.get(key) == inputs.get(key) for key in comparable),
+                     "中断任务与当前稿基线不一致，请改用重新优化")
+        else:
+            write_json_atomic(job_dir / "inputs.json", inputs)
+        if kind == "figure":
+            method_path = job_dir / "method-source.md"
+            if not method_path.is_file() or method_path.read_text(encoding="utf-8") != inputs["method_section"]:
+                with open(str(method_path), "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(inputs["method_section"])
+        job = dict(reuse_job or {})
+        job.update({"job_id": job_id, "kind": kind, "status": "running",
+                    "base_paper_sha256": paper["paper_sha256"], "result_paper_sha256": "",
+                    "progress": "", "candidate_artifact_ids": [], "error": "",
+                    "started_at": (reuse_job or {}).get("started_at") or now_iso(),
+                    "finished_at": "", "job_token": uuid.uuid4().hex})
+        jobs[kind] = job
+        state["status"] = "running"  # drives polling; the paper stage stays awaiting_confirmation
+        self._commit(state, "research.optimize_paper_%s" % ("figure" if kind == "figure" else "tables"))
+        return deepcopy(state)
+
+    def _asset_work(self, snapshot, kind):
+        session_id = snapshot["session_id"]
+        job = (snapshot.get("paper_asset_jobs") or {}).get(kind) or {}
+        job_id = str(job.get("job_id") or "")
+        root = self._root(session_id)
+        job_dir = _inside(root, root / "stages" / "paper" / "jobs" / job_id)
+        try:
+            base_paper = self._artifact(snapshot, "paper")
+            if base_paper.get("paper_sha256") != job.get("base_paper_sha256"):
+                raise ResearchFlowError("图表优化的基线稿已变化，不能装回本次候选")
+            if kind == "figure":
+                outcome = self._run_figure_job(snapshot, job, job_dir, base_paper)
+            else:
+                outcome = self._run_table_job(snapshot, job, job_dir, base_paper)
+        except Exception as exc:
+            LOG.exception("research paper asset job %s failed", job_id)
+            error = self._asset_error_text(exc, snapshot)
+            outcome = {"status": "failed", "error": error}
+            try:
+                error_path = job_dir / "job-error.json"
+                logs = sorted(path.name for path in job_dir.rglob("*.jsonl"))
+                write_json_atomic(error_path, {"job_id": job_id, "kind": kind, "error": error,
+                                               "logs": logs, "at": now_iso()})
+                outcome["candidates"] = [("job-error", error_path)]
+            except OSError:
+                pass
+        try:
+            with self._mutex, self._lock(session_id):
+                state = self._load(session_id)
+                self._commit_asset_outcome(state, session_id, kind, job, outcome, snapshot)
+        except Exception:
+            LOG.exception("cannot persist research asset job outcome")
+
+    def _run_figure_job(self, snapshot, job, job_dir, base_paper):
+        from .figure_dsh import DEFAULT_CATALOG, compose
+
+        inputs = read_json(job_dir / "inputs.json") or {}
+        width_mm = inputs.get("paper_width_mm")
+        if not isinstance(width_mm, (int, float)) or width_mm <= 0:
+            width_mm = 183
+        figure_dir = job_dir / "figure"
+        scene = figure_dir / "method.scene.json"
+        selection = figure_dir / "asset-selection.json"
+        if figure_dir.is_dir() and not (scene.is_file() and selection.is_file()
+                                        and not (figure_dir / "final").is_dir()):
+            # Nothing resumable (crash before the first scene); drop DSH scratch and start clean.
+            shutil.rmtree(figure_dir, ignore_errors=True)
+        patch, missing = self._asset_capabilities("figure")
+        if missing:
+            raise ResearchFlowError("本机能力缺失：" + "、".join(missing))
+        result = compose(method_path=str(job_dir / "method-source.md"), output_dir=str(figure_dir),
+                         patch_path=str(patch), catalog_path=str(DEFAULT_CATALOG),
+                         timeout=900, kind="method", paper_width_mm=float(width_mm),
+                         progress_path=str(job_dir / "progress.json"))
+        manifest_path = Path(str(result.get("manifest") or ""))
+        manifest = read_json(manifest_path) or {}
+        files = manifest.get("files") if isinstance(manifest.get("files"), dict) else {}
+        svg_path = Path(str(files.get("svg") or ""))
+        if not svg_path.is_file():
+            raise ResearchFlowError("DSH manifest 未登记最终 SVG")
+        if str(manifest.get("svg_sha256") or "") != sha256_file(svg_path):
+            raise ResearchFlowError("候选 SVG 与 manifest 哈希不一致")
+        candidates = [("manifest", manifest_path), ("svg", svg_path), ("review", figure_dir / "review.json")]
+        for key in ("png", "pptx"):
+            extra = Path(str((result.get("files") or {}).get(key) or ""))
+            if extra.is_file():
+                candidates.append((key, extra))
+        outcome = {"status": str(result.get("status") or "needs_review"),
+                   "issues": [str(item) for item in (result.get("issues") or [])][:8],
+                   "asset_ids": [str(item) for item in (result.get("asset_ids") or [])],
+                   "manifest_sha256": sha256_file(manifest_path), "candidates": candidates}
+        if outcome["status"] == "ready":
+            outcome["svg"] = svg_path.read_text(encoding="utf-8")
+        return outcome
+
+    def _run_table_job(self, snapshot, job, job_dir, base_paper):
+        from .paper_table_dsh import design_m5_tables
+
+        patch, missing = self._asset_capabilities("table")
+        if missing:
+            raise ResearchFlowError("本机能力缺失：" + "、".join(missing))
+        progress = job_dir / "progress.json"
+        _write_asset_progress(progress, "table-select")
+        plan = self._read_ref(snapshot, snapshot["input_refs"]["experiment_plan"])
+        language = (base_paper.get("layout") or {}).get("language", "zh")
+        design, tables = design_m5_tables(
+            plan, {"rq_details": deepcopy(base_paper.get("rq_details") or {}),
+                   "slots": deepcopy(base_paper.get("slots") or [])},
+            language, directory=job_dir / "table-dsh", patch=patch, progress_path=progress)
+        _write_asset_progress(progress, "table-validate")
+        record = job_dir / "table-design.json"
+        write_json_atomic(record, {"table_design": design, "rq_ids": [table.get("rq_id") for table in tables],
+                                   "table_ids": [table.get("id") for table in tables]})
+        return {"status": "ready", "table_design": design, "display_tables": tables,
+                "candidates": [("table-design", record)]}
+
+    def _commit_asset_outcome(self, state, session_id, kind, job, outcome, snapshot):
+        current = (state.get("paper_asset_jobs") or {}).get(kind)
+        if not isinstance(current, dict) or current.get("job_token") != job.get("job_token"):
+            return  # the job was abandoned or superseded while running; discard its result
+        stage = self._stage(state, "paper")
+        status = str(outcome.get("status") or "failed")
+        if status == "ready":
+            target = None
+            if (state["current_stage"] == "paper" and stage["status"] == "awaiting_confirmation"
+                    and self._asset_upstream_unchanged(snapshot, state)):
+                paper_now = self._artifact(state, "paper")
+                target = self._resolve_asset_target(state, kind, current["base_paper_sha256"], paper_now)
+            if target is None:
+                current.update(status="stale", finished_at=now_iso(), progress="",
+                               error="提交时基线已不可叠加，候选保留为审计产物；请在最新稿上重新优化")
+            else:
+                from .research_flow_writing import apply_method_figure, apply_table_design
+
+                asset_revision = {"kind": kind, "parent_paper_sha256": target["paper_sha256"],
+                                  "job_base_paper_sha256": current["base_paper_sha256"],
+                                  "job_id": current["job_id"]}
+                if kind == "figure":
+                    asset_revision["manifest_sha256"] = outcome["manifest_sha256"]
+                    merged = apply_method_figure(
+                        target, svg=outcome["svg"], manifest_sha256=outcome["manifest_sha256"],
+                        asset_ids=outcome.get("asset_ids") or [], review_issues=[],
+                        asset_revision=asset_revision)
+                else:
+                    asset_revision["design_sha256"] = canonical_sha256(outcome["table_design"])
+                    merged = apply_table_design(target, outcome["table_design"],
+                                                outcome["display_tables"], asset_revision=asset_revision)
+                stage["attempt"] = stage["attempt"] + 1
+                self._save_stage(state, "paper", merged)
+                # Same status rule as _work: never hard-code awaiting_confirmation (design/197 §5.4).
+                if (merged.get("audit") or {}).get("ok") is True:
+                    stage.update({"status": "awaiting_confirmation", "error": ""})
+                else:
+                    stage.update({"status": "needs_input",
+                                  "error": "图表装回后未通过整稿审计；草稿已保留，请查看审计阻断项。"})
+                current.update(status="succeeded", result_paper_sha256=merged["paper_sha256"],
+                               finished_at=now_iso(), progress="")
+        elif status == "needs_review":
+            current.update(status="needs_review", finished_at=now_iso(), progress="",
+                           error="；".join(outcome.get("issues") or [])[:600])
+        else:
+            current.update(status="failed", error=str(outcome.get("error") or "")[:600],
+                           finished_at=now_iso(), progress="")
+        refs = []
+        for _label, path in outcome.get("candidates") or []:
+            try:
+                refs.append(self._register_job_file(state, current["job_id"], Path(path)))
+            except (ResearchFlowError, OSError, ValueError):
+                continue
+        if refs:
+            current["candidate_artifact_ids"] = [reference["id"] for reference in refs]
+        others_active = [other for other in ASSET_KINDS if other != kind
+                         and other in self._active_asset_kinds(session_id)]
+        if not others_active and not any(item.get("status") == "running" for item in state["stages"]):
+            state["status"] = "waiting"
+        self._commit(state, "research.paper_asset_finished")
+
+    def _resolve_asset_target(self, state, kind, base_hash, paper_now):
+        """Direct commit when the draft is unchanged, else stack along asset_revision links.
+
+        Stacking requires every link to be the *other* artwork kind and this job's read fields
+        to be deep-equal between base and current; anything else (whole-paper rewrite, layout
+        change, same-kind replacement, unreachable base) returns None → stale (design/197 §5.4).
+        """
+        from .research_flow_writing import asset_read_fields_equal
+
+        if paper_now.get("paper_sha256") == base_hash:
+            return paper_now
+        versions = {}
+        root = self._root(state["session_id"])
+        for reference in state["artifacts"]:
+            if reference.get("stage") != "paper" or not str(reference.get("name", "")).startswith("artifact-"):
+                continue
+            try:
+                data = read_json(_inside(root, root / reference["path"]))
+            except (ResearchFlowError, OSError, ValueError):
+                continue
+            if isinstance(data, dict) and isinstance(data.get("paper_sha256"), str):
+                versions.setdefault(data["paper_sha256"], data)
+        node, hops = paper_now, 0
+        while isinstance(node, dict) and node.get("paper_sha256") != base_hash:
+            revision = node.get("asset_revision")
+            if not isinstance(revision, dict) or revision.get("kind") == kind:
+                return None
+            node = versions.get(str(revision.get("parent_paper_sha256") or ""))
+            hops += 1
+            if node is None or hops > 64:
+                return None
+        base = versions.get(base_hash)
+        if not isinstance(base, dict) or not asset_read_fields_equal(base, paper_now, kind):
+            return None
+        return paper_now
+
+    def _asset_upstream_unchanged(self, snapshot, state):
+        """Cheap invariants: the confirmed plan, method receipt and decisions still bind the draft."""
+        before = (snapshot.get("input_refs") or {}).get("experiment_plan") or {}
+        now = (state.get("input_refs") or {}).get("experiment_plan") or {}
+        if before.get("sha256") != now.get("sha256"):
+            return False
+        for stage_id in ("problem", "radar", "method", "experiment"):
+            previous = (self._stage(snapshot, stage_id).get("artifact_ref") or {})
+            current = (self._stage(state, stage_id).get("artifact_ref") or {})
+            if previous.get("sha256") != current.get("sha256"):
+                return False
+        for key in ("problem", "plan", "rq"):
+            if (snapshot.get("decisions") or {}).get(key) != (state.get("decisions") or {}).get(key):
+                return False
+        return True
+
+    def _register_job_file(self, state, job_id, path):
+        root = self._root(state["session_id"])
+        path = _inside(root, Path(path))
+        _require(path.is_file(), "job product file is missing: %s" % path.name)
+        kinds = {".svg": "image", ".png": "image", ".pdf": "pdf", ".json": "json",
+                 ".jsonl": "log", ".md": "markdown", ".pptx": "binary"}
+        reference = {"id": "paper-%s-%s" % (job_id, path.name), "name": path.name, "stage": "paper",
+                     "path": path.relative_to(root).as_posix(), "sha256": sha256_file(path),
+                     "kind": kinds.get(path.suffix.lower(), "binary")}
+        existing = next((item for item in state["artifacts"] if item["id"] == reference["id"]), None)
+        if existing is not None:
+            return existing
+        state["artifacts"].append(reference)
+        return reference
+
+    def _asset_error_text(self, exc, snapshot):
+        detail = str(exc) or type(exc).__name__
+        root = str(self._root(snapshot["session_id"]))
+        for absolute, relative in ((root + os.sep, ""), (root, "run:"), (str(self.source_root) + os.sep, ""),
+                                   (str(self.source_root), "."), (str(self.project), self.project.name)):
+            detail = detail.replace(absolute, relative)
+        return detail.strip()[:600] or type(exc).__name__
+
+
+def _write_asset_progress(path, phase):
+    """Job-local progress notes; read-only for _public and never part of a commit."""
+    try:
+        write_json_atomic(Path(path), {"phase": phase, "at": now_iso()})
+    except OSError:
+        pass

@@ -1549,6 +1549,25 @@ def _trim_to_budget(text, language, maximum):
     return candidate
 
 
+def _display_table_blocks(paper):
+    """Markdown blocks for styled tables, keyed by RQ; only a `styled_tables=v1` paper uses them.
+
+    The explicit marker keeps old artifacts byte-stable under `_render`, including the M6
+    `fill_working_draft` markdown-equality check, and replaces (not duplicates) the default
+    table so every slot token still occurs exactly once.
+    """
+    if (paper.get("asset_rendering") or {}).get("styled_tables") != "v1":
+        return {}
+    from .paper_tables import render_table_markdown
+
+    blocks = {}
+    for table in paper.get("display_tables") or []:
+        if isinstance(table, dict) and table.get("rq_id"):
+            blocks.setdefault(table["rq_id"], []).append(
+                render_table_markdown(table, paper.get("slots") or []))
+    return blocks
+
+
 def _render(paper):
     lines = ["# " + _md(paper.get("title", "Research working draft")), "", "Unpublished; not approved for submission.", ""]
     if paper.get("fixture_mode"):
@@ -1589,12 +1608,16 @@ def _render(paper):
                     lines.append("| " + " | ".join(map(_md, cells)) + " |")
                 lines.append("")
             rq_details = paper.get("rq_details", {})
+            styled_blocks = _display_table_blocks(paper)
             for table in paper["tables"]:
                 rq_id = table["rq_id"]
                 if rq_id in rq_details:
                     lines.extend(["### " + _md(rq_id + " " + rq_details[rq_id]["question"]), "",
                                   _md(rq_details[rq_id]["rationale"]), ""])
-                lines.extend([table["markdown"], ""])
+                if rq_id in styled_blocks:
+                    lines.extend(block + "\n" for block in styled_blocks[rq_id])
+                else:
+                    lines.extend([table["markdown"], ""])
                 if rq_id in paper.get("result_notes", {}):
                     lines.extend([_md(paper["result_notes"][rq_id]), ""])
             for table in paper.get("answerability_tables", []):
@@ -1615,6 +1638,85 @@ def _check_tokens(markdown, slots):
     if (sorted(tokens) != sorted(slot["token"] for slot in slots)
             or markdown.count("{{") != len(tokens) or markdown.count("}}") != len(tokens)):
         raise ValueError("unknown, missing or duplicate result slot token")
+
+
+# Fields an asset job reads from the base paper (design/197 §5.4). A later commit may only
+# stack onto a newer version when these fields are deep-equal to the job's baseline.
+ASSET_READ_FIELDS = {
+    "figure": ("sections", "artifact_plan"),
+    "table": ("slots", "rq_details", "experiment_plan_sha256"),
+}
+
+# Everything an asset merge must leave untouched; asserted after every merge so a regression
+# in the helpers cannot silently rewrite prose, slots or the M6 bindings.
+_ASSET_UNCHANGED_FIELDS = ("schema_version", "phase", "status", "title", "contributions",
+                           "comparison_rows", "rq_details", "result_notes", "experiment_settings",
+                           "sections", "tables", "answerability_tables", "slots", "references",
+                           "layout", "writing_inputs", "latex_template", "experiment_plan_sha256",
+                           "fixture_mode", "submission_ready")
+
+
+def asset_read_fields_equal(paper_a, paper_b, kind):
+    if kind not in ASSET_READ_FIELDS:
+        raise ValueError("unknown asset kind: %s" % kind)
+    return all(copy.deepcopy(paper_a.get(field)) == copy.deepcopy(paper_b.get(field))
+               for field in ASSET_READ_FIELDS[kind])
+
+
+def _finish_asset_merge(result, original, asset_revision):
+    for field in _ASSET_UNCHANGED_FIELDS:
+        if copy.deepcopy(result.get(field)) != copy.deepcopy(original.get(field)):
+            raise ValueError("asset merge touched protected field: %s" % field)
+    result["asset_revision"] = copy.deepcopy(asset_revision)
+    result["markdown"] = _render(result)
+    result["latex"] = render_working_latex(result)
+    _check_tokens(result["markdown"], result["slots"])
+    return _seal(result, "paper_sha256")
+
+
+def apply_method_figure(paper, *, svg, manifest_sha256, asset_ids, review_issues=None,
+                        asset_revision=None):
+    """Replace only the FIG-METHOD asset fields with a reviewed workflow figure (design/197 §5.2)."""
+    result = copy.deepcopy(paper)
+    target = next((figure for figure in result["figures"]
+                   if figure.get("figure_id") == "FIG-METHOD" and figure.get("kind") == "schematic"), None)
+    if target is None:
+        raise ValueError("paper has no FIG-METHOD schematic to replace")
+    if not isinstance(svg, str) or not svg.lstrip().startswith("<svg"):
+        raise ValueError("candidate figure is not an SVG document")
+    if re.search(r"(?i)<\s*script", svg):
+        raise ValueError("candidate figure SVG contains script content")
+    issues = [str(item) for item in (review_issues or [])]
+    target.update({
+        "svg": svg,
+        "publication_asset": True,
+        "drawing_status": "ready",
+        "drawing_issues": [],
+        "manifest_sha256": str(manifest_sha256),
+        "asset_ids": [str(item) for item in (asset_ids or [])],
+        "figure_source": "figure_dsh_workflow",
+        "review_passed": True,
+        "review_issues": issues,
+    })
+    if not str(target.get("caption") or "").strip():
+        target["caption"] = ("Method workflow redrawn from the confirmed method section; "
+                             "schematic, not measured evidence.")
+    result.setdefault("audit", {}).setdefault("checks", {})["method_figure_from_workflow"] = True
+    return _finish_asset_merge(result, paper, asset_revision or {})
+
+
+def apply_table_design(paper, table_design, display_tables, *, asset_revision=None):
+    """Replace only table_design/display_tables and enable styled-table Markdown (design/197 §5.3)."""
+    if not isinstance(table_design, dict) or not isinstance(display_tables, list):
+        raise ValueError("table design must pair an object with a list of display tables")
+    result = copy.deepcopy(paper)
+    result["table_design"] = copy.deepcopy(table_design)
+    result["display_tables"] = copy.deepcopy(display_tables)
+    rendering = dict(result.get("asset_rendering") or {})
+    rendering["styled_tables"] = "v1"
+    result["asset_rendering"] = rendering
+    result.setdefault("audit", {}).setdefault("checks", {})["styled_tables_v1"] = True
+    return _finish_asset_merge(result, paper, asset_revision or {})
 
 
 def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *,
@@ -1705,6 +1807,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     rq_details = {question["id"]: {"question": question["question"], "kind": question["kind"],
                     "rationale": design["rationale"]} for question, design in zip(experiment_plan["questions"], experiment_plan["rq_designs"])}
     table_design, display_tables = None, []
+    inherited_asset_rendering = None
     if previous_paper is not None:
         schematic = copy.deepcopy(next(
             (figure for figure in previous_paper.get("figures", []) if figure["figure_id"] == schematic["figure_id"]),
@@ -1712,6 +1815,11 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
         ))
         table_design = copy.deepcopy(previous_paper.get("table_design"))
         display_tables = copy.deepcopy(previous_paper.get("display_tables") or [])
+        # A rewrite keeps the styled-table marker and the workflow figure's source fields so
+        # Markdown stays consistent with the LaTeX/PDF; asset_revision is intentionally NOT
+        # inherited (a rewrite is a fresh whole-paper version and breaks the stacking chain).
+        if previous_paper.get("asset_rendering"):
+            inherited_asset_rendering = copy.deepcopy(previous_paper["asset_rendering"])
     citation_plan = {}
     reused_writing = previous_paper.get("writing_inputs") if previous_paper is not None and rewrite_sections is not None else None
     if method_facts is not None and method_facts["code_sha256"] != experiment_plan.get("code_sha256"):
@@ -2193,6 +2301,8 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     if visual_material or display_tables:
         result["table_design"] = table_design
         result["display_tables"] = display_tables
+        if inherited_asset_rendering is not None:
+            result["asset_rendering"] = inherited_asset_rendering
         if schematic.get("drawing_status") == "needs_review":
             result["audit"]["editorial_suggestions"].extend(schematic["drawing_issues"])
     if previous_paper is not None:

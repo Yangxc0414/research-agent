@@ -35,3 +35,61 @@ test("conflicts require explicit recovery; ordinary form lists are not JSON", ()
   assert.equal(isConflict(new Error("500 server")), false);
   assert.deepEqual(splitList("baseline， method\ndataset, "), ["baseline", "method", "dataset"]);
 });
+
+// Artwork asset optimization entries (design/197 §9.2)
+import { anyAssetJobActive, assetPhaseLabel, assetRowState, nextPollDelay } from "../src/features/research-flow/assetJobs.ts";
+import type { PaperAssetJob, WorkingPaper } from "../src/adapters/researchFlowApi.ts";
+
+const emptyPaper = { paper_sha256: "p0", figures: [], tables: [] } as unknown as WorkingPaper;
+const job = (patch: Partial<PaperAssetJob> & Pick<PaperAssetJob, "status">): PaperAssetJob => ({
+  job_id: "asset-x", kind: patch.kind ?? "figure", base_paper_sha256: "p0", result_paper_sha256: "",
+  progress: "", candidate_artifact_ids: [], error: "", started_at: "2026-12-10T08:00:00Z",
+  finished_at: "", ...patch,
+} as PaperAssetJob);
+
+test("an interrupted job is not an active job, so the other entry stays usable", () => {
+  assert.equal(anyAssetJobActive({ figure: job({ status: "running" }), table: null }), true);
+  assert.equal(anyAssetJobActive({ figure: job({ status: "running", interrupted: true }), table: null }), false);
+  assert.equal(anyAssetJobActive({ figure: job({ status: "running", interrupted: true }), table: job({ status: "running" }) }), true);
+  assert.equal(anyAssetJobActive({ figure: job({ status: "succeeded" }), table: job({ status: "failed" }) }), false);
+});
+
+test("button wording always describes the real outcome per job state", () => {
+  assert.equal(assetRowState("figure", null, emptyPaper).primaryLabel, "优化方法图并插入");
+  assert.equal(assetRowState("figure", job({ status: "running" }), emptyPaper).primaryLabel, "正在优化方法图…");
+  assert.equal(assetRowState("table", job({ status: "failed" }), emptyPaper).primaryLabel, "重试优化结果表并插入");
+  assert.equal(assetRowState("figure", job({ status: "stale" }), emptyPaper).primaryLabel, "在最新稿上重新优化方法图");
+  assert.equal(assetRowState("figure", job({ status: "succeeded", result_paper_sha256: "p0" }), emptyPaper).primaryLabel, "重新优化方法图并插入");
+  assert.equal(assetRowState("figure", job({ status: "needs_review" }), emptyPaper).primaryLabel, "优化方法图并插入");
+});
+
+test("inserted and already-applied markers follow the current draft, not the job alone", () => {
+  const appliedPaper = {
+    paper_sha256: "p9",
+    figures: [{ figure_id: "FIG-METHOD", kind: "schematic", caption: "x", publication_asset: true }],
+  } as unknown as WorkingPaper;
+  const staleJob = job({ status: "succeeded", result_paper_sha256: "p0" });
+  assert.equal(assetRowState("figure", staleJob, emptyPaper).inserted, true);
+  assert.equal(assetRowState("figure", staleJob, appliedPaper).inserted, false);
+  assert.equal(assetRowState("figure", null, appliedPaper).alreadyApplied, true);
+  const styledPaper = { paper_sha256: "p9", tables: [], asset_rendering: { styled_tables: "v1" } } as unknown as WorkingPaper;
+  assert.equal(assetRowState("table", null, styledPaper).alreadyApplied, true);
+});
+
+test("long artwork jobs poll with 2s→15s backoff and no fixed cap", () => {
+  assert.equal(nextPollDelay(1, false), 2000);
+  assert.equal(nextPollDelay(90, false), 2000);
+  assert.equal(nextPollDelay(1, true), 2000);
+  assert.ok(nextPollDelay(5, true) > nextPollDelay(2, true));
+  assert.equal(nextPollDelay(500, true), 15000);
+  assert.ok(nextPollDelay(500, true) <= 15000);
+});
+
+test("job progress phases map to explainable stage labels", () => {
+  assert.equal(assetPhaseLabel("draw-2"), "绘制场景（第 2 轮）");
+  assert.equal(assetPhaseLabel("review-1"), "独立看图审阅（第 1 轮）");
+  assert.equal(assetPhaseLabel("table-design-3"), "选取范表并生成版式（第 3 轮）");
+  assert.equal(assetPhaseLabel("table-validate"), "校验槽位覆盖");
+  assert.equal(assetPhaseLabel("export"), "导出 SVG / PNG / PPTX");
+  assert.equal(assetPhaseLabel(""), "");
+});

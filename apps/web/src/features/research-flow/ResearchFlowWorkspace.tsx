@@ -8,6 +8,7 @@ import { HostModelPanel } from "../../components/HostModelPanel";
 import { NewResearch } from "./NewResearch";
 import { PlanStep, ProblemStep } from "./ProblemAndPlan";
 import { ExperimentStep, PaperLayoutEditor, PaperPreview } from "./ResearchOutputs";
+import { PaperAssetJobsPanel } from "./AssetOptimization";
 import { ExecutionStep } from "./ExecutionStep";
 import { MethodSetup } from "./MethodSetup";
 import { StageFlowNav } from "./StageFlowNav";
@@ -15,6 +16,7 @@ import { StageIOPanel } from "./StageIOPanel";
 import { ConfirmationPanel } from "./ConfirmationPanel";
 import { FlowDraftProvider } from "./drafts";
 import { activeStageArtifacts, errorText, FLOW_STEPS, isConflict, statusLabel } from "./presentation";
+import { anyAssetJobActive, nextPollDelay } from "./assetJobs";
 import "../../styles/research-flow.css";
 import { RadarProgress } from "./RadarProgress";
 const SettingsPage = lazy(() => import("../../components/settings/SettingsPage").then((module) => ({ default: module.SettingsPage })));
@@ -118,29 +120,43 @@ export function ResearchFlowWorkspace() {
   }, [accept]);
 
   const running = Boolean(session && !session.interrupted && (session.status === "running" || session.stages.some((stage) => stage.status === "running")));
+  const assetJobsActive = anyAssetJobActive(session?.paper_asset_jobs);
   useEffect(() => {
     setPollNote("");
-    if (!selectedId || !running) return;
+    if (!selectedId || (!running && !assetJobsActive)) return;
     let cancelled = false;
     let timer = 0;
     let attempts = 0;
+    let detachVisibility = () => {};
+    const schedule = (delay: number) => {
+      if (document.hidden) {
+        // Pause polling while the tab is hidden; refresh immediately on return (design/197 §3.3).
+        const resume = () => { if (!cancelled) void poll(); };
+        document.addEventListener("visibilitychange", resume, { once: true });
+        detachVisibility = () => document.removeEventListener("visibilitychange", resume);
+        return;
+      }
+      timer = window.setTimeout(() => void poll(), delay);
+    };
     const poll = async () => {
       try {
         const value = await researchFlowApi.get(selectedId);
         if (cancelled) return;
         const previousStage = latest.current?.current_stage;
         accept(value, viewedStageRef.current === previousStage && previousStage !== value.current_stage);
-        if (value.interrupted || (value.status !== "running" && !value.stages.some((stage) => stage.status === "running"))) return;
+        const jobs = value.paper_asset_jobs;
+        const assetStill = anyAssetJobActive(jobs);
+        if (value.interrupted || (!assetStill && value.status !== "running" && !value.stages.some((stage) => stage.status === "running"))) return;
         attempts += 1;
-        if (attempts >= 60) { setPollNote("自动刷新已暂停（达到本轮上限）。任务可能仍在运行；可手动刷新，不要重复提交。"); return; }
-        timer = window.setTimeout(() => void poll(), 2000);
+        if (!assetStill && attempts >= 60) { setPollNote("自动刷新已暂停（达到本轮上限）。任务可能仍在运行；可手动刷新，不要重复提交。"); return; }
+        schedule(nextPollDelay(attempts, assetStill));
       } catch (caught) {
         if (!cancelled) { setPollNote(`自动刷新已停止：${errorText(caught)}。请恢复连接后手动刷新。`); setReadError(true); }
       }
     };
     timer = window.setTimeout(() => void poll(), 1500);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [selectedId, running, pollRestart, accept]);
+    return () => { cancelled = true; window.clearTimeout(timer); detachVisibility(); };
+  }, [selectedId, running, assetJobsActive, pollRestart, accept]);
 
   const act = async (action: FlowAction, payload: Record<string, unknown> = {}): Promise<ResearchSession | null> => {
     const current = latest.current;
@@ -275,18 +291,21 @@ export function ResearchFlowWorkspace() {
             </>}
             {viewedStage === "paper" && paper && <><PaperPreview paper={paper} downloads={draftActions} canConfirm={stage.id === session.current_stage && stage.status === "awaiting_confirmation"} />
               {stage.id === session.current_stage && stage.status === "awaiting_confirmation" && <div id="rf-paper-confirm" tabIndex={-1} className="rf-paper-confirm">
-                <PaperLayoutEditor key={paper.paper_sha256} paper={paper} disabled={disabled} act={act} />
+                <PaperLayoutEditor key={paper.paper_sha256} paper={paper} disabled={disabled || assetJobsActive} act={act} />
+                <PaperAssetJobsPanel session={session} paper={paper} disabled={busy || readError} act={act} />
                 {confirmationNote}
-                <div className="rf-actions"><button type="button" className="rf-primary" disabled={disabled || !paper.audit?.ok || !paper.paper_sha256} onClick={() => void act("confirm_paper", { paper_sha256: paper.paper_sha256 })}>确认论文与实验安排</button>
-                  <span className="rf-muted">下一步核对正式实验命令并授权执行。</span></div>
+                <div className="rf-actions"><button type="button" className="rf-primary" disabled={disabled || assetJobsActive || !paper.audit?.ok || !paper.paper_sha256} onClick={() => void act("confirm_paper", { paper_sha256: paper.paper_sha256 })}>确认论文与实验安排</button>
+                  {assetJobsActive
+                    ? <span className="rf-muted">图表优化正在运行；结束后才能确认论文或调整篇幅。</span>
+                    : <span className="rf-muted">下一步核对正式实验命令并授权执行。</span>}</div>
               </div>}</>}
             {viewedStage === "results" && results && (results.paper?.status === "filled_unpublished" ? <PaperPreview paper={results.paper} downloads={draftActions} /> : <ExecutionStep plan={results.execution_plan} session={session} purpose="confirmatory" disabled={disabled} act={act} onBusy={setExecutionBusy} refresh={refresh} />)}
           </div>}
           {stage?.status !== "pending" && <div className="rf-recovery">
-            {stage?.id === session.current_stage && (session.interrupted || (viewedStage !== "method" && ["failed", "needs_model", "needs_input", "needs_execution"].includes(stage?.status ?? ""))) && <button type="button" disabled={locked || readError} onClick={() => void act("retry")}>重试当前步骤</button>}
+            {stage?.id === session.current_stage && (session.interrupted || (viewedStage !== "method" && ["failed", "needs_model", "needs_input", "needs_execution"].includes(stage?.status ?? ""))) && <button type="button" disabled={locked || readError || assetJobsActive} onClick={() => void act("retry")}>重试当前步骤</button>}
             {viewedStage === "method" && ["failed", "needs_input"].includes(stage?.status ?? "") && method?.execution_plan &&
               <button type="button" disabled={locked || readError} onClick={() => void act("retry", { reuse_workspace: true })}>复用已生成工作副本重验</button>}
-            <button type="button" disabled={locked || running} onClick={() => { setReviseStage(viewedStage); setRevisedDomain(session.domain); setRevisionFeedback(""); setRewriteSections([]); }}>返回修改此步</button>
+            <button type="button" disabled={locked || running || assetJobsActive} onClick={() => { setReviseStage(viewedStage); setRevisedDomain(session.domain); setRevisionFeedback(""); setRewriteSections([]); }}>返回修改此步</button>
             {reviseStage && <form className="rf-notice rf-fields" onSubmit={(event) => {
               event.preventDefault();
               const changes = reviseStage === "problem" ? { domain: revisedDomain.trim(), feedback: revisionFeedback } :

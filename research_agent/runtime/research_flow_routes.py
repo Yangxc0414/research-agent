@@ -29,7 +29,8 @@ class ResearchFlowCreate(BaseModel):
 
 
 class ResearchFlowAction(BaseModel):
-    action: Literal["select_problem", "select_plan", "confirm_rqs", "confirm_paper", "ingest_execution", "retry", "revise"]
+    action: Literal["select_problem", "select_plan", "confirm_rqs", "confirm_paper", "ingest_execution",
+                    "retry", "revise", "optimize_paper_figure", "optimize_paper_tables"]
     expected_revision: int = Field(ge=1, strict=True)
     payload: Dict[str, Any] = Field(default_factory=dict)
 

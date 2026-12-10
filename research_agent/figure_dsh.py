@@ -12,11 +12,21 @@ from pathlib import Path
 from .adapters.astradraw_renderer import render_figure_svg
 from .figure_workflow import FigureWorkflowError, render_scene
 from .paths import REPO_ROOT
-from .storage import write_json_atomic
+from .storage import now_iso, write_json_atomic
 
 
 SKILL = REPO_ROOT / "research_agent" / "vendor" / "astradraw" / "SKILL.md"
 DEFAULT_CATALOG = REPO_ROOT.parent / "材料" / "论文图表素材库" / "catalog.json"
+
+
+def _write_progress(path, phase):
+    """Optional job progress note (design/197 §4.3); failures never break the composition."""
+    if not path:
+        return
+    try:
+        write_json_atomic(Path(path), {"phase": phase, "at": now_iso()})
+    except OSError:
+        pass
 
 
 def _dsh_command():
@@ -77,7 +87,7 @@ def _run_dsh(prompt, directory, patch, label, timeout):
                 process.kill()
                 process.communicate()
                 raise FigureWorkflowError("DSH %s exceeded %d seconds; see %s" %
-                                          (label, timeout, log))
+                                          (label, timeout, log.name))
             finally:
                 done.set()
                 watcher.join()
@@ -85,7 +95,7 @@ def _run_dsh(prompt, directory, patch, label, timeout):
         raise FigureWorkflowError("DSH %s could not start: %s" % (label, exc))
     if process.returncode:
         raise FigureWorkflowError("DSH %s failed; see %s: %s" %
-                                  (label, log, stderr.strip()[-300:]))
+                                  (label, log.name, stderr.strip()[-300:]))
     print("[figure] %s: finished" % label, file=sys.stderr, flush=True)
     reads = []
     for line in log.read_text(encoding="utf-8").splitlines():
@@ -183,7 +193,7 @@ def _save_pptx(scene, target):
 
 
 def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
-            kind="method", run_path=None, paper_width_mm=183):
+            kind="method", run_path=None, paper_width_mm=183, progress_path=None):
     output = Path(output_dir).resolve()
     patch = Path(patch_path).resolve()
     catalog = Path(catalog_path or DEFAULT_CATALOG).resolve()
@@ -262,6 +272,7 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
             ) % (scene_path, json.dumps(issues, ensure_ascii=False), method_path,
                  preview_path, selection_path)
         if not (resume and attempt == 0):
+            _write_progress(progress_path, "draw-%d" % (attempt + 1))
             _run_dsh(prompt, output, patch, "draw-%d" % attempt, timeout)
         from .figure_workflow import _load_scene
         scene = _load_scene(scene_path)
@@ -270,6 +281,7 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
         print("[figure] preview: ready", file=sys.stderr, flush=True)
         if review_path.exists():
             review_path.unlink()
+        _write_progress(progress_path, "review-%d" % (attempt + 1))
         review_prompt = (
             "Independently review this scientific figure. Read source %s, scene %s, and asset selection %s. "
             "Inspect the rendered preview %s with read_image. "
@@ -297,6 +309,7 @@ def compose(method_path, output_dir, patch_path, catalog_path=None, timeout=900,
             break
     final = output / "final"
     print("[figure] export: started", file=sys.stderr, flush=True)
+    _write_progress(progress_path, "export")
     render_scene(scene_path, final, formats=("svg",), output_name=kind)
     png = final / (kind + ".png")
     shutil.copyfile(str(preview_path), str(png))

@@ -101,6 +101,29 @@ export interface PlanConfiguration {
   methods: string[]; datasets: string[]; metrics: Array<{ id: string; unit: string }>;
   seeds: number[]; budget_seconds: number;
 }
+export interface DisplayTableRow {
+  values: string[];
+  cell_ids?: Array<string | null>;
+  group?: string;
+  best_columns?: number[];
+}
+export interface DisplayTable {
+  id: string; rq_id: string; caption: string; note?: string;
+  headers: string[]; label_columns: number; rows: DisplayTableRow[];
+  single_column?: boolean; metric_groups?: Array<[string, number]>;
+  primary_columns?: number[]; pending?: string;
+}
+export interface PaperFigureExtra {
+  figure_id: string; kind: string; svg?: string; caption: string;
+  publication_asset?: boolean; drawing_status?: string; drawing_issues?: string[];
+  components?: string[]; manifest_sha256?: string; asset_ids?: string[];
+  figure_source?: string; review_passed?: boolean; review_issues?: string[];
+}
+export interface PaperAssetRevision {
+  kind: "figure" | "table";
+  parent_paper_sha256: string; job_base_paper_sha256: string; job_id: string;
+  manifest_sha256?: string; design_sha256?: string;
+}
 export interface WorkingPaper {
   phase: string; status: string;
   sections: Array<{ id: string; title: string; text: string; word_count: number; budget_min: number; budget_max: number }>;
@@ -117,6 +140,11 @@ export interface WorkingPaper {
     }>;
   };
   tables: Array<Record<string, unknown>>;
+  display_tables?: DisplayTable[];
+  table_design?: { references?: Array<{ id: string; borrow?: string; source?: string; note?: string }>; [key: string]: unknown };
+  asset_rendering?: { styled_tables?: string; [key: string]: unknown };
+  asset_revision?: PaperAssetRevision;
+  artifact_plan?: Array<{ artifact: string; section: string; width: string; purpose?: string }>;
   answerability_tables?: Array<{
     table_id: string; rq_id: string; caption: string; markdown: string; row_key?: string[];
     expected_coverage?: { seeds: string; allow_empty_groups: boolean; groups: Array<string | number> };
@@ -127,7 +155,7 @@ export interface WorkingPaper {
   answerability_pending?: Array<{ rq_id: string; column: string; reason: string;
     dimension_values?: Record<string, string>; expected_seeds?: number[]; received_seeds?: number[]; missing_seeds?: number[] }>;
   slots: Array<{ slot_id: string; token: string; metric: string; [key: string]: unknown }>;
-  figures: Array<{ figure_id: string; kind: string; svg?: string; caption: string }>;
+  figures: PaperFigureExtra[];
   markdown: string; layout: Record<string, unknown>;
   latex?: string;
   contributions?: string[];
@@ -202,6 +230,15 @@ export interface RadarAttempt {
     model?: string; reply?: string; finished_at?: string }[];
 }
 export interface FlowArtifact { id: string; name: string; stage: StageId; url: string; kind: string }
+export type PaperAssetJobStatus = "running" | "succeeded" | "needs_review" | "failed" | "stale" | "abandoned";
+export interface PaperAssetJob {
+  job_id: string; kind: "figure" | "table"; status: PaperAssetJobStatus;
+  interrupted?: boolean;
+  base_paper_sha256: string; result_paper_sha256: string;
+  progress: string; candidate_artifact_ids: string[];
+  error: string; started_at: string; finished_at: string;
+}
+export interface PaperAssetJobs { figure: PaperAssetJob | null; table: PaperAssetJob | null }
 export interface ResearchSession {
   schema_version: "research-session-0.1";
   session_id: string; domain: string; revision: number; status: string;
@@ -210,19 +247,21 @@ export interface ResearchSession {
     repository_url?: string; repository_path?: string; execution?: ExecutionConfiguration };
   decisions: Record<string, unknown>; artifacts: FlowArtifact[]; warnings: string[];
   pending_host_model?: unknown; pending_turn?: unknown; next_action?: unknown; interrupted?: boolean;
+  paper_asset_jobs?: PaperAssetJobs;
 }
 export type FlowSummary = Pick<ResearchSession, "session_id" | "domain" | "status" | "current_stage" | "updated_at" | "revision">;
 export interface FlowIndex {
   sessions: FlowSummary[];
   capabilities: { local_corpus: boolean; real_corpus: boolean; network_sources: string[];
-    stages: Array<{ id: StageId; label: string }>; project_label: string };
+    stages: Array<{ id: StageId; label: string }>; project_label: string; paper_asset_optimization?: boolean };
 }
 export interface CreateFlow {
   domain: string; source: FlowSource; technology_source: FlowSource; allow_network: boolean;
   max_sources?: number; technology_max_sources?: number; observations?: string; repository_url?: string; reading_repository_path?: string;
   human_reason?: string; allow_publication_lookup?: boolean;
 }
-export type FlowAction = "select_problem" | "select_plan" | "ingest_execution" | "confirm_rqs" | "confirm_paper" | "retry" | "revise";
+export type FlowAction = "select_problem" | "select_plan" | "ingest_execution" | "confirm_rqs" | "confirm_paper" | "retry" | "revise"
+  | "optimize_paper_figure" | "optimize_paper_tables";
 const root = "/api/research/flows";
 const sessionPath = (id: string) => `${root}/${encodeURIComponent(id)}`;
 export const researchFlowApi = {

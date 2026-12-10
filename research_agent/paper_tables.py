@@ -15,7 +15,7 @@ from .models import GatewayStore, ModelGateway, ModelProfile, ProviderConfig, Se
 from .models.gateway import GatewayModelPort
 from .models.types import ThinkingConfig
 from .research_flow_latex import _text as latex_text
-from .research_flow_writing import CELL_FIELDS, _check_hash, _validate_plan, fill_working_draft
+from .research_flow_writing import CELL_FIELDS, _check_hash, _md, _validate_plan, fill_working_draft
 from .storage import write_json_atomic
 ROW_KEYS = ("method", "dataset", "condition", "split_id")
 
@@ -229,6 +229,42 @@ def build_tables(plan, slots, design, language):
                     "pending": pending,
                 })
     return tables
+
+
+def render_table_markdown(table, slots):
+    """Validatable Markdown for a styled table; each planned cell keeps its slot token.
+
+    The pending value of every registered cell carries the slot token as an HTML comment so
+    `_check_tokens` can still prove the layout covers each planned result exactly once. Metric
+    group spans exist only in the web/LaTeX renderers; Markdown keeps a flat header.
+    """
+    by_cell = {slot["cell_id"]: slot for slot in slots}
+    lines = ["**%s**" % _md(table["caption"]), "",
+             "| " + " | ".join(
+                 ("**%s**" if index in table.get("primary_columns", []) else "%s") % _md(header)
+                 for index, header in enumerate(table["headers"])) + " |",
+             "| " + " | ".join("---" for _ in table["headers"]) + " |"]
+    for item in table["rows"]:
+        values = [str(value) for value in item["values"]]
+        cell_ids = list(item.get("cell_ids") or [])
+        offset = len(values) - len(cell_ids)
+        cells = [_md(value) for value in values[:offset]] if offset > 0 else []
+        for position, (value, cell_id) in enumerate(zip(values[offset:], cell_ids)):
+            text = _md(value)
+            slot = by_cell.get(cell_id)
+            if slot is not None and "display" not in slot:
+                text = "%s <!-- %s -->" % (text, slot["token"])
+            if position + offset in item.get("best_columns", []):
+                text = "**%s**" % text
+            cells.append(text)
+        group = item.get("group")
+        if group is not None and group != "":
+            cells = ["**%s**" % _md(group)] + [""] * max(0, len(values) - 1)
+        lines.append("| " + " | ".join(cells) + " |")
+    note = str(table.get("note") or "").strip()
+    if note:
+        lines.extend(["", "*%s*" % _md(note)])
+    return "\n".join(lines)
 
 
 def render_table_latex(table):

@@ -1,9 +1,41 @@
 import type { ReactNode } from "react";
+import { Fragment } from "react";
 import { useFlowDraft } from "./drafts";
-import type { StageArtifacts, WorkingPaper } from "../../adapters/researchFlowApi";
+import type { DisplayTable, StageArtifacts, WorkingPaper } from "../../adapters/researchFlowApi";
 import type { Act } from "./ProblemAndPlan";
 import { splitList, statusLabel } from "./presentation";
 const kindLabels = { overall: "总体效果", diagnostic: "机制诊断", ablation: "消融" };
+
+function StyledTablesView({ tables }: { tables: DisplayTable[] }) {
+  return <div className="rf-styled-tables">{tables.map((table) => {
+    const groups = (table.metric_groups ?? []).filter(([label]) => label);
+    let lastGroup: string | undefined;
+    return <figure className="rf-styled-table" key={table.id}>
+      <figcaption>{table.caption}</figcaption>
+      <div className="rf-table-scroll" tabIndex={0} aria-label={table.caption}><table>
+        {groups.length > 0 && <thead><tr className="rf-metric-groups">
+          {Array.from({ length: table.label_columns }).map((_unused, index) => <th key={`label-${index}`} aria-hidden="true" />)}
+          {groups.map(([label, span], index) => <th key={`group-${index}`} colSpan={span}>{label}</th>)}
+        </tr></thead>}
+        <thead><tr>{table.headers.map((header, index) =>
+          <th key={header + index} scope="col" className={index >= table.label_columns ? "rf-cell-num" : undefined}
+              data-primary={table.primary_columns?.includes(index) ? "true" : undefined}>{header}</th>)}</tr></thead>
+        <tbody>{table.rows.map((row, rowIndex) => {
+          const groupHeader = row.group !== undefined && row.group !== lastGroup
+            ? <tr className="rf-row-group" key={`group-${rowIndex}`}><td colSpan={table.headers.length}>{row.group}</td></tr>
+            : null;
+          lastGroup = row.group;
+          return <Fragment key={`row-${rowIndex}`}>{groupHeader}
+            <tr>{row.values.map((value, cellIndex) =>
+              <td key={cellIndex} className={cellIndex >= table.label_columns ? "rf-cell-num" : undefined}
+                  data-pending={value === table.pending || value === "—" ? "true" : undefined}>{value}</td>)}</tr>
+          </Fragment>;
+        })}</tbody>
+      </table></div>
+      {table.note && <p className="rf-muted">{table.note}</p>}
+    </figure>;
+  })}</div>;
+}
 
 export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act }: { artifact: StageArtifacts["experiment"]; sessionId: string; disabled: boolean; reviewOnly: boolean; act: Act }) {
   const { matrix, plan_config: config } = artifact;
@@ -130,6 +162,12 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
   paper: WorkingPaper; downloads?: ReactNode; canConfirm?: boolean;
 }) {
   const filled = paper.status === "filled_unpublished";
+  const styledByRq = new Map<string, DisplayTable[]>();
+  if (paper.asset_rendering?.styled_tables === "v1") {
+    for (const table of paper.display_tables ?? []) {
+      styledByRq.set(table.rq_id, [...(styledByRq.get(table.rq_id) ?? []), table]);
+    }
+  }
   return <div className="rf-paper">
     <div className="rf-paper-heading"><h3>{filled ? "已填表，未发表" : "全篇预实验稿"}</h3><span className="rf-status" data-status={paper.status} title={paper.status}>{statusLabel(paper.status)}</span></div>
     <nav className="rf-paper-index" aria-label="稿件内导航">
@@ -212,6 +250,10 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
       </ol>}
     </section>)}</article>
     <h3 id="rf-paper-tables" tabIndex={-1}>{filled ? "实验结果表" : "表格与结果槽位"}</h3>
+    {styledByRq.size > 0 && paper.table_design?.references?.length ? <p className="rf-muted">
+      范表来源：{paper.table_design.references.map((reference) =>
+        `${reference.id}${reference.borrow ? `（${reference.borrow}）` : ""}`).join("、")} · 只借鉴版式；数值与槽位未变。
+    </p> : null}
     {paper.experiment_settings && <section aria-label="实验设定">
       <h4>实验设定</h4>
       <p>随机种子 {paper.experiment_settings.seeds.join("、")} · 运行预算 {paper.experiment_settings.budget_seconds} 秒</p>
@@ -228,9 +270,12 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
     {paper.tables?.map((table, index) => {
       const rq = typeof table.rq_id === "string" ? table.rq_id : "";
       const detail = paper.rq_details?.[rq];
-      return <details key={index}><summary>{detail ? rq + " " + detail.question : display(table.table_id ?? table.title ?? `表 ${index + 1}`)}</summary>
+      const styledTables = styledByRq.get(rq);
+      return <details key={index} open={Boolean(styledTables)}><summary>{detail ? rq + " " + detail.question : display(table.table_id ?? table.title ?? `表 ${index + 1}`)}</summary>
         {detail && <p>{detail.rationale}</p>}
-        <pre>{display(table.markdown ?? table).replace(/ <!-- [^\n]+? -->/g, "")}</pre>
+        {styledTables
+          ? <StyledTablesView tables={styledTables} />
+          : <pre>{display(table.markdown ?? table).replace(/ <!-- [^\n]+? -->/g, "")}</pre>}
         {paper.result_notes?.[rq] && <p>{paper.result_notes[rq]}</p>}
       </details>;
     })}
@@ -245,7 +290,10 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
     </tbody></table></div>
     {paper.figures?.map((figure) => <figure key={figure.figure_id}>
       {figure.svg ? <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(figure.svg)}`} alt={figure.caption || figure.figure_id} /> : <div className="rf-figure-placeholder">结果图槽位 · 等待绑定数据</div>}
-      <figcaption>{figure.caption} · {figure.kind}</figcaption>
+      <figcaption>{figure.caption} · {figure.kind}
+        {figure.publication_asset ? " · 工作流成品图（矢量）" : ""}
+        {figure.drawing_status === "needs_review" ? " · 待人工复核" : ""}
+        {figure.drawing_status === "ready" ? " · 看图审阅通过" : ""}</figcaption>
     </figure>)}
     {!!paper.references?.length && <section><h3>参考文献</h3><ul>{paper.references.map((reference) => <li key={reference.reference_id}>[{reference.reference_id}] {reference.title}<small>{reference.paper_id}</small></li>)}</ul></section>}
     {!!paper.bindings && <details open><summary>结果绑定摘要</summary><pre>{JSON.stringify(paper.bindings, null, 2)}</pre></details>}

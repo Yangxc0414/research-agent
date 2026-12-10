@@ -5,13 +5,15 @@ from base64 import b64decode
 
 from . import artwork_assets, figure_dsh
 from .paper_tables import _load, request_tables
+from .storage import write_json_atomic
 
 
 class _DshTableDesigner:
-    def __init__(self, directory, patch, library):
+    def __init__(self, directory, patch, library, progress_path=None):
         self.directory = directory.resolve()
         self.patch = patch.resolve()
         self.library = library
+        self.progress_path = progress_path
         self.reference = None
         self.attempt = 0
         self.paths = {}
@@ -29,6 +31,7 @@ class _DshTableDesigner:
     def complete(self, messages, json_mode=False):
         system, user = messages
         self.attempt += 1
+        figure_dsh._write_progress(self.progress_path, "table-design-%d" % self.attempt)
         label = "table-%d" % self.attempt
         response = self.directory / (label + ".json")
         options = [self.reference["id"]] if self.reference else self.paths
@@ -63,10 +66,11 @@ class _DshTableDesigner:
         return json.dumps(reply.get("design"), ensure_ascii=False)
 
 
-def design_m5_tables(plan, paper, language, *, directory, patch):
+def design_m5_tables(plan, paper, language, *, directory, patch, progress_path=None):
     if not patch.is_file():
         raise ValueError("找不到 M5 的 DSH 补丁")
-    designer = _DshTableDesigner(directory, patch, artwork_assets.ArtworkLibrary(artwork_assets.DEFAULT_CATALOG))
+    designer = _DshTableDesigner(directory, patch, artwork_assets.ArtworkLibrary(artwork_assets.DEFAULT_CATALOG),
+                                 progress_path=progress_path)
     inputs = {
         "rq_details": {rq: {key: detail[key] for key in ("question", "kind")}
                        for rq, detail in paper["rq_details"].items()},
@@ -74,4 +78,5 @@ def design_m5_tables(plan, paper, language, *, directory, patch):
     }
     design, tables = request_tables(designer, plan, inputs, language)
     design["references"] = [designer.reference]
+    write_json_atomic(directory / "table-design-final.json", design)
     return design, tables
