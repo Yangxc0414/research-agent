@@ -45,7 +45,10 @@ def _run(args):
         config = ScientistTwoConfig.from_dict(json.loads(args.config)) if args.config else {}
         config.update({"problem": args.problem, "repository_path": args.repository,
                        "subset_command": args.subset_command, "full_command": args.full_command,
-                       "allow_execute": bool(args.allow_execute)})
+                       "allow_execute": bool(args.allow_execute),
+                       "input_token_price_per_million": args.input_token_price,
+                       "output_token_price_per_million": args.output_token_price,
+                       "vm_cost_per_hour": args.vm_hourly_cost})
         if args.frontier_context:
             context = read_json(Path(args.frontier_context))
             if not isinstance(context, (dict, list)):
@@ -102,6 +105,9 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     run.add_argument("--frontier-context", default="", help="JSON file containing previous best methods/results")
     run.add_argument("--benchmark-grid", default="", help="JSON list of dataset/command rows")
     run.add_argument("--allow-execute", action="store_true")
+    run.add_argument("--input-token-price", type=float, default=0.0, help="USD per million input tokens")
+    run.add_argument("--output-token-price", type=float, default=0.0, help="USD per million output tokens")
+    run.add_argument("--vm-hourly-cost", type=float, default=0.0, help="USD per execution hour")
     run.add_argument("--allow-novelty-search", action="store_true",
                      help="allow arXiv novelty retrieval; titles and abstracts remain clue-only")
     run.set_defaults(func=_run)

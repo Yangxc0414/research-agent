@@ -99,6 +99,9 @@ class ScientistTwoTest(unittest.TestCase):
         self.assertTrue((orchestrator.run_dir / "scientist-two-state.json").is_file())
         self.assertTrue((orchestrator.run_dir / "manuscript.tex").is_file())
         self.assertIn("documentclass", (orchestrator.run_dir / "manuscript.tex").read_text(encoding="utf-8"))
+        self.assertGreater(state["cost_ledger"]["model_calls"], 0)
+        self.assertGreater(state["cost_ledger"]["execution_seconds"], 0)
+        self.assertGreater(state["cost_ledger"]["estimated_input_tokens"], 0)
 
     def test_protected_evaluation_write_is_blocked(self):
         class BadCoder(FakeScientistModel):

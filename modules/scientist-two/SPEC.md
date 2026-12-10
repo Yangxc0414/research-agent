@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.6.0
+version: 0.7.0
 status: pilot
 owner: research-agent
 inputs:
@@ -131,6 +131,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 
 `benchmark_grid` 可声明多个 `{dataset, command, metrics_file?}` 行。subset 与 full-set 都会逐数据集执行，向 Critic 同时提供汇总指标和 `dataset_metrics`，避免用单一 split 代替论文的完整 benchmark grid。CLI 通过 `--benchmark-grid grid.json` 读取。
 
+运行保存 `cost_ledger`：模型调用次数、模型延迟、估算输入/输出 token、实验执行时长和估算美元成本。token 价格为 `--input-token-price` / `--output-token-price`（每百万 token），VM 价格为 `--vm-hourly-cost`；未配置价格时明确标记 `not_configured`，不伪装成零成本。
+
 ### 执行边界
 
 - 代码仓库复制到独立工作副本；
@@ -153,6 +155,7 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 - ICLR-2025 风格 LaTeX 导出；
 - original SOTA metrics 与 frontier context 输入；
 - 多 dataset benchmark grid 与逐数据集结果；
+- token/VM/时间成本账本；
 - 默认 5–6 个消融计划；
 - Integrity 真正重跑 best workspace，引用/方法审计失败后 Writer 修复并复检；
 - 本地仓库快照、代码写入和命令执行；
@@ -184,6 +187,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.7.0 · status=pilot · 增加 cost ledger，记录模型调用、估算 token、延迟、实验时长与可配置 token/VM 成本；未配置价格时明确 not_configured。
 
 - 2026-12-10 · v0.6.0 · status=pilot · 支持多 dataset benchmark grid，subset/full-set 逐数据集执行并向 Critic 提供汇总与逐数据集指标。
 

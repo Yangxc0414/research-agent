@@ -72,7 +72,8 @@ Integrity 发现：
 - ICLR-2025 风格 LaTeX 源码；
 - original SOTA metrics 输入；
 - 默认 5–6 个消融；
-- frontier context 滚动输入。
+- frontier context 滚动输入；
+- cost ledger 与多 dataset benchmark grid。
 
 逐条对照见 `PAPER_COMPLIANCE.md`。
 

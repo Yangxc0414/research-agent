@@ -210,6 +210,10 @@ limitations
 
 `benchmark_grid` 中每行声明一个 dataset 和 command。subset/full-set 对每行分别执行，保存逐数据集 raw metrics，并向 Critic 提供汇总指标与 `dataset_metrics`。这样评审看到的是完整 benchmark grid，而不是单一 split 的代理分数。
 
+### Cost Ledger
+
+每次模型调用记录延迟与估算 token，每次实验记录执行时长。`cost_ledger` 汇总模型调用数、输入/输出 token、实验秒数和估算美元成本；价格未配置时标记 `not_configured`。
+
 ## 6. 与论文的差异
 
 当前复现保留机制，但不复现：
@@ -236,6 +240,5 @@ limitations
 
 1. 官方 ICLR 2025 模板与 PDF 排版；
 2. 增加 resume 和 stage-level idempotency；
-3. 增加 token/VM/时间成本账本；
-4. 用真实 benchmark 仓库替换 toy fixture；
-5. 增加独立 reviewer 和外部 ground truth。
+3. 用真实 benchmark 仓库替换 toy fixture；
+4. 增加独立 reviewer 和外部 ground truth。

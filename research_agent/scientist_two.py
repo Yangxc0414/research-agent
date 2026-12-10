@@ -91,6 +91,9 @@ class ScientistTwoConfig:
     role_profiles: Dict[str, str] = field(default_factory=dict)
     protected_paths: List[str] = field(default_factory=lambda: ["run_experiment.py"])
     benchmark_grid: List[Dict[str, Any]] = field(default_factory=list)
+    input_token_price_per_million: float = 0.0
+    output_token_price_per_million: float = 0.0
+    vm_cost_per_hour: float = 0.0
 
     def __post_init__(self):
         if not 2 <= len(self.problem.strip()) <= 4000:
@@ -120,6 +123,9 @@ class ScientistTwoConfig:
             raise ScientistTwoError("ScientistTwo configuration uses two candidates per experiment round")
         if not 1 <= self.max_limitation_rounds <= 16:
             raise ScientistTwoError("max_limitation_rounds must be 1..16")
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0
+               for value in (self.input_token_price_per_million, self.output_token_price_per_million, self.vm_cost_per_hour)):
+            raise ScientistTwoError("cost prices must be nonnegative numbers")
 
     @classmethod
     def from_dict(cls, value: dict) -> "ScientistTwoConfig":
@@ -282,6 +288,9 @@ class ScientistTwoOrchestrator:
             "limitations": [], "limitation_rounds": [], "ideas": [], "novelty_searches": [], "traces": [], "best_idea": None, "ablation_report": None,
             "manuscript": None, "reviews": [], "heldout_reviews": [], "rebuttals": [], "meta_reviews": [], "integrity": None,
             "artifacts": [], "model_calls": [], "errors": [],
+            "cost_ledger": {"model_calls": 0, "model_latency_ms": 0, "estimated_input_tokens": 0,
+                            "estimated_output_tokens": 0, "execution_seconds": 0.0,
+                            "estimated_cost_usd": 0.0, "cost_status": "not_configured"},
         }
         self.baseline_snapshot: Dict[str, str] = {}
 
@@ -289,6 +298,12 @@ class ScientistTwoOrchestrator:
         self.state["current_stage"] = stage
         self.state["status"] = status
         self.state["updated_at"] = now_iso()
+        ledger = self.state["cost_ledger"]
+        token_cost = (ledger["estimated_input_tokens"] * self.config.input_token_price_per_million
+                      + ledger["estimated_output_tokens"] * self.config.output_token_price_per_million) / 1_000_000
+        vm_cost = ledger["execution_seconds"] * self.config.vm_cost_per_hour / 3600.0
+        ledger["estimated_cost_usd"] = round(token_cost + vm_cost, 6)
+        ledger["cost_status"] = "estimated" if token_cost or vm_cost else "not_configured"
         if artifact is not None:
             sealed = _seal({"stage": stage, "run_id": self.run_id, "payload": artifact})
             path = self.run_dir / "artifacts" / (stage + "-" + sealed["sha256"][:16] + ".json")
@@ -310,7 +325,14 @@ class ScientistTwoOrchestrator:
                     {"role": "user", "content": json.dumps(body, ensure_ascii=False)}]
         reply = None
         for attempt in range(2):
+            started = time.monotonic()
             raw = self._port(role).complete(messages, json_mode=True)
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            ledger = self.state["cost_ledger"]
+            ledger["model_calls"] += 1
+            ledger["model_latency_ms"] += elapsed_ms
+            ledger["estimated_input_tokens"] += max(1, len(json.dumps(messages, ensure_ascii=False)) // 4)
+            ledger["estimated_output_tokens"] += max(1, len(str(raw or "")) // 4)
             reply = _json_object(str(raw or ""))
             if isinstance(reply, dict):
                 break
@@ -379,7 +401,9 @@ class ScientistTwoOrchestrator:
         for protected in self.config.protected_paths:
             if snapshot.get(protected) != self.baseline_snapshot.get(protected):
                 raise ScientistTwoError("protected evaluation file changed: " + protected)
-        receipt = {"ok": all(row["receipt"]["ok"] for row in receipts), "runs": receipts}
+        receipt = {"ok": all(row["receipt"]["ok"] for row in receipts), "runs": receipts,
+                   "elapsed_seconds": sum(float(row["receipt"].get("elapsed_seconds", 0.0)) for row in receipts)}
+        self.state["cost_ledger"]["execution_seconds"] += receipt["elapsed_seconds"]
         return {"label": label, "metrics": aggregated, "dataset_metrics": dataset_metrics,
                 "raw_metrics": raw_by_dataset, "code_sha256": canonical_sha256(snapshot),
                 "execution_receipt": receipt}

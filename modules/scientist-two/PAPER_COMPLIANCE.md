@@ -13,7 +13,7 @@
 | 子集筛选后全集验证 | subset Good 才进入 full | ✅ |
 | 5–6 个组件消融 | Planner 可生成任意数量 | 🟡 |
 | 完整 ICLR 2025 会议论文 | 输出 ICLR 风格 LaTeX 源码，尚无官方模板/PDF | 🟡 |
-| 2–3 天、成本与 token/VM 记录 | 未实现成本账本 | ❌ |
+| 2–3 天、成本与 token/VM 记录 | cost ledger：调用、估算 token、延迟、实验时长、可配置价格 | ✅ |
 
 ## 2. Idea Generator
 
@@ -124,12 +124,9 @@
 
 5. 接入真实 ScholarPeer / Stanford Agentic Reviewer 服务；
 6. 官方 ICLR 2025 模板与 PDF；
-7. token/VM/时间成本账本；
-8. previous best frontier context 的自动导出与续跑。
+7. previous best frontier context 的自动导出与续跑。
 
 ### P2：评估与成本
 
-10. token/VM/时间成本账本；
-11. 多 dataset benchmark grid；
-12. 人类评审适配；
-13. 真实 benchmark 替换 toy fixture。
+10. 人类评审适配；
+11. 真实 benchmark 替换 toy fixture。
