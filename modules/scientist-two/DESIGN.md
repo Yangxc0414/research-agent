@@ -119,7 +119,7 @@
 
 实现：
 
-- Reviewer 按 1–10 打分；ScholarPeer 风格 in-distribution review 驱动 rebuttal，Stanford Agentic Reviewer 风格 held-out review 在循环后单独评估；
+- Reviewer 按 1–10 打分；ScholarPeer 风格 in-distribution review 驱动 rebuttal，Stanford Agentic Reviewer 风格 held-out review 在循环后单独评估；`ReviewerRouter` 可分别接独立 HTTP 服务，并记录 `reviewer_source`；
 - 低于阈值 8 时生成补充实验任务；
 - Coding Agent 实施并执行；
 - Enhancer 更新稿件；

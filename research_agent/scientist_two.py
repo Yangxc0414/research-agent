@@ -84,6 +84,9 @@ class ScientistTwoConfig:
     review_threshold: float = 8.0
     reviewer_style: str = "scholarpeer"
     heldout_reviewer_style: str = "stanford_agentic"
+    in_distribution_reviewer_url: str = ""
+    heldout_reviewer_url: str = ""
+    allow_reviewer_network: bool = False
     max_meta_rounds: int = 2
     timeout_seconds: int = 600
     allow_execute: bool = False
@@ -276,13 +279,14 @@ def set_execution_authorized(value: bool) -> None:
 class ScientistTwoOrchestrator:
     def __init__(self, output_dir: Path, config: ScientistTwoConfig, model=None, models: Optional[Dict[str, Any]] = None,
                  runner: Optional[LocalRunner] = None, source_root: Optional[Path] = None,
-                 novelty_searcher=None):
+                 novelty_searcher=None, reviewer_router=None):
         self.output_dir = Path(output_dir).resolve()
         self.config = config
         self.model = model
         self.models = models or {}
         self.runner = runner or LocalRunner(source_root or Path.cwd())
         self.novelty_searcher = novelty_searcher or LocalNoveltySearch(config.reference_papers)
+        self.reviewer_router = reviewer_router
         self.run_id = "SCIENTIST-" + uuid.uuid4().hex[:12]
         self.run_dir = self.output_dir / self.run_id
         self.workspace = self.run_dir / "workspace"
@@ -303,14 +307,14 @@ class ScientistTwoOrchestrator:
     @classmethod
     def resume(cls, run_dir: Path, *, model=None, models: Optional[Dict[str, Any]] = None,
                runner: Optional[LocalRunner] = None, source_root: Optional[Path] = None,
-               novelty_searcher=None):
+               novelty_searcher=None, reviewer_router=None):
         run_dir = Path(run_dir).resolve()
         state = read_json(run_dir / "scientist-two-state.json")
         if not isinstance(state, dict):
             raise ScientistTwoError("cannot resume a missing run state")
         config = ScientistTwoConfig.from_dict(state["config"])
         obj = cls(run_dir.parent, config, model=model, models=models, runner=runner,
-                  source_root=source_root, novelty_searcher=novelty_searcher)
+                  source_root=source_root, novelty_searcher=novelty_searcher, reviewer_router=reviewer_router)
         obj.run_id = state["run_id"]
         obj.run_dir = run_dir
         obj.workspace = run_dir / "workspace"
@@ -794,14 +798,24 @@ class ScientistTwoOrchestrator:
         self._write_latex()
         return manuscript
 
+    def _review(self, payload: dict, *, held_out: bool = False) -> dict:
+        style = self.config.heldout_reviewer_style if held_out else self.config.reviewer_style
+        reviewer = self.reviewer_router.for_style(style, held_out=held_out) if self.reviewer_router else None
+        if reviewer is None:
+            result = self._call("review", "peer-reviewer.md", dict(payload, reviewer_style=style))
+            source = "model_role"
+        else:
+            result = reviewer.review(dict(payload, reviewer_style=style))
+            source = "external_service"
+        return dict(result, reviewer_style=style, reviewer_source=source)
+
     def _heldout_review(self) -> dict:
         if self.state["heldout_reviews"]:
             return self.state["heldout_reviews"][-1]
-        review = self._call("review", "peer-reviewer.md", {
+        review = self._review({
             "manuscript": self.state["manuscript"], "traces": self.state["traces"],
             "ablation_report": self.state["ablation_report"], "threshold": self.config.review_threshold,
-            "reviewer_style": self.config.heldout_reviewer_style,
-        })
+        }, held_out=True)
         review = dict(review, score=_score(review.get("score"), "heldout review score", 1, 10),
                       reviewer_style=self.config.heldout_reviewer_style)
         self.state["heldout_reviews"].append(review)
@@ -812,10 +826,9 @@ class ScientistTwoOrchestrator:
         review_round = len([row for row in self.state["reviews"] if row.get("reviewer_style") == self.config.reviewer_style])
         rebuttal_round = len(self.state["rebuttals"])
         while True:
-            review = self._call("review", "peer-reviewer.md", {
+            review = self._review({
                 "manuscript": self.state["manuscript"], "traces": self.state["traces"],
                 "ablation_report": self.state["ablation_report"], "threshold": self.config.review_threshold,
-                "reviewer_style": self.config.reviewer_style,
             })
             score = _score(review.get("score"), "review score", 1, 10)
             review = dict(review, score=score, round=review_round, reviewer_style=self.config.reviewer_style)

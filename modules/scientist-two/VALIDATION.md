@@ -2,8 +2,9 @@
 
 ## 1. 自动化测试
 
-- `tests/test_scientist_two.py`：10 项通过；
+- `tests/test_scientist_two.py`：11 项通过；
 - `tests/test_scientist_two_pdf.py`：3 项通过；
+- `tests/test_scientist_two_review.py`：3 项通过；
   - fake model + real local executor 的完整闭环；
   - 显式执行授权；
   - Coding Agent JSON 修复；
@@ -11,6 +12,7 @@
   - 角色模型路由；
   - 实验后规范违规立即拒绝；
   - 双 reviewer 与 ICLR LaTeX 输出；
+- 独立 HTTP reviewer adapter；
   - 多 dataset benchmark grid；
   - resume 幂等恢复。
 - 模块、工作区和插件派生文件 targeted tests：40 项通过。

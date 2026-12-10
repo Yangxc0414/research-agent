@@ -7,6 +7,7 @@ from .models import GatewayModelPort, GatewayStore, ModelGateway, SessionKeyStor
 from .models.store import default_store_path
 from .scientist_two import ScientistTwoConfig, ScientistTwoOrchestrator, set_execution_authorized
 from .scientist_two_search import ArxivNoveltySearch
+from .scientist_two_review import HttpReviewer, ReviewerRouter
 from .storage import read_json
 
 
@@ -40,6 +41,13 @@ def _role_profiles(values):
     return result
 
 
+def _reviewer_router(args):
+    allowed = bool(args.allow_reviewer_network)
+    in_distribution = HttpReviewer(args.in_distribution_reviewer_url, allow_network=allowed) if args.in_distribution_reviewer_url else None
+    held_out = HttpReviewer(args.heldout_reviewer_url, allow_network=allowed) if args.heldout_reviewer_url else None
+    return ReviewerRouter(in_distribution, held_out)
+
+
 def _run(args):
     try:
         config = ScientistTwoConfig.from_dict(json.loads(args.config)) if args.config else {}
@@ -50,7 +58,10 @@ def _run(args):
                        "output_token_price_per_million": args.output_token_price,
                        "vm_cost_per_hour": args.vm_hourly_cost,
                        "compile_pdf": bool(args.compile_pdf), "latex_compiler": args.latex_compiler,
-                       "latex_template": args.latex_template})
+                       "latex_template": args.latex_template,
+                       "in_distribution_reviewer_url": args.in_distribution_reviewer_url,
+                       "heldout_reviewer_url": args.heldout_reviewer_url,
+                       "allow_reviewer_network": bool(args.allow_reviewer_network)})
         if args.frontier_context:
             context = read_json(Path(args.frontier_context))
             if not isinstance(context, (dict, list)):
@@ -70,7 +81,8 @@ def _run(args):
         novelty_searcher = ArxivNoveltySearch(allow_network=bool(args.allow_novelty_search))
         set_execution_authorized(args.allow_execute)
         orchestrator = ScientistTwoOrchestrator(Path(args.output), config, model=model, models=models,
-                                                novelty_searcher=novelty_searcher, source_root=Path.cwd())
+                                                novelty_searcher=novelty_searcher,
+                                                reviewer_router=_reviewer_router(args), source_root=Path.cwd())
         state = orchestrator.run()
         _show({"run_id": state["run_id"], "status": state["status"], "current_stage": state["current_stage"],
                "best_idea": state.get("best_idea"), "integrity": state.get("integrity"),
@@ -90,7 +102,8 @@ def _resume(args):
         novelty_searcher = ArxivNoveltySearch(allow_network=bool(args.allow_novelty_search))
         set_execution_authorized(args.allow_execute)
         orchestrator = ScientistTwoOrchestrator.resume(Path(args.output) / args.run_id, model=model, models=models,
-                                                        novelty_searcher=novelty_searcher, source_root=Path.cwd())
+                                                        novelty_searcher=novelty_searcher,
+                                                        reviewer_router=_reviewer_router(args), source_root=Path.cwd())
         state = orchestrator.run()
         _show({"run_id": state["run_id"], "status": state["status"], "current_stage": state["current_stage"],
                "best_idea": state.get("best_idea"), "integrity": state.get("integrity"),
@@ -160,6 +173,9 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     run.add_argument("--latex-template", choices=("iclr-like", "scientisttwo"), default="iclr-like")
     run.add_argument("--allow-novelty-search", action="store_true",
                      help="allow arXiv novelty retrieval; titles and abstracts remain clue-only")
+    run.add_argument("--in-distribution-reviewer-url", default="")
+    run.add_argument("--heldout-reviewer-url", default="")
+    run.add_argument("--allow-reviewer-network", action="store_true")
     run.set_defaults(func=_run)
     resume = commands.add_parser("resume", help="resume a persisted run and skip completed stages")
     resume.add_argument("--output", required=True)
@@ -168,6 +184,9 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     resume.add_argument("--role-profile", action="append", default=[], metavar="ROLE=PROFILE")
     resume.add_argument("--allow-execute", action="store_true")
     resume.add_argument("--allow-novelty-search", action="store_true")
+    resume.add_argument("--in-distribution-reviewer-url", default="")
+    resume.add_argument("--heldout-reviewer-url", default="")
+    resume.add_argument("--allow-reviewer-network", action="store_true")
     resume.set_defaults(func=_resume)
     frontier = commands.add_parser("frontier", help="export a run as frontier context for the next cycle")
     frontier.add_argument("--output", required=True)

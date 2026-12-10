@@ -70,8 +70,8 @@
 |---|---|---|
 | Initial Drafter 生成完整会议稿 | Markdown 完整结构 | 🟡 |
 | Peer Reviewer 1–10 分、strengths/weaknesses/questions | 已实现 | ✅ |
-| ScholarPeer 作为 in-distribution reviewer | `reviewer_style=scholarpeer` 角色 | 🟡 非真实服务 |
-| Stanford Agentic Reviewer 作为 held-out reviewer | `heldout_reviewer_style=stanford_agentic`，循环后单独评估 | 🟡 非真实服务 |
+| ScholarPeer 作为 in-distribution reviewer | 独立 HTTP adapter + `scholarpeer` 角色回退 | 🟡 需真实端点 |
+| Stanford Agentic Reviewer 作为 held-out reviewer | 独立 HTTP adapter + `stanford_agentic` 回退 | 🟡 需真实端点 |
 | 低于 8 触发 rebuttal | 已实现 | ✅ |
 | Rebuttal Planner 生成补充实验 | 已实现 | ✅ |
 | Rebuttal Coder 执行 | 已实现 | ✅ |

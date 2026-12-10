@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.12.0
+version: 0.13.0
 status: pilot
 owner: research-agent
 inputs:
@@ -112,7 +112,7 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 5. **Idea Evolution**：利用全部 traces 生成 evolved ideas，同时探索未评估 seed ideas，Selector 选择 best idea。
 6. **Ablation**：Planner 默认生成 5–6 个组件移除计划，Coder 执行，Critic 判断组件分解是否干净，必要时精炼并重新验证。
 7. **Drafting**：根据 best idea、主结果和消融结果生成完整会议格式稿件，并导出 ICLR-2025 风格 LaTeX 源码。
-8. **Peer Review / Rebuttal**：ScholarPeer 风格 in-distribution Reviewer 按 1–10 打分；低于阈值时 Planner 生成补充实验，Coder 执行，Enhancer 更新稿件。循环结束后调用 Stanford Agentic Reviewer 风格 held-out Reviewer，不把 held-out 分数用于当轮 refinement。
+8. **Peer Review / Rebuttal**：ScholarPeer 风格 in-distribution Reviewer 按 1–10 打分；低于阈值时 Planner 生成补充实验，Coder 执行，Enhancer 更新稿件。循环结束后调用 Stanford Agentic Reviewer 风格 held-out Reviewer，不把 held-out 分数用于当轮 refinement。两类 Reviewer 均可通过独立 HTTP 服务接入；服务不可用或未授权时回退模型角色，并在 review 中记录 `reviewer_source`。
 9. **Meta Review**：Accept 或 Refine；Refine 可回到想法、消融和重新写稿。
 10. **Integrity Audit**：score verification 重新运行 best workspace，核对汇总指标、逐数据集指标、代码 SHA、消融与 rebuttal 回执；specification compliance 检查实验后过滤结果；reference verification 先执行检索再把 search results 交给 Verifier，失败时调用 Writer 修复并复检；method-code alignment 由 `coding` 角色审计，失败时调用 Writer 修正方法节并复检。四类检查全部通过才输出最终稿件。
 
@@ -164,6 +164,7 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 - Coding 角色执行 Method-Code Audit；
 - Score Verification 核对汇总/逐数据集指标、代码 SHA、消融与 rebuttal 回执；
 - ScholarPeer 风格 in-distribution review 与 Stanford Agentic Reviewer 风格 held-out review；
+- 独立 HTTP reviewer adapter、显式网络授权与 `reviewer_source` 记录；
 - ICLR-2025 风格 LaTeX 导出；
 - original SOTA metrics 与 frontier context 输入；
 - 多 dataset benchmark grid 与逐数据集结果；
@@ -203,6 +204,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.13.0 · status=pilot · 增加独立 HTTP reviewer adapter 与 ReviewerRouter，in-distribution/held-out 可分别接外部服务；显式授权、token 仅从 env 读取，review 记录来源。
 
 - 2026-12-10 · v0.12.0 · status=pilot · 对齐论文 Agent 交互细节：Baseline 主动审计、Reference Verifier 检索增强、Method-Code Auditor 使用 coding 角色、Score Verification 全量核对汇总/逐数据集指标与消融/rebuttal 回执。
 

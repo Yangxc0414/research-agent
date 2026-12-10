@@ -10,6 +10,7 @@ from research_agent.scientist_two import (
     ScientistTwoOrchestrator,
     set_execution_authorized,
 )
+from research_agent.scientist_two_review import ReviewerRouter
 
 
 class FakeScientistModel:
@@ -198,6 +199,16 @@ class ScientistTwoTest(unittest.TestCase):
         self.assertEqual(state["status"], "completed")
         self.assertEqual(len(state["model_calls"]), calls)
         self.assertEqual(len(state["artifacts"]), artifacts)
+
+    def test_external_reviewer_services_are_used_when_configured(self):
+        class ExternalReviewer:
+            def review(self, payload):
+                return {"score": 8, "strengths": ["independent"], "weaknesses": [], "questions": [], "summary": "accept"}
+        router = ReviewerRouter(ExternalReviewer(), ExternalReviewer())
+        orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=FakeScientistModel(), reviewer_router=router)
+        state = orchestrator.run()
+        self.assertEqual(state["reviews"][-1]["reviewer_source"], "external_service")
+        self.assertEqual(state["heldout_reviews"][-1]["reviewer_source"], "external_service")
 
     def test_execution_requires_explicit_authorization(self):
         set_execution_authorized(False)
