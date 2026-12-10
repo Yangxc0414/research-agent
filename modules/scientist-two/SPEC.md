@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.4.0
+version: 0.5.0
 status: pilot
 owner: research-agent
 inputs:
@@ -105,14 +105,14 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 
 1. **Limitation Extraction**：从问题与代码库提取可行动限制，Verifier 检查是否足以指导改进。
 2. **Seed Idea Generation**：生成初始 idea，Novelty Checker 评分并按新颖性排序。
-3. **Subset Evaluation**：复现 baseline，实施 top-N idea，Critic 输出 Bad/Good/Engineer，Engineer 有界修正。
+3. **Subset Evaluation**：复现 baseline，实施 top-N idea，Critic 输出 Bad/Good/Engineer，Engineer 有界修正。每次实验后立即运行 Validation Filter，规范违规或 reward hacking 方案直接丢弃。
 4. **Full-Set Evaluation**：仅对 subset Good idea 扩展全集，Critic/Engineer 再次筛选。
 5. **Idea Evolution**：利用全部 traces 生成 evolved ideas，同时探索未评估 seed ideas，Selector 选择 best idea。
-6. **Ablation**：Planner 生成组件移除计划，Coder 执行，Critic 判断组件分解是否干净，必要时精炼并重新验证。
-7. **Drafting**：根据 best idea、主结果和消融结果生成完整会议格式稿件。
-8. **Peer Review / Rebuttal**：Reviewer 按 1–10 打分；低于阈值时 Planner 生成补充实验，Coder 执行，Enhancer 更新稿件。
+6. **Ablation**：Planner 默认生成 5–6 个组件移除计划，Coder 执行，Critic 判断组件分解是否干净，必要时精炼并重新验证。
+7. **Drafting**：根据 best idea、主结果和消融结果生成完整会议格式稿件，并导出 ICLR-2025 风格 LaTeX 源码。
+8. **Peer Review / Rebuttal**：ScholarPeer 风格 in-distribution Reviewer 按 1–10 打分；低于阈值时 Planner 生成补充实验，Coder 执行，Enhancer 更新稿件。循环结束后调用 Stanford Agentic Reviewer 风格 held-out Reviewer，不把 held-out 分数用于当轮 refinement。
 9. **Meta Review**：Accept 或 Refine；Refine 可回到想法、消融和重新写稿。
-10. **Integrity Audit**：score verification、spec compliance、reference verification、method-code alignment。
+10. **Integrity Audit**：score verification 重新运行 best workspace 并核对主指标；specification compliance 检查实验后过滤结果；reference verification 失败时调用 Writer 修复并复检；method-code alignment 失败时调用 Writer 修正方法节并复检。四类检查全部通过才输出最终稿件。
 
 ### 默认预算
 
@@ -126,6 +126,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 - peer review 最多 2 轮，ScholarPeer 风格阈值 8；
 - review-based refinement 最多 1 次；
 - meta refinement 最多 2 轮。
+
+配置可提供 `original_sota_metrics` 供 Full-Set Critic 对比原始 SOTA；`frontier_context` 可携带上一轮 best idea/results/code，用于迭代 frontier expansion。
 
 ### 执行边界
 
@@ -144,6 +146,12 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 - 模块化 orchestrator 与持久化状态；
 - 模型角色路由与 `--role-profile ROLE=PROFILE` 覆盖；
 - 本地参考库与显式授权的 arXiv novelty search；
+- 实验后立即 Validation Filter；
+- ScholarPeer 风格 in-distribution review 与 Stanford Agentic Reviewer 风格 held-out review；
+- ICLR-2025 风格 LaTeX 导出；
+- original SOTA metrics 与 frontier context 输入；
+- 默认 5–6 个消融计划；
+- Integrity 真正重跑 best workspace，引用/方法审计失败后 Writer 修复并复检；
 - 本地仓库快照、代码写入和命令执行；
 - Baseline Coder 失败修复；
 - Subset/Full-Set Critic 与 Engineer 有界精炼；
@@ -173,6 +181,8 @@ Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇�
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.5.0 · status=pilot · 补齐论文细节：实验后立即 Validation Filter、Integrity 真正重跑、引用/方法审计后 Writer 修复复检、双 reviewer、ICLR LaTeX、original SOTA metrics、5–6 消融和 frontier context。
 
 - 2026-12-10 · v0.4.0 · status=pilot · Novelty Checker 支持本地参考库与显式授权的 arXiv 搜索，检索结果和错误持久化；搜索失败回退本地池，不冒充无 prior art。
 

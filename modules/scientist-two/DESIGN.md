@@ -56,7 +56,7 @@
 实现：
 
 - `_baseline_experiment()`：baseline 失败时调用 Baseline Coder；
-- `_evaluate_candidate()`：代码写入、实验、Critic、Engineer 循环；
+- `_evaluate_candidate()`：代码写入、实验、立即 Validation Filter、Critic、Engineer 循环；
 - subset Good 后才能进入 full-set；
 - 每轮最多 2 个候选，最多 4 轮，累计 4 个成功 idea 后停止；
 - engineering 最多 2 轮。
@@ -89,7 +89,7 @@
 
 实现：
 
-- `run_ablations()`：规划组件移除、执行、评审；
+- `run_ablations()`：默认规划 5–6 个组件移除、执行、评审；
 - Critic Refine 时调用 Full-Set Engineer；
 - Result Comparison 只有新结果更优才更新 best idea；
 - 更新后重新规划并执行消融；
@@ -104,7 +104,7 @@
 
 实现：
 
-- `draft()`：根据 best idea、主结果和消融结果生成完整 Markdown 稿件；
+- `draft()`：根据 best idea、主结果和消融结果生成完整 Markdown 稿件，并导出 ICLR-2025 风格 LaTeX；
 - `peer_review()` 中低分时调用 Paper Enhancer；
 - 后续可接 ICLR LaTeX 模板。
 
@@ -119,7 +119,7 @@
 
 实现：
 
-- Reviewer 按 1–10 打分；
+- Reviewer 按 1–10 打分；ScholarPeer 风格 in-distribution review 驱动 rebuttal，Stanford Agentic Reviewer 风格 held-out review 在循环后单独评估；
 - 低于阈值 8 时生成补充实验任务；
 - Coding Agent 实施并执行；
 - Enhancer 更新稿件；
@@ -153,7 +153,7 @@
 
 实现：
 
-- `integrity_audit()` 分别调用三个模型角色；
+- `integrity_audit()` 分别调用三个模型角色；score verification 重新运行 best workspace 并核对主指标；引用或方法审计失败时调用 Writer 修复并复检；
 - score verification 检查 trace 是否有成功 execution receipt；
 - 受保护评估文件阻止 Coding Agent 改评测协议；
 - 所有 artifact、代码快照、日志和回执持久化。
@@ -214,8 +214,10 @@ limitations
 - Google Search 的完整 novelty retrieval；
 - 107 个真实 benchmark；
 - ScholarPeer 和 Stanford Agentic Reviewer 的真实服务；
-- ICLR 2025 LaTeX 模板；
+- 官方 ICLR 2025 LaTeX 模板与 PDF 排版；
 - 论文中的 SOTA 和审稿分数。
+
+`frontier_context` 可携带上一轮 best idea/results/code，实现迭代 frontier expansion；`original_sota_metrics` 供 Full-Set Critic 对比原始 SOTA。
 
 这些差异在 SPEC 和最终报告中明确披露。
 

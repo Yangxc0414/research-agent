@@ -2,11 +2,14 @@
 
 ## 1. 自动化测试
 
-- `tests/test_scientist_two.py`：4 项通过；
+- `tests/test_scientist_two.py`：8 项通过；
   - fake model + real local executor 的完整闭环；
   - 显式执行授权；
   - Coding Agent JSON 修复；
-  - 受保护评估文件拦截。
+  - 受保护评估文件拦截；
+  - 角色模型路由；
+  - 实验后规范违规立即拒绝；
+  - 双 reviewer 与 ICLR LaTeX 输出。
 - 模块、工作区和插件派生文件 targeted tests：40 项通过。
 - 全量离线套件：2443 项；既有 signal-distill、缺失 ignored runtime_data 等基线失败仍存在。新增 CLI 导致的 plugin 派生文件漂移已通过 `python -m research_agent plugin export` 修复。
 
@@ -59,6 +62,19 @@ Integrity 发现：
 - Baseline Coder、Engineer、Idea Refiner、Meta Critic 和三类 Integrity Agent 补齐；
 - Integrity Agent 接收完整 traces、回执、消融、评审和 rebuttal 材料。
 
-## 5. 边界
+## 5. 论文机制补齐
+
+- 实验后立即 Validation Filter；
+- Integrity 真正重跑 best workspace；
+- 引用/方法审计失败后 Writer 修复并复检；
+- ScholarPeer 风格 in-distribution review + Stanford Agentic Reviewer 风格 held-out review；
+- ICLR-2025 风格 LaTeX 源码；
+- original SOTA metrics 输入；
+- 默认 5–6 个消融；
+- frontier context 滚动输入。
+
+逐条对照见 `PAPER_COMPLIANCE.md`。
+
+## 6. 边界
 
 当前 toy smoke 只验证流程机制，不证明真实 benchmark 上的科研能力、SOTA 或审稿分数。下一步需要真实 benchmark、独立 reviewer、外部引用检索和 ICLR LaTeX 导出。

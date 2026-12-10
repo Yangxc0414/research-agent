@@ -9,6 +9,7 @@ prompts, data or the paper's reported SOTA results.
 import copy
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -22,6 +23,7 @@ from .adapters.research_models import _json_object
 from .canonical import canonical_sha256
 from .storage import now_iso, read_json, write_json_atomic
 from .scientist_two_search import LocalNoveltySearch
+from .scientist_two_latex import write_iclr_latex
 
 SCHEMA = "scientist-two-run-0.1"
 PROMPT_DIR = Path(__file__).resolve().parents[1] / "modules" / "scientist-two" / "prompts"
@@ -66,6 +68,7 @@ class ScientistTwoConfig:
     metrics_file: str = "metrics.json"
     primary_metrics: List[str] = field(default_factory=lambda: ["score"])
     metric_directions: Dict[str, str] = field(default_factory=lambda: {"score": "max"})
+    original_sota_metrics: Dict[str, float] = field(default_factory=dict)
     seeds: List[int] = field(default_factory=lambda: [1, 2, 3])
     max_limitation_rounds: int = 16
     max_experiment_rounds: int = 4
@@ -73,12 +76,17 @@ class ScientistTwoConfig:
     max_successful_ideas: int = 4
     max_engineering_rounds: int = 2
     max_ablation_refinements: int = 1
+    min_ablations: int = 5
+    max_ablations: int = 6
     max_peer_review_rounds: int = 2
     review_threshold: float = 8.0
+    reviewer_style: str = "scholarpeer"
+    heldout_reviewer_style: str = "stanford_agentic"
     max_meta_rounds: int = 2
     timeout_seconds: int = 600
     allow_execute: bool = False
     reference_papers: List[Dict[str, str]] = field(default_factory=list)
+    frontier_context: List[Dict[str, Any]] = field(default_factory=list)
     role_profiles: Dict[str, str] = field(default_factory=dict)
     protected_paths: List[str] = field(default_factory=lambda: ["run_experiment.py"])
 
@@ -259,7 +267,7 @@ class ScientistTwoOrchestrator:
             "repository_path": config.repository_path, "status": "running", "current_stage": "limitations",
             "config": asdict(config), "created_at": now_iso(), "updated_at": now_iso(),
             "limitations": [], "limitation_rounds": [], "ideas": [], "novelty_searches": [], "traces": [], "best_idea": None, "ablation_report": None,
-            "manuscript": None, "reviews": [], "rebuttals": [], "meta_reviews": [], "integrity": None,
+            "manuscript": None, "reviews": [], "heldout_reviews": [], "rebuttals": [], "meta_reviews": [], "integrity": None,
             "artifacts": [], "model_calls": [], "errors": [],
         }
         self.baseline_snapshot: Dict[str, str] = {}
@@ -377,7 +385,7 @@ class ScientistTwoOrchestrator:
         for round_index in range(self.config.max_limitation_rounds):
             reply = self._call("limitation", "limitation-extractor.md", {
                 "problem": self.config.problem, "repository": context,
-                "existing_limitations": limitations,
+                "existing_limitations": limitations, "frontier_context": self.config.frontier_context,
             })
             rows = _list(reply.get("limitations"), "limitations", 100)
             if not rows:
@@ -407,7 +415,7 @@ class ScientistTwoOrchestrator:
     def generate_ideas(self) -> list:
         reply = self._call("idea", "idea-generator.md", {
             "problem": self.config.problem, "limitations": self.state["limitations"],
-            "repository": self._repo_context(),
+            "repository": self._repo_context(), "frontier_context": self.config.frontier_context,
         })
         rows = _list(reply.get("ideas"), "ideas", 30)
         if not rows:
@@ -449,9 +457,22 @@ class ScientistTwoOrchestrator:
         while True:
             implementation = self._apply_idea(idea, stage)
             experiment = self._run_experiment(command, "%s-%s-%d" % (stage, idea["id"], engineering))
+            validation = self._call("integrity", "validation-filter.md", {
+                "idea": idea, "stage": stage, "metrics": experiment["metrics"],
+                "code_sha256": experiment["code_sha256"], "protected_paths": self.config.protected_paths,
+                "repository": self._repo_context(),
+            })
+            if validation.get("compliant") is not True:
+                trace = {"idea_id": idea["id"], "stage": stage, "verdict": "Bad",
+                         "feedback": "specification validation rejected the solution", "metrics": experiment["metrics"],
+                         "code_sha256": experiment["code_sha256"], "engineering_round": engineering,
+                         "execution_receipt": experiment["execution_receipt"], "validation": validation}
+                self.state["traces"].append(trace)
+                return trace
             critic_prompt = "subset-critic.md" if stage == "subset" else "full-critic.md"
             verdict = self._call("critic", critic_prompt, {
                 "idea": idea, "baseline_metrics": baseline_metrics, "candidate_metrics": experiment["metrics"],
+                "original_sota_metrics": self.config.original_sota_metrics,
                 "implementation": implementation, "stage": stage,
             })
             decision = verdict.get("verdict")
@@ -460,7 +481,7 @@ class ScientistTwoOrchestrator:
             trace = {"idea_id": idea["id"], "stage": stage, "verdict": decision,
                      "feedback": verdict.get("feedback", ""), "metrics": experiment["metrics"],
                      "code_sha256": experiment["code_sha256"], "engineering_round": engineering,
-                     "execution_receipt": experiment["execution_receipt"]}
+                     "execution_receipt": experiment["execution_receipt"], "validation": validation}
             self.state["traces"].append(trace)
             if decision != "Engineer":
                 return trace
@@ -528,6 +549,7 @@ class ScientistTwoOrchestrator:
             reply = self._call("idea", "idea-evolver.md", {
                 "problem": self.config.problem, "traces": self.state["traces"],
                 "seed_ideas": unevaluated[:self.config.candidates_per_round],
+                "frontier_context": self.config.frontier_context,
             })
             rows = _list(reply.get("ideas"), "evolved ideas", 20)
             evolved = []
@@ -600,6 +622,9 @@ class ScientistTwoOrchestrator:
             plans = _list(reply.get("plans"), "ablation plans", 30)
             if not plans:
                 raise ScientistTwoError("ablation planner returned no plans")
+            if not self.config.min_ablations <= len(plans) <= self.config.max_ablations:
+                raise ScientistTwoError("ablation planner must return %d..%d plans" %
+                                        (self.config.min_ablations, self.config.max_ablations))
             results = []
             for index, plan in enumerate(plans, 1):
                 if not isinstance(plan, dict):
@@ -650,6 +675,11 @@ class ScientistTwoOrchestrator:
                 "code_sha256": experiment["code_sha256"], "engineering_round": refinement + 1})
         return self.state["ablation_report"]
 
+    def _write_latex(self) -> None:
+        path = write_iclr_latex(self.run_dir, self.state["manuscript"], self.state)
+        self.state["manuscript_latex"] = path.name
+        self._save("manuscript_latex", {"path": path.name})
+
     def draft(self) -> dict:
         if not self.state["best_idea"] or not self.state["ablation_report"]:
             raise ScientistTwoError("idea and ablations are required before drafting")
@@ -665,7 +695,20 @@ class ScientistTwoOrchestrator:
                       "claims": _list(reply.get("claims") or [], "manuscript claims", 100)}
         self.state["manuscript"] = manuscript
         self._save("manuscript", manuscript)
+        self._write_latex()
         return manuscript
+
+    def _heldout_review(self) -> dict:
+        review = self._call("review", "peer-reviewer.md", {
+            "manuscript": self.state["manuscript"], "traces": self.state["traces"],
+            "ablation_report": self.state["ablation_report"], "threshold": self.config.review_threshold,
+            "reviewer_style": self.config.heldout_reviewer_style,
+        })
+        review = dict(review, score=_score(review.get("score"), "heldout review score", 1, 10),
+                      reviewer_style=self.config.heldout_reviewer_style)
+        self.state["heldout_reviews"].append(review)
+        self._save("heldout_review", self.state["heldout_reviews"])
+        return review
 
     def peer_review(self) -> dict:
         review_round = 0
@@ -674,15 +717,18 @@ class ScientistTwoOrchestrator:
             review = self._call("review", "peer-reviewer.md", {
                 "manuscript": self.state["manuscript"], "traces": self.state["traces"],
                 "ablation_report": self.state["ablation_report"], "threshold": self.config.review_threshold,
+                "reviewer_style": self.config.reviewer_style,
             })
             score = _score(review.get("score"), "review score", 1, 10)
-            review = dict(review, score=score, round=review_round)
+            review = dict(review, score=score, round=review_round, reviewer_style=self.config.reviewer_style)
             self.state["reviews"].append(review)
             if score >= self.config.review_threshold or review_round >= self.config.max_peer_review_rounds:
                 self._save("peer_review", self.state["reviews"])
+                self._heldout_review()
                 return review
             if rebuttal_round >= 1:
                 self._save("peer_review", self.state["reviews"])
+                self._heldout_review()
                 return review
             tasks = self._call("rebuttal", "rebuttal-planner.md", {
                 "manuscript": self.state["manuscript"], "review": review,
@@ -761,15 +807,50 @@ class ScientistTwoOrchestrator:
             "traces": self.state["traces"], "ablation_report": self.state["ablation_report"],
             "reviews": self.state["reviews"], "rebuttals": self.state["rebuttals"], "repository": self._repo_context(),
         })
+        if references.get("verified") is not True:
+            repaired = self._call("writing", "paper-enhancer.md", {
+                "manuscript": self.state["manuscript"], "review": {"weaknesses": references.get("issues", [])},
+                "rebuttal_results": {"reference_audit": references},
+            })
+            self.state["manuscript"] = {"title": _text(repaired.get("title"), "repaired title"),
+                "markdown": _text(repaired.get("markdown"), "repaired markdown", 200000),
+                "claims": _list(repaired.get("claims") or [], "repaired claims", 100)}
+            references = self._call("integrity", "reference-verifier.md", {
+                "manuscript": self.state["manuscript"], "reference_papers": self.config.reference_papers,
+                "traces": self.state["traces"], "ablation_report": self.state["ablation_report"],
+                "reviews": self.state["reviews"], "rebuttals": self.state["rebuttals"], "repository": self._repo_context(),
+            })
         alignment = self._call("integrity", "method-code-auditor.md", {
             "manuscript": self.state["manuscript"], "repository": self._repo_context(),
             "idea": self.state["best_idea"], "traces": self.state["traces"],
             "ablation_report": self.state["ablation_report"], "reviews": self.state["reviews"],
             "rebuttals": self.state["rebuttals"],
         })
-        score_verification = bool(self.state["traces"]) and all(
-            isinstance(row.get("execution_receipt"), dict) and row["execution_receipt"].get("ok") is True
-            for row in self.state["traces"] if row.get("stage") in ("subset", "full"))
+        if alignment.get("aligned") is not True:
+            repaired = self._call("writing", "paper-enhancer.md", {
+                "manuscript": self.state["manuscript"], "review": {"weaknesses": alignment.get("issues", [])},
+                "rebuttal_results": {"method_code_audit": alignment},
+            })
+            self.state["manuscript"] = {"title": _text(repaired.get("title"), "repaired title"),
+                "markdown": _text(repaired.get("markdown"), "repaired markdown", 200000),
+                "claims": _list(repaired.get("claims") or [], "repaired claims", 100)}
+            alignment = self._call("integrity", "method-code-auditor.md", {
+                "manuscript": self.state["manuscript"], "repository": self._repo_context(),
+                "idea": self.state["best_idea"], "traces": self.state["traces"],
+                "ablation_report": self.state["ablation_report"], "reviews": self.state["reviews"],
+                "rebuttals": self.state["rebuttals"],
+            })
+        score_verification = False
+        if self.state.get("best_workspace"):
+            self.runner.restore(self.run_dir / self.state["best_workspace"], self.workspace)
+            rerun = self._run_experiment(self.config.full_command, "integrity-rerun")
+            expected = [row for row in self.state["traces"]
+                        if row["idea_id"] == self.state["best_idea"]["id"] and row["stage"] == "full"]
+            if expected:
+                latest = expected[-1]["metrics"]
+                score_verification = all(math.isclose(float(latest[metric]), float(rerun["metrics"][metric]),
+                                                       rel_tol=1e-9, abs_tol=1e-12)
+                                         for metric in self.config.primary_metrics)
         checks = {"score_verification": score_verification,
                   "spec_compliance": validation.get("compliant") is True,
                   "reference_verification": references.get("verified") is True,
@@ -780,6 +861,7 @@ class ScientistTwoOrchestrator:
         report = {"checks": checks, "ok": all(checks.values()), "issues": issues,
                   "summary": "score/spec/reference/method-code audits completed"}
         self.state["integrity"] = report
+        self._write_latex()
         self._save("integrity", report, status="completed")
         return report
 

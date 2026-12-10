@@ -46,6 +46,11 @@ def _run(args):
         config.update({"problem": args.problem, "repository_path": args.repository,
                        "subset_command": args.subset_command, "full_command": args.full_command,
                        "allow_execute": bool(args.allow_execute)})
+        if args.frontier_context:
+            context = read_json(Path(args.frontier_context))
+            if not isinstance(context, (dict, list)):
+                raise ValueError("frontier context must be a JSON object or list")
+            config["frontier_context"] = context if isinstance(context, list) else [context]
         config = ScientistTwoConfig(**config)
         gateway = _gateway()
         model = _model(gateway, args.model_profile)
@@ -89,6 +94,7 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
     run.add_argument("--role-profile", action="append", default=[], metavar="ROLE=PROFILE",
                      help="override the model profile for a role, e.g. coding=claude-code")
     run.add_argument("--config", default="")
+    run.add_argument("--frontier-context", default="", help="JSON file containing previous best methods/results")
     run.add_argument("--allow-execute", action="store_true")
     run.add_argument("--allow-novelty-search", action="store_true",
                      help="allow arXiv novelty retrieval; titles and abstracts remain clue-only")

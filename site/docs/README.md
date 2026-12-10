@@ -62,7 +62,7 @@ python -m research_agent scientist-two run \
 python -m research_agent scientist-two status --output runtime_data/scientist-two --run-id <RUN-ID>
 ```
 
-本地执行必须显式 `--allow-execute`；系统不自动安装依赖、不自动投稿、不创建正式 Claim 或签名。设计说明见 [`modules/scientist-two/DESIGN.md`](modules/scientist-two/DESIGN.md)，契约见 [`modules/scientist-two/SPEC.md`](modules/scientist-two/SPEC.md)。
+本地执行必须显式 `--allow-execute`；系统不自动安装依赖、不自动投稿、不创建正式 Claim 或签名。`--allow-novelty-search` 显式开启 arXiv novelty 检索，`--frontier-context prior.json` 可携带上一轮 best idea/results/code 进行迭代 frontier expansion。设计说明见 [`modules/scientist-two/DESIGN.md`](modules/scientist-two/DESIGN.md)，契约见 [`modules/scientist-two/SPEC.md`](modules/scientist-two/SPEC.md)，论文机制对照见 [`modules/scientist-two/PAPER_COMPLIANCE.md`](modules/scientist-two/PAPER_COMPLIANCE.md)。
 
 ## 研究策略与当前机制投影
 

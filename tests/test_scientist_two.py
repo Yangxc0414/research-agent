@@ -43,8 +43,13 @@ class FakeScientistModel:
         if task == "selector.md":
             return json.dumps({"idea_id": payload["candidates"][0]["idea"]["id"], "reason": "best verified trace", "metric_summary": {}})
         if task == "ablation-planner.md":
-            return json.dumps({"plans": [{"component": "intercept", "change": "remove intercept while retaining slope",
-                "expected_observation": "error increases", "implementation_steps": ["set intercept to zero"]}]})
+            return json.dumps({"plans": [
+                {"component": "intercept", "change": "remove intercept", "expected_observation": "error increases", "implementation_steps": ["set intercept to zero"]},
+                {"component": "slope", "change": "remove slope", "expected_observation": "error increases", "implementation_steps": ["set slope to zero"]},
+                {"component": "input adaptation", "change": "ignore input", "expected_observation": "error increases", "implementation_steps": ["return constants"]},
+                {"component": "output length", "change": "truncate output", "expected_observation": "contract fails", "implementation_steps": ["return fewer values"]},
+                {"component": "finite output", "change": "return non-finite", "expected_observation": "contract fails", "implementation_steps": ["return NaN"]},
+            ]})
         if task == "ablation-critic.md":
             return json.dumps({"verdict": "Good", "feedback": "clean removal", "reason": "only intercept changed"})
         if task == "initial-drafter.md":
@@ -88,9 +93,12 @@ class ScientistTwoTest(unittest.TestCase):
         self.assertTrue(state["ablation_report"]["results"])
         self.assertIn("Abstract", state["manuscript"]["markdown"])
         self.assertGreaterEqual(state["reviews"][-1]["score"], self.config.review_threshold)
+        self.assertEqual(state["heldout_reviews"][-1]["reviewer_style"], "stanford_agentic")
         self.assertEqual(state["meta_reviews"][-1]["decision"], "Accept")
         self.assertTrue(state["integrity"]["ok"])
         self.assertTrue((orchestrator.run_dir / "scientist-two-state.json").is_file())
+        self.assertTrue((orchestrator.run_dir / "manuscript.tex").is_file())
+        self.assertIn("documentclass", (orchestrator.run_dir / "manuscript.tex").read_text(encoding="utf-8"))
 
     def test_protected_evaluation_write_is_blocked(self):
         class BadCoder(FakeScientistModel):
@@ -144,6 +152,20 @@ class ScientistTwoTest(unittest.TestCase):
             model=MarkerModel("default"), models={"coding": MarkerModel("coding")})
         self.assertEqual(orchestrator._call("coding", "coding-agent.md", {})["marker"], "coding")
         self.assertEqual(orchestrator._call("writing", "initial-drafter.md", {})["marker"], "default")
+
+    def test_specification_violation_is_rejected_immediately(self):
+        class RejectModel(FakeScientistModel):
+            def complete(self, messages, json_mode=True):
+                payload = json.loads(messages[-1]["content"])
+                if payload["task"] == "validation-filter.md" and payload.get("stage") == "subset":
+                    return json.dumps({"compliant": False, "issues": ["evaluation protocol changed"], "summary": "reject"})
+                if payload["task"] == "idea-evolver.md":
+                    return json.dumps({"ideas": []})
+                return super().complete(messages, json_mode=json_mode)
+        orchestrator = ScientistTwoOrchestrator(self.root / "runs", self.config, model=RejectModel())
+        with self.assertRaisesRegex(ScientistTwoError, "no successful idea"):
+            orchestrator.run()
+        self.assertTrue(any(row.get("validation", {}).get("compliant") is False for row in orchestrator.state["traces"]))
 
     def test_execution_requires_explicit_authorization(self):
         set_execution_authorized(False)
