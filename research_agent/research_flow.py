@@ -336,6 +336,7 @@ class ResearchFlowService:
         return {"local_corpus": bool(self.local_corpus and self.local_corpus.is_dir()),
                 "real_corpus": bool(self.real_corpus and self.real_corpus.is_file()),
                 "network_sources": ["arxiv"], "project_label": self.project.name,
+                "rq_matrix_reuse": True,
                 "stages": [{"id": key, "label": label} for key, label in STAGES]}
 
     def _domain_decision(self, domain, config, payload):
@@ -1359,6 +1360,7 @@ class ResearchFlowService:
 
     def action(self, session_id, action, revision, payload):
         next_stage = None
+        reuse_matrix = False
         with self._mutex, self._lock(session_id):
             state = self._load(session_id)
             self._validate_revision(state, revision)
@@ -1540,6 +1542,17 @@ class ResearchFlowService:
             elif action == "revise":
                 target = str(payload.get("from_stage") or "")
                 _require(target in STAGE_IDS and STAGE_IDS.index(target) <= STAGE_IDS.index(current), "只能修改已经到达的阶段")
+                reuse_matrix = payload.get("reuse_matrix", False)
+                _require(type(reuse_matrix) is bool, "reuse_matrix 必须为布尔值")
+                _require(not reuse_matrix or (target == "experiment" and current in ("paper", "results")),
+                         "只有从论文或结果阶段返回 RQ 时才能复用 M4 矩阵")
+                matrix_artifact_ref = None
+                if reuse_matrix:
+                    matrix_stage = self._stage(state, "experiment")
+                    matrix_artifact = self._artifact(state, "experiment")
+                    _require(matrix_stage["status"] == "completed" and isinstance(matrix_artifact.get("matrix"), dict),
+                             "当前没有可复用的 M4 矩阵")
+                    matrix_artifact_ref = deepcopy(matrix_stage["artifact_ref"])
                 if "layout" in payload:
                     from .research_flow_writing import _layout
                     _require(target == "paper" and isinstance(payload["layout"], dict), "只能在论文阶段调整版面")
@@ -1558,6 +1571,11 @@ class ResearchFlowService:
                         state["config"].pop("paper_rewrite", None)
                 for item in state["stages"][STAGE_IDS.index(target):]:
                     item.update({"status": "pending", "artifact_ref": None, "error": ""})
+                if reuse_matrix:
+                    experiment_stage = self._stage(state, "experiment")
+                    experiment_stage.update({
+                        "status": "awaiting_confirmation", "artifact_ref": matrix_artifact_ref, "error": "",
+                        "attempt": experiment_stage["attempt"] + 1})
                 decision_stage = {"problem": "problem", "plan": "radar", "rq": "experiment", "paper": "paper"}
                 for key, source_stage in decision_stage.items():
                     if STAGE_IDS.index(source_stage) >= STAGE_IDS.index(target):
@@ -1583,6 +1601,8 @@ class ResearchFlowService:
                 if target == "radar":
                     _require("problem" in state["decisions"], "先选定问题和解决环节")
                 state["status"], next_stage = "waiting", target
+                if reuse_matrix:
+                    state["current_stage"] = target
             else:
                 raise ResearchFlowError("不支持此阶段动作")
             if next_stage == "method":
@@ -1601,7 +1621,7 @@ class ResearchFlowService:
             state["generation_token"] = uuid.uuid4().hex
             self._commit(state, "research." + action)
             revision = state["revision"]
-        return self._start(session_id, next_stage, revision) if next_stage else self.get(session_id)
+        return self._start(session_id, next_stage, revision) if next_stage and not reuse_matrix else self.get(session_id)
 
     def _set_repository(self, state, payload):
         if payload.get("repository_url") is not None:

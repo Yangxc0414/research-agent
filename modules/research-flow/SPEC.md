@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.41.0
+version: 0.41.1
 status: pilot
 owner: research-agent
 inputs:
@@ -211,7 +211,7 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 
 默认篇幅 profile 为 `meeting_8p`（中文八页，引言列贡献、相关工作含比较表）；另有 `meeting_6p`、`default` 与 `icml_10p_en`。`icml_10p_en` 为英文十页双栏稿：使用 `twocol-review` 模板（ICML 近似版心，投稿前换官方样式），英文按每页 600 词估算，大纲只读取 `field=ai` 的范文卡。档案可声明 `latex_template`、`units_per_page` 与 `reference_fields`；已有工作稿沿用其模板。在占位稿审阅时可修改总页数和章节字词预算，重新生成 M5 并使用原先确认的 RQ 与实验安排。服务端先核对新预算，校验失败时保留现有稿件。预算是内容约束，实际页数以排版后的文档为准。
 
-用户可回到上游修改领域或提交当步修改意见。回退清除受影响的确认、活动输入引用和验收标记，保留历史产物；修改领域时重新记录 H0。网络/API/模型/执行错误留在本阶段，刷新可恢复；宿主pending可交接后继续，不吞掉为模板成功。
+用户可回到上游修改领域或提交当步修改意见。回退清除受影响的确认、活动输入引用和验收标记，保留历史产物；修改领域时重新记录 H0。M5/M6 发现 RQ 判据与实验单元不一致时，可显式使用 `reuse_matrix=true` 返回 H4：保留原 M4 矩阵，不重新调用 M4，只撤销 H4/H5 及下游活动引用；RQ 修订使用新尝试号，旧实验计划仍可下载。随后仍须用 `build_experiment_plan` 重建 ready 计划并重新确认 H4。能力索引公开 `rq_matrix_reuse`，调用方在旧后端上不得假定支持。网络/API/模型/执行错误留在本阶段，刷新可恢复；宿主pending可交接后继续，不吞掉为模板成功。
 
 ## Current Implementation
 
@@ -241,6 +241,7 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 
 ## Changelog
 
+- 2026-12-10 · v0.41.1 · status=pilot · 支持从 M5/M6 显式复用当前 M4 矩阵返回 H4，仅重建实验计划并撤销下游确认，避免修正 RQ 判据时重新生成矩阵；能力索引公开 rq_matrix_reuse，普通回退行为不变。
 - 2026-12-10 · v0.41.0 · status=pilot · M5 新增 check_prose_numbers 布尔开关并默认关闭数字硬阻断，为优先打通主流程，未登记或疑似实测数字降级为警告；设为 true 可恢复严格校验，引用、占位符、结果槽、语言和语义审稿保持不变。
 - 2026-12-10 · v0.40.1 · status=pilot · 修复 M5 已注册判定阈值的语境识别：含 guardrail 或复数 criteria 的 would/could pass|fail 假设判据句，不再因同句出现 score/rate 被误判为实测结果；measured/observed/was 等实际观测表述及未注册数字仍然拒绝。
 - 2026-12-10 · v0.40.0 · 执行回执改为只校验内容哈希：不再比对解释器、git、headless 程序的 SHA-256，也不在读取回执时回查原始源仓库；环境写入 `environment` 并以 warnings 提示差异，运行目录可跨机器迁移。M6 的 Python 与 M3 不同时只提示。

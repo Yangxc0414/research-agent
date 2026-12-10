@@ -824,6 +824,37 @@ for cell in plan['cells']:
         self.assertNotIn("harness_receipt_sha256", revised["decisions"]["plan"])
         self.assertIsNone(self.artifact(revised, "experiment"))
 
+    def test_rq_revision_can_reuse_matrix_without_regenerating_m4(self):
+        self.assertTrue(self.service.capabilities()["rq_matrix_reuse"])
+        state = self.through_paper()
+        experiment = self.artifact(state, "experiment")
+        matrix_sha256 = experiment["matrix"]["matrix_sha256"]
+        previous_plan_id = next(item["id"] for item in state["artifacts"] if item["name"] == "experiment-plan.json")
+        previous_plan_path = self.service.artifact_path(state["session_id"], previous_plan_id)
+        attempt = next(stage["attempt"] for stage in state["stages"] if stage["id"] == "experiment")
+        with mock.patch.object(self.service, "_generate", wraps=self.service._generate) as generate:
+            revised = self.act(state, "revise", {"from_stage": "experiment", "reuse_matrix": True})
+        generate.assert_not_called()
+        self.assertEqual(revised["current_stage"], "experiment")
+        experiment_stage = next(stage for stage in revised["stages"] if stage["id"] == "experiment")
+        self.assertEqual(experiment_stage["status"], "awaiting_confirmation")
+        self.assertEqual(experiment_stage["attempt"], attempt + 1)
+        self.assertEqual(experiment_stage["artifact"]["matrix"]["matrix_sha256"], matrix_sha256)
+        self.assertNotIn("rq", revised["decisions"])
+        self.assertNotIn("paper", revised["decisions"])
+        with self.assertRaisesRegex(ResearchFlowError, "只有从论文或结果阶段返回 RQ"):
+            self.act(revised, "revise", {"from_stage": "experiment", "reuse_matrix": True})
+        confirmed = self.act(revised, "confirm_rqs", {
+            "selected_ids": experiment["matrix"]["default_selected_ids"], "config": experiment["plan_config"],
+            "layout": {"language": "en", "target_pages": 6, "profile_id": "meeting_6p"}})
+        self.assertEqual(confirmed["current_stage"], "paper")
+        self.assertEqual(self.artifact(confirmed, "experiment")["matrix"]["matrix_sha256"], matrix_sha256)
+        self.assertIn("rq", confirmed["decisions"])
+        new_plan_id = next(item["id"] for item in reversed(confirmed["artifacts"]) if item["name"] == "experiment-plan.json")
+        self.assertNotEqual(new_plan_id, previous_plan_id)
+        self.assertTrue(previous_plan_path.is_file())
+        self.assertTrue(self.service.artifact_path(confirmed["session_id"], new_plan_id).is_file())
+
     def test_incomplete_rq_plan_stays_at_the_review_checkpoint(self):
         state = self.through_rqs()
         artifact = self.artifact(state, "experiment")
