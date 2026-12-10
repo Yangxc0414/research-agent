@@ -56,6 +56,7 @@ python -m research_agent scientist-two run \
   --output runtime_data/scientist-two \
   --model-profile step5 \
   --role-profile coding=step5 \
+  --allow-novelty-search \
   --allow-execute
 
 python -m research_agent scientist-two status --output runtime_data/scientist-two --run-id <RUN-ID>

@@ -2,7 +2,7 @@
 id: scientist-two
 name: ScientistTwo 自主科研闭环
 stage: M1-M6
-version: 0.3.0
+version: 0.4.0
 status: pilot
 owner: research-agent
 inputs:
@@ -97,6 +97,10 @@ invariants:
 
 角色路由只改变模型供给，不改变阶段契约、执行授权或证据边界。
 
+### Novelty Search
+
+Novelty Checker 默认在本地 `reference_papers` 中检索最相近的两篇参考。CLI `--allow-novelty-search` 显式授权后，可使用 arXiv 搜索；标题和摘要只作为线索，不自动成为已核验全文证据。检索失败时回退到本地参考池并记录错误，不把“搜索失败”当成“没有 prior art”。
+
 ### 阶段
 
 1. **Limitation Extraction**：从问题与代码库提取可行动限制，Verifier 检查是否足以指导改进。
@@ -139,6 +143,7 @@ invariants:
 
 - 模块化 orchestrator 与持久化状态；
 - 模型角色路由与 `--role-profile ROLE=PROFILE` 覆盖；
+- 本地参考库与显式授权的 arXiv novelty search；
 - 本地仓库快照、代码写入和命令执行；
 - Baseline Coder 失败修复；
 - Subset/Full-Set Critic 与 Engineer 有界精炼；
@@ -168,6 +173,8 @@ invariants:
 5. 再接入真实模型和真实仓库。
 
 ## Changelog
+
+- 2026-12-10 · v0.4.0 · status=pilot · Novelty Checker 支持本地参考库与显式授权的 arXiv 搜索，检索结果和错误持久化；搜索失败回退本地池，不冒充无 prior art。
 
 - 2026-12-10 · v0.3.0 · status=pilot · 支持默认模型 Profile 与逐角色 `--role-profile ROLE=PROFILE` 覆盖，复现论文中通用模型与 Coding/Ablation/Rebuttal/Enhancer 模型分工。
 

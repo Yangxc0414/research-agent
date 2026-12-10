@@ -1,6 +1,6 @@
 {
   "schema_version": "workspace-0.1",
-  "generated_at": "2026-12-10T07:04:54+00:00",
+  "generated_at": "2026-12-10T07:17:36+00:00",
   "count": 261,
   "curated": 59,
   "derived": 202,
@@ -1765,7 +1765,7 @@
       "group": "scientist-two",
       "label": "run",
       "syntax": "python -m research_agent scientist-two run",
-      "description": "usage: research_agent scientist-two run [-h] --problem PROBLEM --repository\n                                        REPOSITORY --subset-command\n                                        SUBSET_COMMAND [SUBSET_COMMAND ...]\n                                        --full-command FULL_COMMAND\n                                        [FULL_COMMAND ...] --output OUTPUT\n                                        --model-profile MODEL_PROFILE\n                                        [--role-profile ROLE=PROFILE]\n                                        [--config CONFIG] [--allow-execute]",
+      "description": "usage: research_agent scientist-two run [-h] --problem PROBLEM --repository\n                                        REPOSITORY --subset-command\n                                        SUBSET_COMMAND [SUBSET_COMMAND ...]\n                                        --full-command FULL_COMMAND\n                                        [FULL_COMMAND ...] --output OUTPUT\n                                        --model-profile MODEL_PROFILE\n                                        [--role-profile ROLE=PROFILE]\n                                        [--config CONFIG] [--allow-execute]\n                                        [--allow-novelty-search]",
       "safety": "catalog_only",
       "curated": false
     },

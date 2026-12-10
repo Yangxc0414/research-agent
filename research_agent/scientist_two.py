@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 from .adapters.research_models import _json_object
 from .canonical import canonical_sha256
 from .storage import now_iso, read_json, write_json_atomic
+from .scientist_two_search import LocalNoveltySearch
 
 SCHEMA = "scientist-two-run-0.1"
 PROMPT_DIR = Path(__file__).resolve().parents[1] / "modules" / "scientist-two" / "prompts"
@@ -241,12 +242,14 @@ def set_execution_authorized(value: bool) -> None:
 
 class ScientistTwoOrchestrator:
     def __init__(self, output_dir: Path, config: ScientistTwoConfig, model=None, models: Optional[Dict[str, Any]] = None,
-                 runner: Optional[LocalRunner] = None, source_root: Optional[Path] = None):
+                 runner: Optional[LocalRunner] = None, source_root: Optional[Path] = None,
+                 novelty_searcher=None):
         self.output_dir = Path(output_dir).resolve()
         self.config = config
         self.model = model
         self.models = models or {}
         self.runner = runner or LocalRunner(source_root or Path.cwd())
+        self.novelty_searcher = novelty_searcher or LocalNoveltySearch(config.reference_papers)
         self.run_id = "SCIENTIST-" + uuid.uuid4().hex[:12]
         self.run_dir = self.output_dir / self.run_id
         self.workspace = self.run_dir / "workspace"
@@ -255,7 +258,7 @@ class ScientistTwoOrchestrator:
             "schema_version": SCHEMA, "run_id": self.run_id, "problem": config.problem,
             "repository_path": config.repository_path, "status": "running", "current_stage": "limitations",
             "config": asdict(config), "created_at": now_iso(), "updated_at": now_iso(),
-            "limitations": [], "limitation_rounds": [], "ideas": [], "traces": [], "best_idea": None, "ablation_report": None,
+            "limitations": [], "limitation_rounds": [], "ideas": [], "novelty_searches": [], "traces": [], "best_idea": None, "ablation_report": None,
             "manuscript": None, "reviews": [], "rebuttals": [], "meta_reviews": [], "integrity": None,
             "artifacts": [], "model_calls": [], "errors": [],
         }
@@ -420,11 +423,20 @@ class ScientistTwoOrchestrator:
                     "implementation_steps": _list(row.get("implementation_steps"), "idea.steps", 30),
                     "expected_observation": _text(row.get("expected_observation"), "idea.expected"),
                     "falsifier": _text(row.get("falsifier"), "idea.falsifier")}
+            try:
+                references = self.novelty_searcher.search(idea["title"] + ". " + idea["hypothesis"], limit=2)
+                search_error = ""
+            except Exception as exc:
+                references = list(self.config.reference_papers)
+                search_error = type(exc).__name__
+            self.state["novelty_searches"].append({"idea_id": idea["id"], "query": idea["title"] + ". " + idea["hypothesis"],
+                "references": references, "error": search_error})
             novelty = self._call("idea", "novelty-checker.md", {
-                "idea": idea, "reference_papers": self.config.reference_papers,
+                "idea": idea, "reference_papers": references,
             })
             idea["novelty_score"] = _score(novelty.get("novelty_score"), "novelty_score")
             idea["novelty_verdict"] = novelty.get("verdict")
+            idea["novelty_references"] = references
             ideas.append(idea)
         ideas.sort(key=lambda row: row["novelty_score"], reverse=True)
         self.state["ideas"] = ideas

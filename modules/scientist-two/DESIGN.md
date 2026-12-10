@@ -168,6 +168,8 @@
 
 路由只改变模型端口，不改变 Prompt 契约、状态机或执行边界。
 
+Novelty Checker 默认使用本地参考库；`--allow-novelty-search` 后使用 arXiv 搜索。检索结果保存到 `novelty_searches`，失败时回退本地池并记录错误。arXiv 标题/摘要只作为线索，不自动升级为已核验全文证据。
+
 ## 4. 状态机
 
 ```text
@@ -226,9 +228,8 @@ limitations
 
 ## 8. 下一步
 
-1. 接入真实 novelty search adapter；
-2. 增加 ICLR LaTeX 导出；
-3. 增加 resume 和 stage-level idempotency；
-4. 用真实 benchmark 仓库替换 toy fixture；
-5. 增加独立 reviewer 和外部 ground truth；
-6. 完善 integrity agent 的材料传递和证据绑定。
+1. 增加 ICLR LaTeX 导出；
+2. 增加 resume 和 stage-level idempotency；
+3. 用真实 benchmark 仓库替换 toy fixture；
+4. 增加独立 reviewer 和外部 ground truth；
+5. 完善 integrity agent 的材料传递和证据绑定。

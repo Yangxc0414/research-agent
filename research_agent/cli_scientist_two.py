@@ -6,6 +6,7 @@ from pathlib import Path
 from .models import GatewayModelPort, GatewayStore, ModelGateway, SessionKeyStore
 from .models.store import default_store_path
 from .scientist_two import ScientistTwoConfig, ScientistTwoOrchestrator, set_execution_authorized
+from .scientist_two_search import ArxivNoveltySearch
 from .storage import read_json
 
 
@@ -51,8 +52,10 @@ def _run(args):
         role_profiles = dict(config.role_profiles)
         role_profiles.update(_role_profiles(args.role_profile))
         models = {role: _model(gateway, profile) for role, profile in role_profiles.items()}
+        novelty_searcher = ArxivNoveltySearch(allow_network=bool(args.allow_novelty_search))
         set_execution_authorized(args.allow_execute)
-        orchestrator = ScientistTwoOrchestrator(Path(args.output), config, model=model, models=models, source_root=Path.cwd())
+        orchestrator = ScientistTwoOrchestrator(Path(args.output), config, model=model, models=models,
+                                                novelty_searcher=novelty_searcher, source_root=Path.cwd())
         state = orchestrator.run()
         _show({"run_id": state["run_id"], "status": state["status"], "current_stage": state["current_stage"],
                "best_idea": state.get("best_idea"), "integrity": state.get("integrity"),
@@ -87,6 +90,8 @@ def add_scientist_two_parsers(sub: argparse._SubParsersAction):
                      help="override the model profile for a role, e.g. coding=claude-code")
     run.add_argument("--config", default="")
     run.add_argument("--allow-execute", action="store_true")
+    run.add_argument("--allow-novelty-search", action="store_true",
+                     help="allow arXiv novelty retrieval; titles and abstracts remain clue-only")
     run.set_defaults(func=_run)
     status = commands.add_parser("status", help="read a persisted run")
     status.add_argument("--output", required=True)
