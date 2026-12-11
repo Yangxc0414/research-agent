@@ -231,6 +231,8 @@
 .rf-candidate { margin: 0; border: 1px dashed var(--line-strong); border-radius: 8px; padding: 10px; background: var(--surface); }
 .rf-candidate img { width: 100%; height: auto; background: #fff; border-radius: 4px; }
 .rf-candidate figcaption { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.rf-candidate-group { display: grid; gap: 8px; margin-top: 10px; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.rf-candidate-group[data-current] { border-style: solid; border-color: #a3742a; }
 .rf-styled-tables { display: grid; gap: 18px; margin: 10px 0 4px; }
 .rf-styled-table figcaption { font-weight: 600; margin-bottom: 6px; }
 .rf-styled-table table { width: 100%; border-collapse: collapse; background: var(--surface); }

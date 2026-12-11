@@ -34,6 +34,7 @@ SOURCES = {"local", "real", "arxiv", "fixture"}
 # concurrently (disjoint read/write fields) while same-kind jobs stay serial.
 ASSET_KINDS = ("figure", "table")
 ASSET_ACTIONS = {"optimize_paper_figure": "figure", "optimize_paper_tables": "table"}
+INSERT_ACTIONS = {"insert_paper_figure": "figure"}
 ASSET_JOB_STATUSES = ("running", "succeeded", "needs_review", "failed", "stale", "abandoned")
 _PROMPTS = Path(__file__).resolve().parents[1] / "modules" / "research-flow" / "prompts"
 LOG = logging.getLogger(__name__)
@@ -1414,6 +1415,15 @@ class ResearchFlowService:
             with self._mutex:
                 self._asset_futures[(session_id, kind)] = self.asset_executor.submit(self._asset_work, snapshot, kind)
             return self.get(session_id)
+        if action in INSERT_ACTIONS:
+            # Manual candidate insertion is synchronous: it reads an already exported job
+            # directory and commits the merged draft in one locked step (design/197 v3).
+            kind = INSERT_ACTIONS[action]
+            with self._mutex, self._lock(session_id):
+                state = self._load(session_id)
+                self._validate_revision(state, revision)
+                self._insert_paper_figure(state, session_id, kind, payload)
+            return self.get(session_id)
         next_stage = None
         reuse_matrix = False
         with self._mutex, self._lock(session_id):
@@ -1807,7 +1817,10 @@ class ResearchFlowService:
             _require(all(saved.get(key) == inputs.get(key) for key in comparable),
                      "中断任务与当前稿基线不一致，请改用重新优化")
         else:
-            write_json_atomic(job_dir / "inputs.json", inputs)
+            # The base draft hash is bookkeeping for manual candidate insertion (design/197 v3)
+            # and deliberately stays outside the resume comparability tuple above.
+            write_json_atomic(job_dir / "inputs.json",
+                              dict(inputs, base_paper_sha256=paper["paper_sha256"]))
         if kind == "figure":
             method_path = job_dir / "method-source.md"
             if not method_path.is_file() or method_path.read_text(encoding="utf-8") != inputs["method_section"]:
@@ -1980,6 +1993,81 @@ class ResearchFlowService:
         if not others_active and not any(item.get("status") == "running" for item in state["stages"]):
             state["status"] = "waiting"
         self._commit(state, "research.paper_asset_finished")
+
+    def _insert_paper_figure(self, state, session_id, kind, payload):
+        """Install an already exported figure-job candidate into the current draft (design/197 v3).
+
+        needs_review candidates are never silently applied; this action is the explicit human
+        confirmation, so it installs the chosen job's exported SVG without redrawing, verifies
+        the product hashes against the job manifest, and requires the job's saved read
+        fields to still match the current draft.
+        """
+        from .research_flow_writing import apply_method_figure
+
+        current = state["current_stage"]
+        stage = self._stage(state)
+        _require(current == "paper" and stage["status"] == "awaiting_confirmation",
+                 "只有当前论文阶段已生成且待确认时才能插入方法图")
+        paper = self._artifact(state, "paper")
+        _require((paper.get("audit") or {}).get("ok") is True,
+                 "论文未通过硬性审计，请先处理阻断项；不能借图表插入推进")
+        provided = str(payload.get("paper_sha256") or "")
+        _require(provided == paper.get("paper_sha256"), "页面稿件不是最新版本，请刷新后再插入方法图")
+        if kind in self._active_asset_kinds(session_id):
+            raise ResearchFlowConflict("同类图表优化任务正在运行，请等待当前任务完成后再插入")
+        job_id = str(payload.get("job_id") or "")
+        _require(job_id.startswith("asset-") and not any(character in job_id for character in ("/", "\\")),
+                 "无效的图表任务编号")
+        root = self._root(session_id)
+        job_dir = _inside(root, root / "stages" / "paper" / "jobs" / job_id)
+        manifest_path = job_dir / "figure" / "final" / "method.manifest.json"
+        _require(manifest_path.is_file(), "该任务没有已导出的最终产物，无法插入；请重新优化")
+        manifest = read_json(manifest_path) or {}
+        svg_path = Path(str((manifest.get("files") or {}).get("svg") or ""))
+        if not svg_path.is_file():
+            svg_path = job_dir / "figure" / "final" / "method.svg"
+        _require(svg_path.is_file(), "该任务的 SVG 产物缺失，无法插入")
+        _require(str(manifest.get("svg_sha256") or "") == sha256_file(svg_path),
+                 "候选 SVG 与 manifest 哈希不一致，产物可能已损坏；请重新优化")
+        saved = read_json(job_dir / "inputs.json") or {}
+        inputs = self._asset_job_inputs(state, kind, paper)
+        comparable = ("method_section", "components", "artifact_plan_entry", "paper_width_mm", "language")
+        _require(all(saved.get(key) == inputs.get(key) for key in comparable),
+                 "候选与当前稿的方法节或版式不一致，不能直接插入；请重新优化")
+        review = read_json(job_dir / "figure" / "review.json") or {}
+        accepted = review.get("accepted") is True
+        issues = [str(item) for item in (review.get("issues") or [])][:8]
+        asset_revision = {"kind": kind, "parent_paper_sha256": paper["paper_sha256"],
+                          "job_base_paper_sha256": str(saved.get("base_paper_sha256")
+                                                        or paper["paper_sha256"]),
+                          "job_id": job_id, "manual_insert": True}
+        merged = apply_method_figure(
+            paper, svg=svg_path.read_text(encoding="utf-8"),
+            manifest_sha256=sha256_file(manifest_path),
+            asset_ids=[str(item) for item in (manifest.get("asset_ids") or [])],
+            review_issues=issues, review_passed=accepted, asset_revision=asset_revision)
+        stage["attempt"] = stage["attempt"] + 1
+        self._save_stage(state, "paper", merged)
+        # Same status rule as _commit_asset_outcome: never hard-code awaiting_confirmation (design/197 §5.4).
+        if (merged.get("audit") or {}).get("ok") is True:
+            stage.update({"status": "awaiting_confirmation", "error": ""})
+        else:
+            stage.update({"status": "needs_input",
+                          "error": "图表装回后未通过整稿审计；草稿已保留，请查看审计阻断项。"})
+        candidate_ids = [reference["id"] for reference in state["artifacts"]
+                         if isinstance(reference, dict)
+                         and str(reference.get("id", "")).startswith("paper-%s-" % job_id)]
+        state.setdefault("paper_asset_jobs", {})[kind] = {
+            "job_id": job_id, "kind": kind, "status": "succeeded", "manual_insert": True,
+            "base_paper_sha256": asset_revision["job_base_paper_sha256"],
+            "result_paper_sha256": merged["paper_sha256"], "progress": "",
+            "candidate_artifact_ids": candidate_ids, "error": "",
+            "started_at": now_iso(), "finished_at": now_iso()}
+        others_active = [other for other in ASSET_KINDS if other != kind
+                         and other in self._active_asset_kinds(session_id)]
+        if not others_active and not any(item.get("status") == "running" for item in state["stages"]):
+            state["status"] = "waiting"
+        self._commit(state, "research.insert_paper_figure")
 
     def _resolve_asset_target(self, state, kind, base_hash, paper_now):
         """Direct commit when the draft is unchanged, else stack along asset_revision links.

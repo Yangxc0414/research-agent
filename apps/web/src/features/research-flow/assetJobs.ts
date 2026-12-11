@@ -1,6 +1,9 @@
-import type { PaperAssetJob, WorkingPaper } from "../../adapters/researchFlowApi";
+import type { FlowArtifact, PaperAssetJob, WorkingPaper } from "../../adapters/researchFlowApi";
 
 export const ASSET_KIND_LABELS: Record<PaperAssetJob["kind"], string> = { figure: "方法图", table: "结果表" };
+
+/** Manual insertion reuses an already exported candidate instead of running a new DSH round. */
+export type AssetAction = "optimize_paper_figure" | "optimize_paper_tables" | "insert_paper_figure";
 
 /** Human label for a job-directory progress phase (design/197 §3.3). */
 export function assetPhaseLabel(progress: string): string {
@@ -40,6 +43,7 @@ export interface AssetRowState {
   running: boolean;
   interrupted: boolean;
   inserted: boolean;
+  manual: boolean;
   alreadyApplied: boolean;
   failedResumable: boolean;
   primaryLabel: string;
@@ -57,13 +61,41 @@ export function assetRowState(kind: PaperAssetJob["kind"], job: PaperAssetJob | 
   // A failed figure job may already hold a finished-but-unreviewed scene; resume keeps the
   // job directory so the platform continues at review instead of redrawing (design/197 §4.3).
   const failedResumable = kind === "figure" && job?.status === "failed";
+  const manual = Boolean(job?.manual_insert);
   const primaryLabel = running ? `正在优化${label}…`
     : interrupted ? `重新优化${label}`
       : inserted || alreadyApplied ? `重新优化${label}并插入`
         : job?.status === "failed" ? `重试优化${label}并插入`
           : job?.status === "stale" ? `在最新稿上重新优化${label}`
             : `优化${label}并插入`;
-  return { running, interrupted, inserted, alreadyApplied, failedResumable, primaryLabel };
+  return { running, interrupted, inserted, manual, alreadyApplied, failedResumable, primaryLabel };
+}
+
+/** One picker entry: a figure job whose final SVG is registered as a session artifact. */
+export interface FigureCandidateGroup {
+  job_id: string;
+  svg: FlowArtifact;
+  files: FlowArtifact[];
+}
+
+/**
+ * Group registered figure-job candidate artifacts by job id, newest registration first
+ * (design/197 v3). A job appears exactly when its exported final SVG survived hashing and
+ * registration; failed jobs (job-error only) and the current running job stay invisible.
+ */
+export function figureCandidateGroups(artifacts: FlowArtifact[]): FigureCandidateGroup[] {
+  const svgByJob = new Map<string, FlowArtifact>();
+  for (const artifact of artifacts) {
+    const match = /^paper-(asset-[0-9a-f]+)-method\.svg$/.exec(artifact.id);
+    if (!match || svgByJob.has(match[1])) continue;
+    svgByJob.set(match[1], artifact);
+  }
+  return [...svgByJob.keys()].reverse().map((job_id) => {
+    const prefix = `paper-${job_id}-`;
+    const svg = svgByJob.get(job_id)!;
+    const files = artifacts.filter((item) => item.id.startsWith(prefix));
+    return { job_id, svg, files };
+  });
 }
 
 /**

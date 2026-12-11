@@ -5,7 +5,9 @@ import type { Act } from "./ProblemAndPlan";
 import { runtimeUrl } from "../../adapters/runtimeApi";
 import { authHeaders } from "../../adapters/runtimeAuth";
 import { requireRuntime } from "../../domain/capabilities";
-import { assetElapsedLabel, assetPhaseLabel, assetRowState, ASSET_KIND_LABELS } from "./assetJobs";
+import { assetElapsedLabel, assetJobActive, assetPhaseLabel, assetRowState, ASSET_KIND_LABELS,
+         figureCandidateGroups } from "./assetJobs";
+import type { AssetAction } from "./assetJobs";
 
 const ACTION_BY_KIND: Record<PaperAssetJob["kind"], "optimize_paper_figure" | "optimize_paper_tables"> = {
   figure: "optimize_paper_figure",
@@ -47,7 +49,7 @@ function CandidateFigure({ session, artifactId }: { session: ResearchSession; ar
 function AssetJobRow({ session, paper, job, kind, locked, act }: {
   session: ResearchSession; paper: WorkingPaper; job: PaperAssetJob | null;
   kind: PaperAssetJob["kind"]; locked: boolean;
-  act: (action: "optimize_paper_figure" | "optimize_paper_tables", payload?: Record<string, unknown>) => void;
+  act: (action: AssetAction, payload?: Record<string, unknown>) => void;
 }) {
   const label = ASSET_KIND_LABELS[kind];
   const action = ACTION_BY_KIND[kind];
@@ -66,7 +68,9 @@ function AssetJobRow({ session, paper, job, kind, locked, act }: {
         {state.running && <span role="status">{assetPhaseLabel(job?.progress ?? "") || "已启动"} · 已用时 {assetElapsedLabel(job?.started_at ?? "", "")}</span>}
         {!state.running && job && <span>{STATUS_NOTE[job.status]}{job.finished_at ? ` · 用时 ${assetElapsedLabel(job.started_at, job.finished_at)}` : ""}</span>}
         {!state.running && !job && <span>{current}</span>}
-        {state.inserted && <span className="rf-asset-ok">{kind === "figure" ? "已插入当前稿 · 审阅通过" : `已插入当前稿 · ${paper.display_tables?.length ?? 0} 张表`}</span>}
+        {state.inserted && <span className="rf-asset-ok">{kind === "figure"
+        ? (state.manual ? "已插入当前稿 · 人工确认（审阅问题见审阅记录）" : "已插入当前稿 · 审阅通过")
+        : `已插入当前稿 · ${paper.display_tables?.length ?? 0} 张表`}</span>}
       </span>
       {state.interrupted && <span role="status" className="rf-asset-warn">上次优化已中断，原稿未改动。</span>}
     </div>
@@ -87,7 +91,13 @@ function AssetJobRow({ session, paper, job, kind, locked, act }: {
     {job?.status === "needs_review" && <div className="rf-asset-detail">
       <CandidateFigure session={session} artifactId={candidates.find((item) => item.kind === "image" && item.name.endsWith(".svg"))?.id} />
       {issues.length > 0 && <ul>{issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
-      <p className="rf-muted">可下载候选与审阅记录；忽略候选也能确认当前原稿。</p>
+      <div className="rf-actions">
+        <button type="button" className="rf-primary" disabled={locked}
+                onClick={() => act("insert_paper_figure", { paper_sha256: paper.paper_sha256, job_id: job?.job_id ?? "" })}>
+          插入此候选为当前方法图（人工确认上述审阅问题）
+        </button>
+      </div>
+      <p className="rf-muted">插入不重跑 DSH；也可忽略候选、下载审阅记录并确认当前原稿。</p>
     </div>}
     {(job?.status === "failed" || job?.status === "stale") && job.error && <p className="rf-asset-error" role="alert">{job.error}</p>}
     {candidates.length > 0 && job?.status !== "running" && <details className="rf-asset-files">
@@ -98,11 +108,36 @@ function AssetJobRow({ session, paper, job, kind, locked, act }: {
   </div>;
 }
 
+function FigureCandidateHistory({ session, paper, currentJobId, figureActive, disabled, act }: {
+  session: ResearchSession; paper: WorkingPaper; currentJobId: string;
+  figureActive: boolean; disabled: boolean;
+  act: (action: AssetAction, payload?: Record<string, unknown>) => void;
+}) {
+  const groups = figureCandidateGroups(session.artifacts);
+  if (groups.length === 0) return null;
+  return <details className="rf-asset-files rf-asset-history">
+    <summary>历史方法图候选（{groups.length}）</summary>
+    <p className="rf-muted">选择任一历史任务的最终图插入当前稿；不重跑 DSH，审阅问题由你人工确认。</p>
+    {groups.map((group) => <div key={group.job_id} className="rf-candidate-group"
+                               data-current={group.job_id === currentJobId || undefined}>
+      <CandidateFigure session={session} artifactId={group.svg.id} />
+      <div className="rf-actions">
+        <button type="button" disabled={disabled || figureActive}
+                onClick={() => act("insert_paper_figure", { paper_sha256: paper.paper_sha256, job_id: group.job_id })}>
+          插入此候选为当前方法图
+        </button>
+        {group.files.map((item) =>
+          <button key={item.id} type="button" onClick={() => void researchFlowApi.download(session.session_id, item)}>下载 {item.name}</button>)}
+      </div>
+    </div>)}
+  </details>;
+}
+
 export function PaperAssetJobsPanel({ session, paper, disabled, act }: {
   session: ResearchSession; paper: WorkingPaper; disabled: boolean; act: Act;
 }) {
   const jobs = session.paper_asset_jobs ?? { figure: null, table: null };
-  const trigger = (action: "optimize_paper_figure" | "optimize_paper_tables", payload?: Record<string, unknown>) => {
+  const trigger = (action: AssetAction, payload?: Record<string, unknown>) => {
     void act(action, payload);
   };
   return <section className="rf-asset-jobs" aria-label="图表优化（可选）">
@@ -113,5 +148,7 @@ export function PaperAssetJobsPanel({ session, paper, disabled, act }: {
         <AssetJobRow key={kind} session={session} paper={paper} job={jobs[kind]} kind={kind}
                      locked={disabled} act={trigger} />)}
     </div>
+    <FigureCandidateHistory session={session} paper={paper} currentJobId={jobs.figure?.job_id ?? ""}
+                            figureActive={assetJobActive(jobs.figure)} disabled={disabled} act={trigger} />
   </section>;
 }

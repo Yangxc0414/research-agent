@@ -905,6 +905,123 @@ for cell in plan['cells']:
                 spy.assert_called_once()
                 self.assertEqual(seen, [1800])
 
+    def test_insert_paper_figure_installs_needs_review_candidate_without_redrawing(self):
+        env, figure_cat, art_cat = self._asset_env()
+        with env, figure_cat, art_cat, \
+             mock.patch("research_agent.figure_dsh.compose",
+                        side_effect=self._figure_compose(status="needs_review")) as compose:
+            state = self.through_paper()
+            base = self.artifact(state, "paper")
+            state = self.act(state, "optimize_paper_figure", {"paper_sha256": base["paper_sha256"]})
+            job = state["paper_asset_jobs"]["figure"]
+            self.assertEqual(job["status"], "needs_review")
+            self.assertTrue(job["candidate_artifact_ids"])
+            self.assertEqual(self.artifact(state, "paper")["paper_sha256"], base["paper_sha256"])
+            compose.assert_called_once()
+            job_root = self.project / "runs" / state["session_id"] / "stages" / "paper" / "jobs" / job["job_id"]
+            saved_inputs = json.loads((job_root / "inputs.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved_inputs["base_paper_sha256"], base["paper_sha256"])
+            # Design/197 v3: manual insertion is the human confirmation a needs_review candidate
+            # was waiting for; it installs the exported SVG without starting a new DSH round.
+            state = self.act(state, "insert_paper_figure",
+                             {"paper_sha256": base["paper_sha256"], "job_id": job["job_id"]})
+            compose.assert_called_once()
+        merged = self.artifact(state, "paper")
+        figure = next(item for item in merged["figures"] if item["figure_id"] == "FIG-METHOD")
+        self.assertTrue(figure["publication_asset"])
+        self.assertFalse(figure["review_passed"])
+        self.assertIn("crowded middle panel", figure["review_issues"])
+        self.assertEqual(merged["asset_revision"]["kind"], "figure")
+        self.assertEqual(merged["asset_revision"]["parent_paper_sha256"], base["paper_sha256"])
+        self.assertEqual(merged["asset_revision"]["job_base_paper_sha256"], base["paper_sha256"])
+        self.assertTrue(merged["asset_revision"]["manual_insert"])
+        self.assertIn(r"\includegraphics", merged["latex"])
+        self.assertEqual(state["stages"][4]["attempt"], 2)
+        self.assertEqual(state["stages"][4]["status"], "awaiting_confirmation")
+        job = state["paper_asset_jobs"]["figure"]
+        self.assertEqual(job["status"], "succeeded")
+        self.assertTrue(job["manual_insert"])
+        self.assertEqual(job["job_id"], merged["asset_revision"]["job_id"])
+        self.assertEqual(job["result_paper_sha256"], merged["paper_sha256"])
+        state = self.act(state, "confirm_paper", {"paper_sha256": merged["paper_sha256"]})
+        self.assertEqual(state["current_stage"], "results")
+
+    def test_insert_paper_figure_history_path_and_guards(self):
+        env, figure_cat, art_cat = self._asset_env()
+
+        def boom(method_path, output_dir, *args, **kwargs):
+            raise RuntimeError("DSH draw-0 failed; see %s" % (Path(output_dir) / "draw-0.jsonl"))
+
+        with env, figure_cat, art_cat:
+            state = self.through_paper()
+            base = self.artifact(state, "paper")
+            with mock.patch("research_agent.figure_dsh.compose",
+                            side_effect=self._figure_compose(status="needs_review")):
+                state = self.act(state, "optimize_paper_figure", {"paper_sha256": base["paper_sha256"]})
+            historic = state["paper_asset_jobs"]["figure"]
+            job_root = self.project / "runs" / state["session_id"] / "stages" / "paper" / "jobs" / historic["job_id"]
+            manifest = json.loads((job_root / "figure" / "final" / "method.manifest.json").read_text(encoding="utf-8"))
+            svg_path = Path(manifest["files"]["svg"])
+            original_svg = svg_path.read_text(encoding="utf-8")
+            original_inputs = json.loads((job_root / "inputs.json").read_text(encoding="utf-8"))
+            # A later failed same-kind job replaced the entry; insertion still reaches the
+            # historic candidate by job_id (the picker path, design/197 v3).
+            with mock.patch("research_agent.figure_dsh.compose", side_effect=boom):
+                state = self.act(state, "optimize_paper_figure", {"paper_sha256": base["paper_sha256"]})
+            self.assertEqual(state["paper_asset_jobs"]["figure"]["status"], "failed")
+            with self.assertRaises(ResearchFlowError) as caught:
+                self.act(state, "insert_paper_figure", {"paper_sha256": base["paper_sha256"],
+                                                          "job_id": "asset-nonexistent"})
+            self.assertIn("最终产物", str(caught.exception))
+            svg_path.write_text(original_svg + "<rect/>", encoding="utf-8")
+            with self.assertRaises(ResearchFlowError) as caught:
+                self.act(state, "insert_paper_figure", {"paper_sha256": base["paper_sha256"],
+                                                          "job_id": historic["job_id"]})
+            self.assertIn("哈希不一致", str(caught.exception))
+            svg_path.write_text(original_svg, encoding="utf-8")
+            (job_root / "inputs.json").write_text(
+                json.dumps(dict(original_inputs, method_section="changed")), encoding="utf-8")
+            with self.assertRaises(ResearchFlowError) as caught:
+                self.act(state, "insert_paper_figure", {"paper_sha256": base["paper_sha256"],
+                                                          "job_id": historic["job_id"]})
+            self.assertIn("方法节", str(caught.exception))
+            (job_root / "inputs.json").write_text(json.dumps(original_inputs), encoding="utf-8")
+            with mock.patch("research_agent.figure_dsh.compose") as spy:
+                state = self.act(state, "insert_paper_figure",
+                                 {"paper_sha256": base["paper_sha256"], "job_id": historic["job_id"]})
+                spy.assert_not_called()
+            merged = self.artifact(state, "paper")
+            self.assertTrue(next(item for item in merged["figures"]
+                                 if item["figure_id"] == "FIG-METHOD")["publication_asset"])
+            self.assertEqual(merged["asset_revision"]["job_id"], historic["job_id"])
+            self.assertEqual(state["paper_asset_jobs"]["figure"]["status"], "succeeded")
+            self.assertEqual(state["stages"][4]["attempt"], 2)
+            self.assertEqual(state["status"], "waiting")
+            # A running same-kind job blocks insertion until it finishes; then the new
+            # candidate can also be installed (manual swap between candidates is allowed).
+            service, manual = self._manual_service()
+            try:
+                fresh = service.get(state["session_id"])
+                running = service.action(fresh["session_id"], "optimize_paper_figure", fresh["revision"],
+                                         {"paper_sha256": merged["paper_sha256"]})
+                self.assertEqual(running["paper_asset_jobs"]["figure"]["status"], "running")
+                with self.assertRaises(ResearchFlowConflict):
+                    service.action(running["session_id"], "insert_paper_figure", running["revision"],
+                                    {"paper_sha256": merged["paper_sha256"], "job_id": historic["job_id"]})
+                with mock.patch("research_agent.figure_dsh.compose",
+                                side_effect=self._figure_compose(status="needs_review")):
+                    manual.run(index=0)
+                after = service.get(state["session_id"])
+                self.assertEqual(after["paper_asset_jobs"]["figure"]["status"], "needs_review")
+                after = service.action(after["session_id"], "insert_paper_figure", after["revision"],
+                                       {"paper_sha256": self.artifact(after, "paper")["paper_sha256"],
+                                        "job_id": after["paper_asset_jobs"]["figure"]["job_id"]})
+                self.assertEqual(after["paper_asset_jobs"]["figure"]["status"], "succeeded")
+                self.assertTrue(after["paper_asset_jobs"]["figure"]["manual_insert"])
+                self.assertEqual(after["stages"][4]["attempt"], 3)
+            finally:
+                service.shutdown()
+
     def test_paper_audit_failure_keeps_draft_and_blocks_confirmation(self):
         state = self.through_rqs()
         state = self.service._load(state["session_id"])

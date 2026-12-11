@@ -234,6 +234,7 @@ export type PaperAssetJobStatus = "running" | "succeeded" | "needs_review" | "fa
 export interface PaperAssetJob {
   job_id: string; kind: "figure" | "table"; status: PaperAssetJobStatus;
   interrupted?: boolean;
+  manual_insert?: boolean;
   base_paper_sha256: string; result_paper_sha256: string;
   progress: string; candidate_artifact_ids: string[];
   error: string; started_at: string; finished_at: string;
@@ -261,7 +262,7 @@ export interface CreateFlow {
   human_reason?: string; allow_publication_lookup?: boolean;
 }
 export type FlowAction = "select_problem" | "select_plan" | "ingest_execution" | "confirm_rqs" | "confirm_paper" | "retry" | "revise"
-  | "optimize_paper_figure" | "optimize_paper_tables";
+  | "optimize_paper_figure" | "optimize_paper_tables" | "insert_paper_figure";
 const root = "/api/research/flows";
 const sessionPath = (id: string) => `${root}/${encodeURIComponent(id)}`;
 export const researchFlowApi = {

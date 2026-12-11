@@ -1675,8 +1675,12 @@ def _finish_asset_merge(result, original, asset_revision):
 
 
 def apply_method_figure(paper, *, svg, manifest_sha256, asset_ids, review_issues=None,
-                        asset_revision=None):
-    """Replace only the FIG-METHOD asset fields with a reviewed workflow figure (design/197 §5.2)."""
+                        asset_revision=None, review_passed=True):
+    """Replace only the FIG-METHOD asset fields with a reviewed workflow figure (design/197 §5.2).
+
+    review_passed defaults to True for the auto-apply path; a manual candidate insertion
+    passes the job's own review verdict so the paper never claims a review it did not get.
+    """
     result = copy.deepcopy(paper)
     target = next((figure for figure in result["figures"]
                    if figure.get("figure_id") == "FIG-METHOD" and figure.get("kind") == "schematic"), None)
@@ -1695,7 +1699,7 @@ def apply_method_figure(paper, *, svg, manifest_sha256, asset_ids, review_issues
         "manifest_sha256": str(manifest_sha256),
         "asset_ids": [str(item) for item in (asset_ids or [])],
         "figure_source": "figure_dsh_workflow",
-        "review_passed": True,
+        "review_passed": bool(review_passed),
         "review_issues": issues,
     })
     if not str(target.get("caption") or "").strip():

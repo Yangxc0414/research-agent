@@ -37,8 +37,8 @@ test("conflicts require explicit recovery; ordinary form lists are not JSON", ()
 });
 
 // Artwork asset optimization entries (design/197 §9.2)
-import { anyAssetJobActive, assetPhaseLabel, assetRowState, nextPollDelay } from "../src/features/research-flow/assetJobs.ts";
-import type { PaperAssetJob, WorkingPaper } from "../src/adapters/researchFlowApi.ts";
+import { anyAssetJobActive, assetPhaseLabel, assetRowState, figureCandidateGroups, nextPollDelay } from "../src/features/research-flow/assetJobs.ts";
+import type { FlowArtifact, PaperAssetJob, WorkingPaper } from "../src/adapters/researchFlowApi.ts";
 
 const emptyPaper = { paper_sha256: "p0", figures: [], tables: [] } as unknown as WorkingPaper;
 const job = (patch: Partial<PaperAssetJob> & Pick<PaperAssetJob, "status">): PaperAssetJob => ({
@@ -99,4 +99,37 @@ test("a failed figure job offers scene reuse while table failures start fresh", 
   assert.equal(assetRowState("table", job({ status: "failed", kind: "table" }), emptyPaper).failedResumable, false);
   assert.equal(assetRowState("figure", job({ status: "needs_review" }), emptyPaper).failedResumable, false);
   assert.equal(assetRowState("figure", job({ status: "succeeded" }), emptyPaper).failedResumable, false);
+});
+
+test("manual insertion installs a rejected candidate with an honest review record", () => {
+  const manualJob = job({ status: "succeeded", result_paper_sha256: "p0", manual_insert: true });
+  const state = assetRowState("figure", manualJob, emptyPaper);
+  assert.equal(state.inserted, true);
+  assert.equal(state.manual, true);
+  assert.equal(state.primaryLabel, "重新优化方法图并插入");
+  const auto = assetRowState("figure", job({ status: "succeeded", result_paper_sha256: "p0" }), emptyPaper);
+  assert.equal(auto.inserted, true);
+  assert.equal(auto.manual, false);
+});
+
+test("the picker groups registered figure candidates and hides jobs without a final SVG", () => {
+  const artifact = (id: string, name: string, kind = "json"): FlowArtifact =>
+    ({ id, name, stage: "paper", kind, url: "/x" }) as FlowArtifact;
+  const artifacts = [
+    artifact("paper-asset-aaa111-method.svg", "method.svg", "image"),
+    artifact("paper-asset-aaa111-method.manifest.json", "method.manifest.json"),
+    artifact("paper-asset-aaa111-review.json", "review.json"),
+    artifact("paper-asset-bbb222-method.svg", "method.svg", "image"),
+    artifact("paper-asset-bbb222-method.png", "method.png", "image"),
+    artifact("paper-asset-ccc333-job-error.json", "job-error.json"),
+    artifact("paper-other.json", "other.json"),
+  ];
+  const groups = figureCandidateGroups(artifacts);
+  assert.deepEqual(groups.map((group) => group.job_id), ["asset-bbb222", "asset-aaa111"]);
+  assert.equal(groups[0].svg.name, "method.svg");
+  assert.deepEqual(groups[1].files.map((item) => item.name),
+    ["method.svg", "method.manifest.json", "review.json"]);
+  assert.equal(figureCandidateGroups([]).length, 0);
+  const failedOnly = figureCandidateGroups([artifact("paper-asset-ccc333-job-error.json", "job-error.json")]);
+  assert.equal(failedOnly.length, 0);
 });
