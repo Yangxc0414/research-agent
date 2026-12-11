@@ -41,6 +41,7 @@ export interface AssetRowState {
   interrupted: boolean;
   inserted: boolean;
   alreadyApplied: boolean;
+  failedResumable: boolean;
   primaryLabel: string;
 }
 
@@ -53,13 +54,16 @@ export function assetRowState(kind: PaperAssetJob["kind"], job: PaperAssetJob | 
   const alreadyApplied = kind === "figure"
     ? (paper.figures?.some((figure) => figure.figure_id === "FIG-METHOD" && figure.publication_asset === true) === true)
     : paper.asset_rendering?.styled_tables === "v1";
+  // A failed figure job may already hold a finished-but-unreviewed scene; resume keeps the
+  // job directory so the platform continues at review instead of redrawing (design/197 §4.3).
+  const failedResumable = kind === "figure" && job?.status === "failed";
   const primaryLabel = running ? `正在优化${label}…`
     : interrupted ? `重新优化${label}`
       : inserted || alreadyApplied ? `重新优化${label}并插入`
         : job?.status === "failed" ? `重试优化${label}并插入`
           : job?.status === "stale" ? `在最新稿上重新优化${label}`
             : `优化${label}并插入`;
-  return { running, interrupted, inserted, alreadyApplied, primaryLabel };
+  return { running, interrupted, inserted, alreadyApplied, failedResumable, primaryLabel };
 }
 
 /**

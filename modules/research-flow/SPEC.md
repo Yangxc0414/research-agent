@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.42.0
+version: 0.42.1
 status: pilot
 owner: research-agent
 inputs:
@@ -159,7 +159,7 @@ M5 拟定大纲、分节写稿并完成语义审查，然后装配图表。大�
 
 新稿不再自动调用表格 DSH：首稿始终装配默认结果表，供完整审阅与确认。H5 前用户可在工作台分别点击「优化方法图并插入」「优化表格并插入」（动作 `optimize_paper_figure` / `optimize_paper_tables`，复用统一 actions 端点，payload 携带当前 `paper_sha256`）。表格优化按 `RESEARCH_M5_DSH_PATCH` 指定的本地补丁（或工作区 `产出/dsh-credentials.patch.yml`）运行 DSH：根据 RQ 和实验表的比较结构从论文图表素材库选一张范表并读取预览，再给出标题、标签和版式；平台在 `table_design.references` 记录素材 ID 和借鉴点，用 `build_tables` 确定性核对 cell/slot 覆盖后只替换 `table_design` 与 `display_tables`，默认规范表 `tables` 与 `answerability_tables` 不变。优化成功设置 `asset_rendering.styled_tables=v1`，Markdown 按该显式标记改用优化表渲染并替换同 RQ 的默认表（每个结果槽 token 在全文恰好出现一次）；无标记的旧稿沿用旧渲染字节，LaTeX 的 `styled` 分支不受该标记影响。M6 仍按原 `cell_id` 和 `slot_id` 回填并复用同一版式。
 
-图表优化是可选的异步子任务：会话记录 `paper_asset_jobs`，按 `figure`/`table` 分槽、同类串行、两类可并行（读写字段不相交）。任务产物写入 `stages/paper/jobs/<job_id>/`，输入快照保存在 `inputs.json`；进度写 `progress.json` 且只并入公开状态，不增加 revision。方法图任务以当前稿方法节全文为唯一基线调用 `figure_dsh.compose`（绘制 + 最多两轮修订 + 独立看图审阅），ready 候选经 SVG/manifest 哈希复核后只替换 `FIG-METHOD` 的资产字段（`publication_asset=true`、`drawing_status=ready` 及 manifest/素材/审阅来源记录），LaTeX 改走矢量 `\includegraphics` 路径；needs_review 保留原图、展示候选与审阅问题，不阻断 H5。成功装回在会话锁内提交：当前稿哈希等于任务基线时直接合并，否则沿 `asset_revision` 链回溯——链上每一环都是另一类资产替换且本任务读取字段深度相等才可叠加到当前稿，否则标 `stale` 保留审计产物。每次成功提交 `attempt+1` 形成不可覆盖的新版本并重渲染 Markdown/LaTeX/PDF、重算阶段状态，A1–A3 计数不变。任务运行期间拒绝整稿确认、篇幅调整、revise/retry 与整稿启动，另一类优化与只读请求不受影响；服务重启后任务显示中断，可 `resume=true` 沿用原 job 目录续跑或新建任务并将旧任务标 abandoned，确认 H5/调整篇幅即视为放弃中断任务。失败信息按相对路径脱敏。
+图表优化是可选的异步子任务：会话记录 `paper_asset_jobs`，按 `figure`/`table` 分槽、同类串行、两类可并行（读写字段不相交）。任务产物写入 `stages/paper/jobs/<job_id>/`，输入快照保存在 `inputs.json`；进度写 `progress.json` 且只并入公开状态，不增加 revision。方法图任务以当前稿方法节全文为唯一基线调用 `figure_dsh.compose`（绘制 + 最多两轮修订 + 独立看图审阅；每步 DSH 预算默认 1800 秒，可用 `RESEARCH_M5_FIGURE_TIMEOUT` 覆盖），ready 候选经 SVG/manifest 哈希复核后只替换 `FIG-METHOD` 的资产字段（`publication_asset=true`、`drawing_status=ready` 及 manifest/素材/审阅来源记录），LaTeX 改走矢量 `\includegraphics` 路径；needs_review 保留原图、展示候选与审阅问题，不阻断 H5。成功装回在会话锁内提交：当前稿哈希等于任务基线时直接合并，否则沿 `asset_revision` 链回溯——链上每一环都是另一类资产替换且本任务读取字段深度相等才可叠加到当前稿，否则标 `stale` 保留审计产物。每次成功提交 `attempt+1` 形成不可覆盖的新版本并重渲染 Markdown/LaTeX/PDF、重算阶段状态，A1–A3 计数不变。任务运行期间拒绝整稿确认、篇幅调整、revise/retry 与整稿启动，另一类优化与只读请求不受影响；服务重启后任务显示中断，可 `resume=true` 沿用原 job 目录续跑或新建任务并将旧任务标 abandoned，确认 H5/调整篇幅即视为放弃中断任务；失败的方法图任务同样可用 `resume=true` 续用原目录——超时被杀但已写出完整 scene 时，续跑跳过绘制直接进入预览与审阅，无可续产物则自动清空重画。失败信息按相对路径脱敏。
 
 方法图可由[独立论文图表](#独立论文图表)入口或上述「优化方法图」动作准备。图表装配复用已写好的正文和语义审查结果，占位稿仍由人工确认；篇幅调整与整稿重写经 previous_paper 路径继承优化图、优化表、`asset_rendering` 与图来源字段（`asset_revision` 不继承，叠加链在此正确断开），重写期间未完成的任务按 stale/abandoned 处理。
 
@@ -243,6 +243,7 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 
 ## Changelog
 
+- 2026-12-11 · v0.42.1 · status=pilot · 方法图每步 DSH 超时从 900 秒提高到默认 1800 秒（RESEARCH_M5_FIGURE_TIMEOUT 可覆盖），并为失败的方法图任务开放 resume=true：沿用原 job 目录，已写出完整 scene 时跳过绘制直接进入预览与审阅；前端失败行提供「继续上次任务」入口。
 - 2026-12-11 · v0.42.0 · status=pilot · 按 [design/197](../../../design/197-M5占位稿图表优化入口设计.md) 落地 M5 图表优化入口：首稿不再自动调用表格 DSH，H5 前提供 optimize_paper_figure/optimize_paper_tables 两个异步动作（figure/table 分槽、同类串行、两类可并行、可叠加提交、attempt+1 版本治理、job 目录与 inputs/progress 快照、interrupted 续跑/abandoned 恢复）；方法图 ready 候选装回 FIG-METHOD 资产字段并走矢量 LaTeX，needs_review 保留原图；表格优化经 build_tables 校验后只替换 table_design/display_tables 并以 asset_rendering.styled_tables=v1 控制 Markdown 替换渲染；任务运行期整稿操作门禁、错误脱敏；previous_paper 继承优化资产；能力索引公开 paper_asset_optimization。
 - 2026-12-10 · v0.41.1 · status=pilot · 支持从 M5/M6 显式复用当前 M4 矩阵返回 H4，仅重建实验计划并撤销下游确认，避免修正 RQ 判据时重新生成矩阵；能力索引公开 rq_matrix_reuse，普通回退行为不变。
 - 2026-12-10 · v0.41.0 · status=pilot · M5 新增 check_prose_numbers 布尔开关并默认关闭数字硬阻断，为优先打通主流程，未登记或疑似实测数字降级为警告；设为 true 可恢复严格校验，引用、占位符、结果槽、语言和语义审稿保持不变。

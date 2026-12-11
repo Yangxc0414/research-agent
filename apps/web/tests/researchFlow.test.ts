@@ -93,3 +93,10 @@ test("job progress phases map to explainable stage labels", () => {
   assert.equal(assetPhaseLabel("export"), "导出 SVG / PNG / PPTX");
   assert.equal(assetPhaseLabel(""), "");
 });
+
+test("a failed figure job offers scene reuse while table failures start fresh", () => {
+  assert.equal(assetRowState("figure", job({ status: "failed" }), emptyPaper).failedResumable, true);
+  assert.equal(assetRowState("table", job({ status: "failed", kind: "table" }), emptyPaper).failedResumable, false);
+  assert.equal(assetRowState("figure", job({ status: "needs_review" }), emptyPaper).failedResumable, false);
+  assert.equal(assetRowState("figure", job({ status: "succeeded" }), emptyPaper).failedResumable, false);
+});

@@ -76,8 +76,13 @@ function AssetJobRow({ session, paper, job, kind, locked, act }: {
           <button type="button" disabled={locked} onClick={() => start({ resume: true })}>继续优化{label}（沿用原任务）</button>
           <button type="button" disabled={locked} onClick={() => start()}>重新优化{label}</button>
         </>
-        : <button type="button" className={state.alreadyApplied || state.inserted ? undefined : "rf-primary"}
-                  disabled={locked || state.running} onClick={() => start()}>{state.primaryLabel}</button>}
+        : state.failedResumable
+          ? <>
+            <button type="button" disabled={locked} onClick={() => start()}>{state.primaryLabel}</button>
+            <button type="button" disabled={locked} onClick={() => start({ resume: true })}>继续上次任务（如已完成绘制则直接进入审阅）</button>
+          </>
+          : <button type="button" className={state.alreadyApplied || state.inserted ? undefined : "rf-primary"}
+                    disabled={locked || state.running} onClick={() => start()}>{state.primaryLabel}</button>}
     </div>
     {job?.status === "needs_review" && <div className="rf-asset-detail">
       <CandidateFigure session={session} artifactId={candidates.find((item) => item.kind === "image" && item.name.endsWith(".svg"))?.id} />

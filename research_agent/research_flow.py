@@ -1783,13 +1783,17 @@ class ResearchFlowService:
         jobs = state.setdefault("paper_asset_jobs", {})
         prior = jobs.get(kind)
         reuse_job = None
-        if isinstance(prior, dict) and prior.get("status") == "running" \
+        # Resumable: an interrupted (running-but-dead) job, or a failed job the user explicitly
+        # wants to continue — a timed-out draw may have already written a complete scene, and
+        # reusing the directory lets compose continue at preview/review instead of redrawing.
+        resumable = isinstance(prior, dict) and prior.get("status") in ("running", "failed") \
+            and kind not in self._active_asset_kinds(session_id)
+        if resumable and resume:
+            reuse_job = prior
+        elif isinstance(prior, dict) and prior.get("status") == "running" \
                 and kind not in self._active_asset_kinds(session_id):
-            if resume:
-                reuse_job = prior
-            else:
-                prior.update(status="abandoned", finished_at=now_iso(), progress="",
-                             error="中断后未续跑，本槽已按新任务重新开始")
+            prior.update(status="abandoned", finished_at=now_iso(), progress="",
+                         error="中断后未续跑，本槽已按新任务重新开始")
         job_id = str(reuse_job.get("job_id")) if reuse_job else "asset-" + uuid.uuid4().hex[:12]
         job_dir = _inside(root, root / "stages" / "paper" / "jobs" / job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -1872,7 +1876,7 @@ class ResearchFlowService:
             raise ResearchFlowError("本机能力缺失：" + "、".join(missing))
         result = compose(method_path=str(job_dir / "method-source.md"), output_dir=str(figure_dir),
                          patch_path=str(patch), catalog_path=str(DEFAULT_CATALOG),
-                         timeout=900, kind="method", paper_width_mm=float(width_mm),
+                         timeout=_figure_step_timeout(), kind="method", paper_width_mm=float(width_mm),
                          progress_path=str(job_dir / "progress.json"))
         manifest_path = Path(str(result.get("manifest") or ""))
         manifest = read_json(manifest_path) or {}
@@ -2051,6 +2055,16 @@ class ResearchFlowService:
                                    (str(self.source_root), "."), (str(self.project), self.project.name)):
             detail = detail.replace(absolute, relative)
         return detail.strip()[:600] or type(exc).__name__
+
+
+def _figure_step_timeout():
+    """Per-step DSH budget; 900s proved too tight for slow reasoning models (a finished scene
+    was killed 13s after being written), so the default doubles and stays overridable."""
+    try:
+        value = int(os.environ.get("RESEARCH_M5_FIGURE_TIMEOUT") or 0)
+    except ValueError:
+        value = 0
+    return value if value > 0 else 1800
 
 
 def _write_asset_progress(path, phase):

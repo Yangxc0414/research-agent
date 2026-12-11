@@ -852,6 +852,59 @@ for cell in plan['cells']:
             fabricated, "table", base["paper_sha256"], orphan))
 
 
+    def test_figure_timeout_is_configurable_and_failed_scene_can_resume(self):
+        env, figure_cat, art_cat = self._asset_env()
+        calls = []
+
+        def draw_then_timeout(method_path, output_dir, *args, timeout=900, **kwargs):
+            calls.append((Path(output_dir), timeout))
+            if len(calls) == 1:
+                # A draw that finished the scene but the DSH process then timed out.
+                output = Path(output_dir)
+                output.mkdir(parents=True, exist_ok=True)
+                (output / "method.scene.json").write_text('{"schema_version": "astradraw-scene-v1", "objects": []}',
+                                                          encoding="utf-8")
+                (output / "asset-selection.json").write_text('{"ids": []}', encoding="utf-8")
+                raise RuntimeError("DSH draw-0 exceeded 1234 seconds; see draw-0.jsonl")
+            return self._figure_compose()(method_path, output_dir, *args, timeout=timeout, **kwargs)
+
+        with env, figure_cat, art_cat:
+            with mock.patch.dict(os.environ, {"RESEARCH_M5_FIGURE_TIMEOUT": "1234"}), \
+                 mock.patch("research_agent.figure_dsh.compose", side_effect=draw_then_timeout):
+                state = self.through_paper()
+                paper = self.artifact(state, "paper")
+                state = self.act(state, "optimize_paper_figure", {"paper_sha256": paper["paper_sha256"]})
+                job = state["paper_asset_jobs"]["figure"]
+                self.assertEqual(job["status"], "failed")
+                self.assertIn("draw-0.jsonl", job["error"])
+                self.assertEqual(self.artifact(state, "paper")["paper_sha256"], paper["paper_sha256"])
+                failed_id = job["job_id"]
+                # resume=true reuses the failed job's directory, so the finished scene survives
+                self.assertTrue((self.project / "runs" / state["session_id"] / "stages" / "paper" / "jobs"
+                                 / failed_id / "figure" / "method.scene.json").is_file())
+                state = self.act(state, "optimize_paper_figure",
+                                 {"paper_sha256": paper["paper_sha256"], "resume": True})
+                resumed = state["paper_asset_jobs"]["figure"]
+                self.assertEqual(resumed["status"], "succeeded")
+                self.assertEqual(resumed["job_id"], failed_id)
+            self.assertEqual(calls[0][0], calls[1][0])
+            self.assertEqual(calls[0][1], 1234)
+            self.assertEqual(calls[1][1], 1234)
+            self.assertIn(r"\includegraphics", self.artifact(state, "paper")["latex"])
+            # The default budget doubles 900 without an override.
+            seen = []
+
+            def default_compose(method_path, output_dir, *args, timeout=900, **kwargs):
+                seen.append(timeout)
+                return self._figure_compose()(method_path, output_dir, *args, timeout=timeout, **kwargs)
+
+            with mock.patch("research_agent.figure_dsh.compose", side_effect=default_compose) as spy:
+                state = self.act(state, "optimize_paper_figure",
+                                 {"paper_sha256": self.artifact(state, "paper")["paper_sha256"]})
+                self.assertEqual(state["paper_asset_jobs"]["figure"]["status"], "succeeded")
+                spy.assert_called_once()
+                self.assertEqual(seen, [1800])
+
     def test_paper_audit_failure_keeps_draft_and_blocks_confirmation(self):
         state = self.through_rqs()
         state = self.service._load(state["session_id"])
