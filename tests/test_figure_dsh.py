@@ -7,12 +7,33 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from research_agent.artwork_assets import DEFAULT_CATALOG as TABLE_CATALOG
+from research_agent.figure_dsh import DEFAULT_CATALOG as FIGURE_CATALOG
 from research_agent.figure_dsh import _legibility_issues, _run_dsh, compose
 from research_agent.adapters.astradraw_renderer import render_figure_svg
 from research_agent.paper_tables import build_tables, render_table_latex, render_table_svg
 
 
 class FigureDshTests(unittest.TestCase):
+    def test_default_artwork_library_is_shipped_and_self_contained(self):
+        self.assertEqual(FIGURE_CATALOG, TABLE_CATALOG)
+        self.assertTrue(FIGURE_CATALOG.is_file())
+        root = FIGURE_CATALOG.parent
+        items = json.loads(FIGURE_CATALOG.read_text(encoding="utf-8-sig"))
+        self.assertTrue(items)
+        local_refs = []
+        for item in items:
+            for key in ("preview", "path", "license", "data"):
+                values = item.get(key, [])
+                if isinstance(values, str):
+                    values = [values]
+                for value in values:
+                    if isinstance(value, str) and not value.startswith(("https://", "http://")):
+                        local_refs.append(value)
+                        self.assertTrue((root / value).is_file(),
+                                        "%s: missing %s" % (item["id"], value))
+        self.assertTrue(local_refs)
+
     def test_dsh_steps_print_to_console_and_remain_in_log(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

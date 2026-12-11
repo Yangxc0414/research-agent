@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.43.0
+version: 0.43.1
 status: pilot
 owner: research-agent
 inputs:
@@ -157,7 +157,7 @@ M4 优先使用 M1 保存的正文页段，证据引用保留正文页码。阅�
 
 M5 拟定大纲、分节写稿并完成语义审查，然后装配图表。大纲单独读取[范文结构库](REFERENCE-PAPERS.md)，借鉴章节职责、篇幅比例和图表位置；空库沿用现有篇幅配置，范文不进入引用池。用户指定的章节预算不被覆盖。
 
-新稿不再自动调用表格 DSH：首稿始终装配默认结果表，供完整审阅与确认。H5 前用户可在工作台分别点击「优化方法图并插入」「优化表格并插入」（动作 `optimize_paper_figure` / `optimize_paper_tables`，复用统一 actions 端点，payload 携带当前 `paper_sha256`）。表格优化按 `RESEARCH_M5_DSH_PATCH` 指定的本地补丁（或工作区 `产出/dsh-credentials.patch.yml`）运行 DSH：根据 RQ 和实验表的比较结构从论文图表素材库选一张范表并读取预览，再给出标题、标签和版式；平台在 `table_design.references` 记录素材 ID 和借鉴点，用 `build_tables` 确定性核对 cell/slot 覆盖后只替换 `table_design` 与 `display_tables`，默认规范表 `tables` 与 `answerability_tables` 不变。优化成功设置 `asset_rendering.styled_tables=v1`，Markdown 按该显式标记改用优化表渲染并替换同 RQ 的默认表（每个结果槽 token 在全文恰好出现一次）；无标记的旧稿沿用旧渲染字节，LaTeX 的 `styled` 分支不受该标记影响。M6 仍按原 `cell_id` 和 `slot_id` 回填并复用同一版式。
+新稿不再自动调用表格 DSH：首稿始终装配默认结果表，供完整审阅与确认。H5 前用户可在工作台分别点击「优化方法图并插入」「优化表格并插入」（动作 `optimize_paper_figure` / `optimize_paper_tables`，复用统一 actions 端点，payload 携带当前 `paper_sha256`）。图表素材库随仓库位于 `assets/paper-artwork`，默认索引及其本地预览可直接读取，不要求成员另建仓库外素材目录。表格优化按 `RESEARCH_M5_DSH_PATCH` 指定的本地补丁（或工作区 `产出/dsh-credentials.patch.yml`）运行 DSH：根据 RQ 和实验表的比较结构从论文图表素材库选一张范表并读取预览，再给出标题、标签和版式；平台在 `table_design.references` 记录素材 ID 和借鉴点，用 `build_tables` 确定性核对 cell/slot 覆盖后只替换 `table_design` 与 `display_tables`，默认规范表 `tables` 与 `answerability_tables` 不变。优化成功设置 `asset_rendering.styled_tables=v1`，Markdown 按该显式标记改用优化表渲染并替换同 RQ 的默认表（每个结果槽 token 在全文恰好出现一次）；无标记的旧稿沿用旧渲染字节，LaTeX 的 `styled` 分支不受该标记影响。M6 仍按原 `cell_id` 和 `slot_id` 回填并复用同一版式。
 
 图表优化是可选的异步子任务：会话记录 `paper_asset_jobs`，按 `figure`/`table` 分槽、同类串行、两类可并行（读写字段不相交）。任务产物写入 `stages/paper/jobs/<job_id>/`，输入快照保存在 `inputs.json`；进度写 `progress.json` 且只并入公开状态，不增加 revision。方法图任务以当前稿方法节全文为唯一基线调用 `figure_dsh.compose`（绘制 + 最多两轮修订 + 独立看图审阅；每步 DSH 预算默认 1800 秒，可用 `RESEARCH_M5_FIGURE_TIMEOUT` 覆盖），ready 候选经 SVG/manifest 哈希复核后只替换 `FIG-METHOD` 的资产字段（`publication_asset=true`、`drawing_status=ready` 及 manifest/素材/审阅来源记录），LaTeX 改走矢量 `\includegraphics` 路径；needs_review 保留原图、展示候选与审阅问题，不阻断 H5。成功装回在会话锁内提交：当前稿哈希等于任务基线时直接合并，否则沿 `asset_revision` 链回溯——链上每一环都是另一类资产替换且本任务读取字段深度相等才可叠加到当前稿，否则标 `stale` 保留审计产物。每次成功提交 `attempt+1` 形成不可覆盖的新版本并重渲染 Markdown/LaTeX/PDF、重算阶段状态，A1–A3 计数不变。任务运行期间拒绝整稿确认、篇幅调整、revise/retry 与整稿启动，另一类优化与只读请求不受影响；服务重启后任务显示中断，可 `resume=true` 沿用原 job 目录续跑或新建任务并将旧任务标 abandoned，确认 H5/调整篇幅即视为放弃中断任务；失败的方法图任务同样可用 `resume=true` 续用原目录——超时被杀但已写出完整 scene 时，续跑跳过绘制直接进入预览与审阅，无可续产物则自动清空重画。失败信息按相对路径脱敏。needs_review 候选与任何历史任务的已导出方法图可经 `insert_paper_figure`（payload 含 `job_id` 与当前 `paper_sha256`）人工插入当前稿：平台复核该任务目录的 manifest/SVG 哈希与 `inputs.json` 输入快照（方法节、组件、版式、语言须与当前稿一致）后，按真实审阅结论（`review_passed`、问题清单）装回并记 `asset_revision.manual_insert=true`，成功即 `attempt+1`，同类任务运行期间拒绝插入；人工插入按内容一致校验而非 §5.4 链式规则，允许同类候选互换。前端 needs_review 行内提供插入按钮，「历史方法图候选」按产物库登记的 final SVG 分组列出历史任务供选择插入；`inputs.json` 起记录基线稿哈希。
 
@@ -242,6 +242,8 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 4. 重导出workspace；CLI新增命令时重导出plugin；同步site/release并运行docs_audit/repo_hygiene。
 
 ## Changelog
+
+- 2026-12-11 · v0.43.1 · 随仓库收录 M5 图表素材库，图表优化默认读取 `assets/paper-artwork/catalog.json`，克隆后无需额外复制仓库外素材目录。
 
 - 2026-12-11 · v0.43.0 · status=pilot · 新增 `insert_paper_figure` 人工插入动作：needs_review 候选与历史任务的已导出方法图可按 job_id 直接装入当前稿，不重跑 DSH；平台复核 manifest/SVG 哈希与任务输入快照（方法节、组件、版式、语言须与当前稿一致），按真实审阅结论记录 `review_passed` 与问题清单，`asset_revision.manual_insert=true` 计入审计，成功即 attempt+1；同类任务运行期间拒绝插入，另一类不受影响；inputs.json 起持久化基线稿哈希。前端 needs_review 行内新增「插入此候选」按钮，并按产物库登记的 final SVG 分组提供「历史方法图候选」选择器；已插入行区分人工确认与审阅通过。
 - 2026-12-11 · v0.42.1 · status=pilot · 方法图每步 DSH 超时从 900 秒提高到默认 1800 秒（RESEARCH_M5_FIGURE_TIMEOUT 可覆盖），并为失败的方法图任务开放 resume=true：沿用原 job 目录，已写出完整 scene 时跳过绘制直接进入预览与审阅；前端失败行提供「继续上次任务」入口。

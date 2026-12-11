@@ -1,0 +1,18 @@
+% Vaswani et al. · Attention Is All You Need，表 3，base 与 (A)
+% https://arxiv.org/html/1706.03762v7#S6.T3
+% Selected rows, re-typeset. Requires booktabs in the parent document.
+\begin{table}[tb]
+\centering
+\caption{Attention head configurations on WMT EN--DE newstest2013 (Vaswani et al., Table 3, selected rows).}
+\begin{tabular}{lrrrr}
+\toprule
+Heads & Key dim. & Value dim. & PPL & BLEU \\
+\midrule
+1 & 512 & 512 & 5.29 & 24.9 \\
+4 & 128 & 128 & 5.00 & 25.5 \\
+8 (base) & 64 & 64 & 4.92 & 25.8 \\
+16 & 32 & 32 & 4.91 & 25.8 \\
+32 & 16 & 16 & 5.01 & 25.4 \\
+\bottomrule
+\end{tabular}
+\end{table}

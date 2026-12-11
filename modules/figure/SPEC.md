@@ -2,7 +2,7 @@
 id: figure
 name: 科研绘图
 stage: S6
-version: 0.6.2
+version: 0.6.3
 status: pilot
 owner: research-agent
 inputs:
@@ -67,7 +67,7 @@ invariants:
 - 示意图与数据结果图分开：本模块的 `build_result_figure` 只绑定 RunCapsule/EA；revision 模块从用户表格生成的数据图由其 metric/figure manifest 绑定，二者不得互相冒充；
 - `research_agent/figure_workflow.py`：列出 vendored scene 模板；加载项目内 `.scene.json` 或模板，调用同一 renderer + audit，写 SVG/PNG/audit/manifest；
 - 本地无 LibreOffice 时，`figure render` 用 PyMuPDF 将 SVG 栅格化为 PNG；
-- `research_agent/figure_dsh.py`：DSH + AstraDraw + 素材库的有界方法图编排；DSH 生成和修订 scene，平台渲染并决定收尾。
+- `research_agent/figure_dsh.py`：DSH + AstraDraw + 素材库的有界方法图编排；DSH 生成和修订 scene，平台渲染并决定收尾。默认素材库随仓库位于 `assets/paper-artwork/catalog.json`，图表两条入口共用该目录，也仍接受用户显式指定的其他本地目录。
 - `figure compose` 在控制台简要打印 DSH 绘图/审阅的开始、步骤和结束；完整事件仍保存在对应 JSONL。
 - CLI `figure templates|render`；MCP `research_figure_templates|research_figure_render`；
 - 模板：`calm-method`、`calm-survey`、`survey-framework`、`tracerl-method`、`role-guided-search`、`self-forcing`、`framework-example`；它们只作版式/风格参考；
@@ -92,6 +92,8 @@ invariants:
 5. 不修改 vendor 上游脚本；如需改，新增 adapter 层。
 
 ## Changelog
+
+- 2026-12-11 · v0.6.3 · 随仓库收录 M5 图表素材库及本地预览、许可说明，方法图与实验表格默认从 `assets/paper-artwork` 读取，不再依赖仓库外的 `材料/论文图表素材库`。
 
 - 2026-12-09 · v0.6.2 · 模块框内有多段文字时保留各段布局，避免生成的 SVG 及其预览出现文本重叠。
 - 2026-12-06 · v0.6.1 · `figure compose` 实时打印简要阶段进度，保留原有 JSONL 日志。

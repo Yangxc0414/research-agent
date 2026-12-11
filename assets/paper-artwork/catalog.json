@@ -1,0 +1,817 @@
+[
+  {
+    "id": "worldcast-clients",
+    "title": "共享状态与并行客户端",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/Ziyang-Ye/WorldCast-Page/blob/73706a586699b60a151ae17dcb4aaa5d8e8c7682/assets/media/method/fig2.svg",
+    "locator": "Figure 2 · 上方读写回路与下方同步时间轴",
+    "note": "比较集中式与分布式架构时，给共享状态留一列，让客户端沿同样的步骤逐行展开；把每行的身份色延续到下方时间轴，用同步点说明何时交换状态。",
+    "crops": [
+      {
+        "label": "共享状态、三条客户端路径和发布回路",
+        "box": [
+          0.313,
+          0.06,
+          0.987,
+          0.64
+        ]
+      },
+      {
+        "label": "与客户端同色的时间轨及块间同步点",
+        "box": [
+          0.309,
+          0.649,
+          0.993,
+          0.868
+        ]
+      }
+    ],
+    "preview": "references/worldcast-fig2.png",
+    "format": "本地预览",
+    "rights": "WorldCast 作者项目图。项目对 OpenCS2 参考录像单列 CC BY 4.0，未为这张方法图注明复用许可。",
+    "rights_source": "https://github.com/Ziyang-Ye/WorldCast-Page/blob/73706a586699b60a151ae17dcb4aaa5d8e8c7682/README.md#credits-and-licenses"
+  },
+  {
+    "id": "worldcast-memory",
+    "title": "跨视角记忆检索与写回",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/Ziyang-Ye/WorldCast-Page/blob/73706a586699b60a151ae17dcb4aaa5d8e8c7682/assets/media/method/fig3.svg",
+    "locator": "Figure 3 · 左侧读取链与右下方更新区",
+    "note": "把记忆库、投影、缺失像素和检索条目画成能辨认的中间产物；相同的帧条和相机符号再次出现在更新区，让读者追踪一个块内读了什么、下一块写回什么。",
+    "crops": [
+      {
+        "label": "记忆库、投影、覆盖度与被检索的条目",
+        "box": [
+          0.012,
+          0.06,
+          0.341,
+          0.923
+        ]
+      },
+      {
+        "label": "更新后的记忆条目、位置和底部写回线",
+        "box": [
+          0.644,
+          0.62,
+          0.995,
+          0.996
+        ]
+      }
+    ],
+    "preview": "references/worldcast-fig3.png",
+    "format": "本地预览",
+    "rights": "WorldCast 作者项目图。项目对 OpenCS2 参考录像单列 CC BY 4.0，未为这张方法图注明复用许可。",
+    "rights_source": "https://github.com/Ziyang-Ye/WorldCast-Page/blob/73706a586699b60a151ae17dcb4aaa5d8e8c7682/README.md#credits-and-licenses"
+  },
+  {
+    "id": "mineengine-capture",
+    "title": "从共享场景追到多路标注",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/Ziyang-Ye/MineEngine/blob/8f295f6c0163cab8e992f8d0cceaa389e25a2a7e/docs/assets/overview.jpg",
+    "locator": "Overview · 两条相机路径、下方状态日志及右侧输出",
+    "note": "画采集或标注流水线时，用上下两行对齐两个视角的原始帧和渲染结果；让共享日志从下方接入，在右侧用小图展开输出通道。适合解释每种标注的来源。",
+    "crops": [
+      {
+        "label": "两路相机帧、共享日志及对应的渲染帧",
+        "box": [
+          0.26,
+          0.015,
+          0.782,
+          0.826
+        ]
+      }
+    ],
+    "preview": "references/mineengine-overview.png",
+    "format": "本地预览",
+    "rights": "项目列明游戏画面内容 © Mojang / Microsoft，适用 Minecraft Usage Guidelines；仓库自有代码为 Apache-2.0。",
+    "rights_source": "https://github.com/Ziyang-Ye/MineEngine/blob/8f295f6c0163cab8e992f8d0cceaa389e25a2a7e/THIRD_PARTY.md"
+  },
+  {
+    "id": "mineengine-multiview",
+    "title": "用俯视图对齐双视角",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/Ziyang-Ye/MineEngine/blob/8f295f6c0163cab8e992f8d0cceaa389e25a2a7e/docs/assets/multiview.jpg",
+    "locator": "Multiplayer · 左右相机、中央俯视图及底部成对裁切",
+    "note": "两个观察者看到同一对象时，把俯视位置和视野放在中间，两侧分别展示各自的原始帧和标注。对象框的身份色贯穿对应视角与局部放大。",
+    "crops": [
+      {
+        "label": "中央位置、运动轨迹和视野扇区",
+        "box": [
+          0.352,
+          0.022,
+          0.648,
+          0.758
+        ]
+      },
+      {
+        "label": "由目标框引出同区域的原始图与标注",
+        "box": [
+          0.012,
+          0.421,
+          0.339,
+          0.978
+        ]
+      }
+    ],
+    "preview": "references/mineengine-multiview.png",
+    "format": "本地预览",
+    "rights": "项目列明游戏画面内容 © Mojang / Microsoft，适用 Minecraft Usage Guidelines；仓库自有代码为 Apache-2.0。",
+    "rights_source": "https://github.com/Ziyang-Ye/MineEngine/blob/8f295f6c0163cab8e992f8d0cceaa389e25a2a7e/THIRD_PARTY.md"
+  },
+  {
+    "id": "mineengine-channels",
+    "title": "同一帧的多通道与局部对照",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/Ziyang-Ye/MineEngine/blob/8f295f6c0163cab8e992f8d0cceaa389e25a2a7e/docs/assets/channels.jpg",
+    "locator": "What every pixel holds · 上排编号框与下排通道",
+    "note": "把两个待解释区域编号，在旁边放同尺度的原始裁切和对应通道；再按空间位置排齐类别、状态、实例和深度。不同通道的图例就近放置，另取样本的通道单独标明。",
+    "crops": [
+      {
+        "label": "原始帧的两个编号框及对应通道裁切",
+        "box": [
+          0.008,
+          0.012,
+          0.989,
+          0.378
+        ]
+      },
+      {
+        "label": "同一视野下并列的四个离散通道与图例",
+        "box": [
+          0.012,
+          0.392,
+          0.99,
+          0.715
+        ]
+      }
+    ],
+    "preview": "references/mineengine-channels.png",
+    "format": "本地预览",
+    "rights": "项目列明游戏画面内容 © Mojang / Microsoft，适用 Minecraft Usage Guidelines；仓库自有代码为 Apache-2.0。",
+    "rights_source": "https://github.com/Ziyang-Ye/MineEngine/blob/8f295f6c0163cab8e992f8d0cceaa389e25a2a7e/THIRD_PARTY.md"
+  },
+  {
+    "id": "mineengine-events",
+    "title": "事件关键帧与日志曲线对齐",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/Ziyang-Ye/MineEngine/blob/8f295f6c0163cab8e992f8d0cceaa389e25a2a7e/docs/assets/events.jpg",
+    "locator": "World changes · 上方四个时刻与下方累计变化曲线",
+    "note": "以一列表示一个事件时刻，上下对齐原始帧与状态图；用同一编号把画面连到下方阶梯曲线的时间点，曲线保留真实的时间间距。适合把可见变化和日志指标放在一张图里。",
+    "crops": [
+      {
+        "label": "四个时刻的原始帧、状态图和事件标签",
+        "box": [
+          0.012,
+          0.018,
+          0.99,
+          0.555
+        ]
+      },
+      {
+        "label": "事件编号、累计变化与下方时间刻度",
+        "box": [
+          0.012,
+          0.555,
+          0.745,
+          0.986
+        ]
+      }
+    ],
+    "preview": "references/mineengine-events.png",
+    "format": "本地预览",
+    "rights": "项目列明游戏画面内容 © Mojang / Microsoft，适用 Minecraft Usage Guidelines；仓库自有代码为 Apache-2.0。",
+    "rights_source": "https://github.com/Ziyang-Ye/MineEngine/blob/8f295f6c0163cab8e992f8d0cceaa389e25a2a7e/THIRD_PARTY.md"
+  },
+  {
+    "id": "role-alignment",
+    "title": "双路对齐与跨层迁移",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/IamJerryXu/AstraDraw/tree/main/examples/role-guided-search",
+    "locator": "Demo 3 · 上半部右侧与下半部交叉区",
+    "note": "从相似度矩阵的一个格子追到两个网络节点，再沿同一对编号观察替换。蓝、绿始终对应各自网络。",
+    "preview": "https://raw.githubusercontent.com/IamJerryXu/AstraDraw/main/output/role-guided-search/overview.png",
+    "format": "在线原图",
+    "rights": "作者公开展示的示例，参照构图；引用与使用范围见原项目说明。"
+  },
+  {
+    "id": "propose-verify",
+    "crops": [
+      {"label": "同一表征在提议与验证阶段的对应", "box": [0.318,0.019,0.667,0.924]},
+      {"label": "门控合流、运算符与旧状态支路", "box": [0.69,0.02,0.988,0.71]}
+    ],
+    "title": "总览与局部放大",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/IamJerryXu/AstraDraw/tree/main/examples/paper-method",
+    "locator": "Demo 1 · 中间 Propose / Verify 面板",
+    "note": "把两次共享参数的处理上下对齐，用两角引线扩大关键区域，主图保留输入和输出。",
+    "preview": "https://raw.githubusercontent.com/IamJerryXu/AstraDraw/main/output/paper-method/method.png",
+    "format": "在线原图",
+    "rights": "作者公开展示的示例，参照构图；引用与使用范围见原项目说明。"
+  },
+  {
+    "id": "self-forcing",
+    "title": "按时间块展开训练",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/IamJerryXu/AstraDraw/tree/main/examples/self-forcing",
+    "locator": "Demo 2 · Self Forcing overview",
+    "note": "沿时间顺序排列生成块，用重复单元和状态传递组织主线，再给训练信号独立位置。",
+    "preview": "https://raw.githubusercontent.com/IamJerryXu/AstraDraw/main/output/self-forcing/overview-previews/self-forcing-faithful.png",
+    "format": "在线原图",
+    "rights": "作者公开展示的示例，参照构图；引用与使用范围见原项目说明。"
+  },
+  {
+    "id": "state-transition",
+    "title": "候选验证与状态更新",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/IamJerryXu/AstraDraw/tree/main/examples/paper-method",
+    "locator": "Demo 1 · 第 2 张幻灯片，状态转移局部",
+    "note": "按操作类型并排说明保留、更新、恢复与抑制，让门控状态和写回结果一一对应。",
+    "preview": "https://raw.githubusercontent.com/IamJerryXu/AstraDraw/main/output/paper-method/transition.svg",
+    "format": "在线原图",
+    "rights": "作者公开展示的示例，参照构图；引用与使用范围见原项目说明。"
+  },
+  {
+    "id": "transport",
+    "title": "曲面上的节点与路径",
+    "category": "构图参考",
+    "usage": "参考原图",
+    "source": "https://github.com/IamJerryXu/AstraDraw/tree/main/examples/showcase",
+    "locator": "空间组件 · 第 2 张幻灯片",
+    "note": "以固定视角画曲面网格，通过端点簇及路径解释输运。可与本库曲面组件搭配。",
+    "preview": "https://raw.githubusercontent.com/IamJerryXu/AstraDraw/main/output/showcase/spatial-flow-previews/manifold-transport.png",
+    "format": "在线原图",
+    "rights": "作者公开展示的示例，参照构图；引用与使用范围见原项目说明。"
+  },
+  {
+    "id": "dataset-pipeline",
+    "title": "数据处理流水线",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/dataset-pipeline.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "串联输入、校验、变换与划分，将每步的产物就近放置。",
+    "path": "components/dataset-pipeline.svg",
+    "preview": "components/dataset-pipeline.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "training-loop",
+    "title": "训练与反馈",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/training-loop.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "前向路径与返回更新路径分别走线。",
+    "path": "components/training-loop.svg",
+    "preview": "components/training-loop.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "multimodal-fusion",
+    "title": "多路输入与融合",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/multimodal-fusion.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "对齐各模态入口，在汇合点标注融合算子。",
+    "path": "components/multimodal-fusion.svg",
+    "preview": "components/multimodal-fusion.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "ensemble-voting",
+    "title": "并行模型与聚合",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/ensemble-voting.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "平行排列分支，以汇聚端说明投票或汇总。",
+    "path": "components/ensemble-voting.svg",
+    "preview": "components/ensemble-voting.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "neural-modules",
+    "title": "编码器与残差连接",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/neural-modules.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "主通道与跨层旁路分开，运算符靠近汇合点。",
+    "path": "components/neural-modules.svg",
+    "preview": "components/neural-modules.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "tensor-stack",
+    "title": "张量与序列",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/tensor-stack.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "用堆叠平面与格子区分特征图和序列。",
+    "path": "components/tensor-stack.svg",
+    "preview": "components/tensor-stack.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "graph-message-passing",
+    "title": "图邻域聚合",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/graph-message-passing.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "区分邻居、聚合和更新后的中心节点。",
+    "path": "components/graph-message-passing.svg",
+    "preview": "components/graph-message-passing.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "hand-drawn-arrows",
+    "title": "反馈与方向箭头",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/hand-drawn-arrows.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "选取适合主通道或回边的路径，统一线宽。",
+    "path": "components/hand-drawn-arrows.svg",
+    "preview": "components/hand-drawn-arrows.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "attention-heads",
+    "title": "多头注意力",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/attention-heads.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "平行头在拼接处汇合，旁标投影含义。",
+    "path": "components/attention-heads.svg",
+    "preview": "components/attention-heads.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "manifold-grid",
+    "title": "曲面与输运",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/manifold-grid.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "以网格交代空间，再用路径强调运动方向。",
+    "path": "components/manifold-grid.svg",
+    "preview": "components/manifold-grid.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "ablation-matrix",
+    "title": "组件消融矩阵",
+    "category": "SVG 组件",
+    "usage": "可编辑",
+    "source": "https://github.com/DuNGEOnmassster/academic-figure-master/blob/main/assets/primitives/ablation-matrix.svg",
+    "locator": "原创 primitives 组件页",
+    "note": "将变体、开关和差值并排，作用对象与结果保持同行。",
+    "path": "components/ablation-matrix.svg",
+    "preview": "components/ablation-matrix.svg",
+    "format": "SVG",
+    "rights": "MIT · Mingzhe Zheng",
+    "license": "licenses/academic-figure-master.txt"
+  },
+  {
+    "id": "convnext",
+    "title": "精度与计算代价",
+    "category": "实验表格",
+    "usage": "可编辑节选",
+    "source": "https://github.com/facebookresearch/ConvNeXt#imagenet-1k-trained-models",
+    "locator": "A ConvNet for the 2020s · ImageNet-1K trained models",
+    "note": "固定训练集和输入尺寸，同一行并列准确率、参数量和计算量。预览节选官方结果并重排。",
+    "path": "tables/convnext.tex",
+    "preview": "tables/convnext.svg",
+    "format": "LaTeX / SVG",
+    "rights": "基于作者公开数值重新排版；引用原论文。"
+  },
+  {
+    "id": "heads",
+    "title": "注意力头数消融",
+    "category": "实验表格",
+    "usage": "可编辑节选",
+    "source": "https://arxiv.org/html/1706.03762v7#S6.T3",
+    "locator": "Vaswani et al. · Attention Is All You Need，表 3，base 与 (A)",
+    "note": "头数与每头维度联动。保留三列配置，在右侧并列验证集 PPL 与 BLEU；预览按头数重排原表节选。",
+    "path": "tables/heads.tex",
+    "preview": "tables/heads.svg",
+    "format": "LaTeX / SVG",
+    "rights": "基于作者公开数值重新排版；引用原论文。"
+  },
+  {
+    "id": "domainbed",
+    "title": "跨数据集均值与误差",
+    "category": "实验表格",
+    "usage": "作者原件",
+    "source": "https://github.com/facebookresearch/DomainBed/tree/main/domainbed/results/2020_10_06_7df6f06",
+    "locator": "训练域验证集选模 · Averages（TeX 第 192 行）",
+    "note": "各数据集占一列，方法同行，汇总均值单列。原文件还附各测试域的明细；比较时保留选模协议。",
+    "path": "tables/domainbed/results.tex",
+    "preview": "tables/domainbed/results.png",
+    "format": "LaTeX / PNG",
+    "rights": "MIT · Facebook",
+    "license": "licenses/DomainBed.txt"
+  },
+  {
+    "id": "bars-comparison",
+    "title": "多指标共享方法顺序",
+    "category": "实验图参考",
+    "usage": "作者原件",
+    "source": "https://github.com/ChenLiu-1996/figures4papers/tree/main/figure_ImmunoStruct",
+    "locator": "IEDB · bars_comparison_IEDB",
+    "note": "三个指标面板共用方法颜色、排列和右侧图例。迁移到主结果表时共享行序。",
+    "path": "plots/plot_bars.py",
+    "data": "plots/raw_data.py",
+    "preview": "plots/bars_comparison_IEDB-preview.png",
+    "format": "Python / PNG",
+    "rights": "CC BY-NC 4.0 · Chen Liu",
+    "license": "licenses/figures4papers.txt",
+    "original": "plots/bars_comparison_IEDB.png"
+  },
+  {
+    "id": "bars-ablation",
+    "title": "多指标共享消融配置",
+    "category": "实验图参考",
+    "usage": "作者原件",
+    "source": "https://github.com/ChenLiu-1996/figures4papers/tree/main/figure_ImmunoStruct",
+    "locator": "IEDB · bars_ablation_IEDB",
+    "note": "长配置名在左侧只出现一次。迁移到消融表时可将组件开关拆成独立列。",
+    "path": "plots/plot_bars.py",
+    "data": "plots/raw_data.py",
+    "preview": "plots/bars_ablation_IEDB-preview.png",
+    "format": "Python / PNG",
+    "rights": "CC BY-NC 4.0 · Chen Liu",
+    "license": "licenses/figures4papers.txt",
+    "original": "plots/bars_ablation_IEDB.png"
+  },
+  {
+    "id": "icon-database",
+    "title": "数据库",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/database.svg",
+    "locator": "Lucide / database",
+    "note": "用于标记数据库；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/database.svg",
+    "preview": "icons/database.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-file-text",
+    "title": "文档",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/file-text.svg",
+    "locator": "Lucide / file-text",
+    "note": "用于标记文档；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/file-text.svg",
+    "preview": "icons/file-text.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-file-json",
+    "title": "结构化记录",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/file-json.svg",
+    "locator": "Lucide / file-json",
+    "note": "用于标记结构化记录；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/file-json.svg",
+    "preview": "icons/file-json.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-file-search",
+    "title": "文档检索",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/file-search.svg",
+    "locator": "Lucide / file-search",
+    "note": "用于标记文档检索；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/file-search.svg",
+    "preview": "icons/file-search.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-book-open",
+    "title": "文献",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/book-open.svg",
+    "locator": "Lucide / book-open",
+    "note": "用于标记文献；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/book-open.svg",
+    "preview": "icons/book-open.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-bot",
+    "title": "智能体",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/bot.svg",
+    "locator": "Lucide / bot",
+    "note": "用于标记智能体；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/bot.svg",
+    "preview": "icons/bot.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-messages-square",
+    "title": "多方对话",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/messages-square.svg",
+    "locator": "Lucide / messages-square",
+    "note": "用于标记多方对话；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/messages-square.svg",
+    "preview": "icons/messages-square.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-brain-circuit",
+    "title": "推理模型",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/brain-circuit.svg",
+    "locator": "Lucide / brain-circuit",
+    "note": "用于标记推理模型；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/brain-circuit.svg",
+    "preview": "icons/brain-circuit.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-workflow",
+    "title": "任务编排",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/workflow.svg",
+    "locator": "Lucide / workflow",
+    "note": "用于标记任务编排；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/workflow.svg",
+    "preview": "icons/workflow.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-git-branch",
+    "title": "分支",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/git-branch.svg",
+    "locator": "Lucide / git-branch",
+    "note": "用于标记分支；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/git-branch.svg",
+    "preview": "icons/git-branch.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-git-merge",
+    "title": "合并",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/git-merge.svg",
+    "locator": "Lucide / git-merge",
+    "note": "用于标记合并；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/git-merge.svg",
+    "preview": "icons/git-merge.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-network",
+    "title": "网络拓扑",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/network.svg",
+    "locator": "Lucide / network",
+    "note": "用于标记网络拓扑；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/network.svg",
+    "preview": "icons/network.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-layers",
+    "title": "多层表示",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/layers.svg",
+    "locator": "Lucide / layers",
+    "note": "用于标记多层表示；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/layers.svg",
+    "preview": "icons/layers.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-list-checks",
+    "title": "评审",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/list-checks.svg",
+    "locator": "Lucide / list-checks",
+    "note": "用于标记评审；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/list-checks.svg",
+    "preview": "icons/list-checks.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-table-2",
+    "title": "实验表格",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/table-2.svg",
+    "locator": "Lucide / table-2",
+    "note": "用于标记实验表格；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/table-2.svg",
+    "preview": "icons/table-2.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-chart-line",
+    "title": "指标趋势",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/chart-line.svg",
+    "locator": "Lucide / chart-line",
+    "note": "用于标记指标趋势；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/chart-line.svg",
+    "preview": "icons/chart-line.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-flask-conical",
+    "title": "实验",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/flask-conical.svg",
+    "locator": "Lucide / flask-conical",
+    "note": "用于标记实验；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/flask-conical.svg",
+    "preview": "icons/flask-conical.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-clock",
+    "title": "时间",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/clock.svg",
+    "locator": "Lucide / clock",
+    "note": "用于标记时间；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/clock.svg",
+    "preview": "icons/clock.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-repeat",
+    "title": "迭代",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/repeat.svg",
+    "locator": "Lucide / repeat",
+    "note": "用于标记迭代；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/repeat.svg",
+    "preview": "icons/repeat.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-terminal",
+    "title": "工具执行",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/terminal.svg",
+    "locator": "Lucide / terminal",
+    "note": "用于标记工具执行；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/terminal.svg",
+    "preview": "icons/terminal.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-sliders-horizontal",
+    "title": "参数配置",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/sliders-horizontal.svg",
+    "locator": "Lucide / sliders-horizontal",
+    "note": "用于标记参数配置；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/sliders-horizontal.svg",
+    "preview": "icons/sliders-horizontal.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-image",
+    "title": "视觉输入",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/image.svg",
+    "locator": "Lucide / image",
+    "note": "用于标记视觉输入；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/image.svg",
+    "preview": "icons/image.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-filter",
+    "title": "筛选",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/filter.svg",
+    "locator": "Lucide / filter",
+    "note": "用于标记筛选；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/filter.svg",
+    "preview": "icons/filter.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  },
+  {
+    "id": "icon-target",
+    "title": "目标",
+    "category": "图标",
+    "usage": "可编辑",
+    "source": "https://github.com/Mizar77/ml-paper-icons/blob/main/icons/lucide/target.svg",
+    "locator": "Lucide / target",
+    "note": "用于标记目标；同图再次出现时沿用轮廓与颜色。",
+    "path": "icons/target.svg",
+    "preview": "icons/target.svg",
+    "format": "SVG",
+    "rights": "Lucide / Feather · 见随附许可",
+    "license": "licenses/lucide.txt"
+  }
+]

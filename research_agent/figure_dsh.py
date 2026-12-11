@@ -10,13 +10,13 @@ import threading
 from pathlib import Path
 
 from .adapters.astradraw_renderer import render_figure_svg
+from .artwork_assets import DEFAULT_CATALOG
 from .figure_workflow import FigureWorkflowError, render_scene
 from .paths import REPO_ROOT
 from .storage import now_iso, write_json_atomic
 
 
 SKILL = REPO_ROOT / "research_agent" / "vendor" / "astradraw" / "SKILL.md"
-DEFAULT_CATALOG = REPO_ROOT.parent / "材料" / "论文图表素材库" / "catalog.json"
 
 
 def _write_progress(path, phase):

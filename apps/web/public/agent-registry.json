@@ -1,7 +1,7 @@
 {
   "schema_version": "workspace-0.1",
   "source": "modules/*/SPEC.md",
-  "generated_at": "2026-12-11T13:54:05+00:00",
+  "generated_at": "2026-12-11T15:19:38+00:00",
   "count": 42,
   "agents": [
     {
@@ -346,7 +346,7 @@
       "id": "figure",
       "name": "科研绘图",
       "stage": "S6",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [
@@ -381,7 +381,7 @@
       "id": "paper-tables",
       "name": "实验表格排版",
       "stage": "S6",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [
@@ -1613,7 +1613,7 @@
       "id": "research-flow",
       "name": "六阶段科研主流程",
       "stage": "M1-M6",
-      "version": "0.43.0",
+      "version": "0.43.1",
       "status": "pilot",
       "owner": "research-agent",
       "outputs": [

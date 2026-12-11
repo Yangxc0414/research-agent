@@ -2,7 +2,7 @@
 id: paper-tables
 name: 实验表格排版
 stage: S6
-version: 0.1.0
+version: 0.1.1
 status: pilot
 owner: research-agent
 inputs:
@@ -33,7 +33,7 @@ invariants:
 
 ## Current Implementation
 
-`research_agent/paper_tables.py` 保存原实验表格透视、分组、标题、LaTeX 和 SVG 排版能力；`research_agent/artwork_assets.py` 提供表格视觉参考目录。
+`research_agent/paper_tables.py` 保存原实验表格透视、分组、标题、LaTeX 和 SVG 排版能力；`research_agent/artwork_assets.py` 提供表格视觉参考目录，默认索引随仓库位于 `assets/paper-artwork/catalog.json`。
 
 ## Boundaries
 
@@ -44,5 +44,7 @@ invariants:
 先改本规格，再改表格模块，最后核对单元格映射与导出文本。
 
 ## Changelog
+
+- 2026-12-11 · v0.1.1 · 默认视觉参考目录迁入仓库 `assets/paper-artwork`，随附本地预览和许可说明。
 
 - 2026-12-06 · v0.1.0 · 从旧论文图表混合入口迁出表格能力。

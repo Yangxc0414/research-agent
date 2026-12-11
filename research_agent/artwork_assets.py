@@ -7,9 +7,10 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from .adapters.research_models import _json_object
+from .paths import REPO_ROOT
 
 
-DEFAULT_CATALOG = Path(__file__).resolve().parents[2] / "材料" / "论文图表素材库" / "catalog.json"
+DEFAULT_CATALOG = REPO_ROOT / "assets" / "paper-artwork" / "catalog.json"
 
 
 class ArtworkLibrary:
