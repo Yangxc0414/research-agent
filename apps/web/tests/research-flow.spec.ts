@@ -96,6 +96,7 @@ async function mockFlow(page: Page, initial: ResearchSession | null = null) {
       }
       else if (post.action === "confirm_rqs") session = sessionAt("paper");
       else if (post.action === "confirm_paper") session = sessionAt("results");
+      else if (post.action === "reopen_paper") session = sessionAt("paper");
       else if (post.action === "ingest_execution" && post.payload.purpose === "validation") session = sessionAt("experiment");
       else if (post.action === "ingest_execution") {
         session = sessionAt("results", "completed"); session.status = "completed";
@@ -482,6 +483,21 @@ for (const failure of ["changed-plan", "process-failed"] as const) {
     await expect(page.getByRole("heading", { name: "方法跑通", exact: true })).toBeVisible();
   });
 }
+
+test("reopen paper keeps the draft without running the broker or rewriting", async ({ page }) => {
+  const mock = await mockFlow(page, sessionAt("results"));
+  const broker = await mockBroker(page);
+  await page.goto("/");
+  const reopen = page.getByRole("button", { name: "返回论文并保留当前稿" });
+  page.once("dialog", dialog => dialog.dismiss());
+  await reopen.click();
+  expect(mock.posts).toHaveLength(0);
+  page.once("dialog", dialog => dialog.accept());
+  await reopen.click();
+  await expect(page.getByRole("button", { name: "确认论文与实验安排", exact: true })).toBeVisible();
+  expect(mock.posts.map(post => post.action)).toEqual(["reopen_paper"]);
+  expect(broker.executions).toHaveLength(0);
+});
 
 test("refresh recovery can verify an existing receipt without executing again", async ({ page }) => {
   const mock = await mockFlow(page, sessionAt("method"));

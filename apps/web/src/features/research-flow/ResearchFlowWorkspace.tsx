@@ -314,6 +314,12 @@ export function ResearchFlowWorkspace() {
             {viewedStage === "results" && results && (results.paper?.status === "filled_unpublished" ? <PaperPreview paper={results.paper} downloads={draftActions} /> : <ExecutionStep plan={results.execution_plan} session={session} purpose="confirmatory" disabled={disabled} act={act} onBusy={setExecutionBusy} refresh={refresh} />)}
           </div>}
           {stage?.status !== "pending" && <div className="rf-recovery">
+            {viewedStage === "results" && session.current_stage === "results" && stage?.status === "needs_execution" && paper &&
+              <button type="button" disabled={disabled || assetJobsActive} onClick={() => {
+                if (window.confirm("保留当前论文、图表和实验设计，撤销本次论文确认与正式实验计划。重新确认论文后将准备新计划。继续返回？")) {
+                  void act("reopen_paper");
+                }
+              }}>返回论文并保留当前稿</button>}
             {stage?.id === session.current_stage && (session.interrupted || (viewedStage !== "method" && ["failed", "needs_model", "needs_input", "needs_execution"].includes(stage?.status ?? ""))) && <button type="button" disabled={locked || readError || assetJobsActive} onClick={() => void act("retry")}>重试当前步骤</button>}
             {viewedStage === "method" && ["failed", "needs_input"].includes(stage?.status ?? "") && method?.execution_plan &&
               <button type="button" disabled={locked || readError} onClick={() => void act("retry", { reuse_workspace: true })}>复用已生成工作副本重验</button>}

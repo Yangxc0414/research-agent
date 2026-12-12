@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.47.0
+version: 0.48.0
 status: pilot
 owner: research-agent
 inputs:
@@ -196,6 +196,8 @@ M5 拟定大纲、分节写稿并完成语义审查，然后装配图表。大�
 
 一次“确认论文与实验安排”冻结RQ、纸稿、slots、代码/Harness和数据/预算依赖，并准备M6的显式执行授权。
 
+M6 已准备计划、尚未执行或执行失败时，可用 `reopen_paper` 返回 H5。保留 M1–M4、当前 M5 稿件及尝试号、历史产物与回执，撤销 H5 确认和 M6 活动计划。不重写论文、不启动实验。执行已开始且尚无回执，或已有通过的回执时不可使用。返回后可直接确认或先按新版式重排；重新确认后为当前稿件准备新计划。
+
 ### 独立论文图表
 
 M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../paper-tables/SPEC.md)排版，单元格显示值保留原结果槽引用。方法图与框架图由[DSH + AstraDraw 绘图入口](../figure/DSH-COMPOSE.md)生成，平台负责渲染、审阅与收尾。
@@ -260,6 +262,8 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 4. 重导出workspace；CLI新增命令时重导出plugin；同步site/release并运行docs_audit/repo_hygiene。
 
 ## Changelog
+
+- 2026-12-12 · v0.48.0 · status=pilot · M6 增加「返回论文并保留当前稿」，复用原稿返回 H5 待确认，保留历史版本并解除旧计划绑定。
 
 - 2026-12-12 · v0.47.0 · status=pilot · 按 [design/198](../../../design/198-M5双栏稿表格去重与浮动体排版.md) 修复双栏成稿大块空白：answerability 表改为每 RQ 默认结果表，优化表成功后替换重复呈现（额外分组维度仍保留）；短表按估算文本宽度使用单栏，调整双栏浮动参数并只在参考文献前清空浮动体；新稿写 `asset_rendering.float_layout=v1`，无标记旧稿字节兼容。新增同步 `relayout_paper` 动作与前端「按新版式重排」入口，SHA 过期或任一资产任务活动返回 409，成功 attempt+1 且正文、slots、M4/M6 数据契约不变。
 - v0.46.0: Bind H4 review to dataset splits, preserve a direct RQ, and pass H1/H2 research contracts into M3 preparation.

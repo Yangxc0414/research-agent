@@ -1540,7 +1540,7 @@ class ResearchFlowService:
             if active_assets:
                 # Design/197 §4.3: whole-paper operations wait while any artwork job runs; the
                 # other artwork kind stays available and read requests are never blocked.
-                if action in ("confirm_paper", "revise", "retry"):
+                if action in ("confirm_paper", "reopen_paper", "revise", "retry"):
                     raise ResearchFlowConflict("图表优化任务正在运行，请等待任务完成后再做整稿操作")
             if action == "select_problem":
                 from .research_flow_radar import solution_stage_card
@@ -1770,6 +1770,30 @@ class ResearchFlowService:
                     payload, "paper"), paper_sha256=paper["paper_sha256"],
                     experiment_plan_sha256=paper["experiment_plan_sha256"])
                 stage["status"], next_stage = "completed", "results"
+            elif action == "reopen_paper":
+                _require(current == "results" and stage["status"] == "needs_execution",
+                         "只能从待执行的正式实验返回当前论文")
+                paper_stage = self._stage(state, "paper")
+                paper = self._artifact(state, "paper")
+                _require(paper_stage["status"] == "completed" and
+                         state["decisions"].get("paper", {}).get("paper_sha256") == paper["paper_sha256"],
+                         "当前论文与 H5 确认不一致")
+                plan = self._artifact(state, "results")["execution_plan"]
+                base = self._root(session_id) / "execution" / "confirmatory"
+                pointer = base / "active-plan.json"
+                active = read_json(pointer) or {}
+                _require(active.get("attempt_id") == plan["attempt_id"] and
+                         active.get("plan_sha256") == plan["plan_sha256"], "正式实验计划已变化，请先核对当前计划")
+                attempt = base / plan["attempt_id"]
+                if (attempt / "started.json").exists():
+                    receipt = read_json(attempt / "receipt.json")
+                    _require(receipt is not None, "正式实验已启动，请等待执行结束")
+                    _require(receipt.get("verified") is False, "正式实验已有结果，请先核对回执")
+                pointer.unlink()
+                stage.update(status="pending", artifact_ref=None, error="")
+                paper_stage.update(status="awaiting_confirmation", error="")
+                state["decisions"].pop("paper")
+                state.update(current_stage="paper", status="waiting")
             elif action == "ingest_execution":
                 from .research_flow_execution import ingest_prepared
                 purpose = "validation" if current == "method" else "confirmatory"

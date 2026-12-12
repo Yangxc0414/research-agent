@@ -583,6 +583,7 @@ for cell in plan['cells']:
         paper["markdown"] = writing._render(paper)
         paper["latex"] = render_working_latex(paper)
         paper = writing._seal(paper, "paper_sha256")
+        loaded["artifacts"] = [item for item in loaded["artifacts"] if item["stage"] != "paper"]
         self.service._save_stage(loaded, "paper", paper)
         self.service._commit(loaded, "test.legacy_paper")
         return self.service.get(state["session_id"])
@@ -1005,6 +1006,50 @@ for cell in plan['cells']:
                 self.assertEqual(resumed["stages"][4]["artifact"]["figures"][0]["drawing_status"], "ready")
             finally:
                 service.shutdown()
+
+    def test_reopen_paper_preserves_draft_and_rebinds_next_plan_after_relayout(self):
+        state = self.legacy_paper_state()
+        paper = self.artifact(state, "paper")
+        with self.assertRaises(ResearchFlowError):
+            self.act(state, "reopen_paper")
+        confirmed = self.act(state, "confirm_paper", {"paper_sha256": paper["paper_sha256"]})
+        plan = self.artifact(confirmed, "results")["execution_plan"]
+        base = self.service._root(state["session_id"]) / "execution" / "confirmatory"
+        with mock.patch.object(self.service, "_start", side_effect=AssertionError("unexpected generation")):
+            reopened = self.act(confirmed, "reopen_paper")
+        self.assertEqual(reopened["current_stage"], "paper")
+        self.assertEqual(reopened["stages"][4]["status"], "awaiting_confirmation")
+        self.assertEqual(reopened["stages"][4]["attempt"], state["stages"][4]["attempt"])
+        self.assertEqual(self.artifact(reopened, "paper"), paper)
+        self.assertEqual(reopened["decisions"], state["decisions"])
+        self.assertIsNone(self.artifact(reopened, "results"))
+        self.assertEqual(reopened["stages"][5]["status"], "pending")
+        self.assertFalse((base / "active-plan.json").exists())
+        self.assertTrue((base / plan["attempt_id"] / "plan.json").is_file())
+        revised = self.act(reopened, "relayout_paper", {"paper_sha256": paper["paper_sha256"]})
+        new_paper = self.artifact(revised, "paper")
+        self.assertEqual(revised["stages"][4]["attempt"], state["stages"][4]["attempt"] + 1)
+        next_state = self.act(revised, "confirm_paper", {"paper_sha256": new_paper["paper_sha256"]})
+        next_plan = self.artifact(next_state, "results")["execution_plan"]
+        self.assertNotEqual(next_plan["attempt_id"], plan["attempt_id"])
+        saved = json.loads((base / next_plan["attempt_id"] / "plan.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["bindings"]["paper_sha256"], new_paper["paper_sha256"])
+
+    def test_reopen_paper_accepts_failed_but_not_running_or_successful_execution(self):
+        state = self.through_paper()
+        state = self.act(state, "confirm_paper", {"paper_sha256": self.artifact(state, "paper")["paper_sha256"]})
+        plan = self.artifact(state, "results")["execution_plan"]
+        attempt = self.service._root(state["session_id"]) / "execution" / "confirmatory" / plan["attempt_id"]
+        write_json_atomic(attempt / "started.json", {})
+        with self.assertRaisesRegex(ResearchFlowError, "等待执行结束"):
+            self.act(state, "reopen_paper")
+        write_json_atomic(attempt / "receipt.json", {"status": "verified", "verified": True})
+        with self.assertRaisesRegex(ResearchFlowError, "核对回执"):
+            self.act(state, "reopen_paper")
+        write_json_atomic(attempt / "receipt.json", {"status": "failed", "verified": False})
+        reopened = self.act(state, "reopen_paper")
+        self.assertTrue((attempt / "receipt.json").is_file())
+        self.assertEqual(reopened["current_stage"], "paper")
 
     def test_relayout_paper_upgrades_legacy_draft_without_touching_research_fields(self):
         state = self.legacy_paper_state()
