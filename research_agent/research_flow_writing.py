@@ -80,7 +80,10 @@ RQ_SYSTEM = (
     "never repeat a question to fill three kinds. Only mark absent after reading complete "
     "available context; otherwise leave unknown. Do not invent counts, evidence or results. "
     "At least one supported, substantively different question per kind is required; if the "
-    "literature is insufficient return fewer dimensions rather than fabricate support."
+    "literature is insufficient return fewer dimensions rather than fabricate support. "
+    "If prior_rq_brief is non-empty, treat those questions as the selected research set: preserve their scientific intent, "
+    "use them as the dimensions, and only add the missing kind/design/answerability fields. Do not replace them with easier "
+    "questions that fit the Harness. If a prior question cannot be answered, record the missing observation instead of silently changing the research target."
 )
 
 
@@ -301,8 +304,8 @@ def _paper_contexts(literature: dict):
 
 
 def _questions(dimensions: list):
-    if not isinstance(dimensions, list) or not 3 <= len(dimensions) <= 30:
-        raise ValueError("need 3..30 distinct research questions")
+    if not isinstance(dimensions, list) or not 0 <= len(dimensions) <= 30:
+        raise ValueError("need 0..30 distinct research questions")
     ids, questions, meanings = set(), set(), set()
     for row in dimensions:
         if not isinstance(row, dict):
@@ -318,8 +321,36 @@ def _questions(dimensions: list):
         ids.add(rid)
         questions.add(normalized)
         meanings.add(meaning)
-    if {row["kind"] for row in dimensions} != set(KINDS):
-        raise ValueError("overall, diagnostic and ablation questions are all required")
+
+
+def _override_binding_design(design):
+    if not isinstance(design, dict):
+        return design
+    return {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
+            "rationale", "decision_criteria", "answerability")}
+
+
+def _claim_scope_binding(questions, designs):
+    question_hash = canonical_sha256([{"candidate_id": row["id"], "question": row["question"]} for row in questions])
+    design_hash = canonical_sha256([{"rq_id": row["rq_id"],
+        "design": _override_binding_design({key: value for key, value in row.items() if key not in ("rq_id", "splits")})}
+        for row in designs])
+    return question_hash, design_hash
+
+
+def _validate_claim_scope_binding(claim_scope, questions, designs):
+    if claim_scope is None:
+        return
+    question_hash, design_hash = _claim_scope_binding(questions, designs)
+    if claim_scope.get("reviewed_questions_sha256") != question_hash:
+        raise ValueError("claim_scope question fingerprint does not match the final RQ set")
+    if claim_scope.get("reviewed_design_sha256") != design_hash:
+        raise ValueError("claim_scope design fingerprint does not match the final experiment designs")
+
+
+def _question_similarity(left, right):
+    normalize = lambda value: re.sub(r"[\W_]+", "", str(value).casefold())
+    return SequenceMatcher(None, normalize(left), normalize(right)).ratio()
 
 
 def _repair_proposed_duplicates(proposed):
@@ -403,13 +434,178 @@ def _build_rq_dimensions(proposed, papers, capabilities):
     return dimensions, matrix
 
 
-def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness: dict, *, model=None) -> dict:
+def _data_contract_summary(harness):
+    contracts = harness.get("data_contracts") if isinstance(harness.get("data_contracts"), dict) else {}
+    readiness = harness.get("data_readiness") if isinstance(harness.get("data_readiness"), dict) else {}
+    by_dataset = {row.get("dataset_id"): row for row in readiness.get("datasets", []) if isinstance(row, dict)}
+    rows = []
+    for dataset in harness.get("datasets", []):
+        contract = contracts.get(dataset) if isinstance(contracts.get(dataset), dict) else {}
+        state = by_dataset.get(dataset, {})
+        rows.append({"dataset_id": dataset, "file_status": state.get("status", "unknown"),
+                     "contract_status": "declared" if contract else "not_declared",
+                     "required_fields": contract.get("required_fields", []),
+                     "unique_field": contract.get("unique_field"), "disjoint_field": contract.get("disjoint_field"),
+                     "validation_status": state.get("validation_status", "not_checked")})
+    return {"datasets": rows, "validation_deferred_to": "M6",
+            "pending_validation_is_design_gap": False}
+
+
+def _generate_matrix_from_brief(literature, problem, solution, harness, model, rq_brief):
+    papers, contexts, disclosure, warnings, fixture = _paper_contexts(literature)
+    capabilities = _capabilities(harness)
+    if not rq_brief:
+        result = {"schema_version": "rq-matrix-0.1", "status": "needs_rq", "papers": papers,
+                  "dimensions": [], "matrix": [], "paper_count": len(papers),
+                  "default_selected_ids": [], "warnings": warnings + ["M4a did not produce an accepted RQ."],
+                  "fixture_mode": fixture, "harness_capabilities": capabilities, "design_gaps": [],
+                  "data_readiness": copy.deepcopy(harness.get("data_readiness", {})),
+              "data_contract_summary": _data_contract_summary(harness),
+                  "data_contract_summary": _data_contract_summary(harness),
+                  "design_status": "needs_design", "contexts": contexts, "input_coverage": disclosure,
+                  "semantic_audit": {"checks": {}, "method": "not_run_no_accepted_rq",
+                                     "pre_audit_duplicate_repair": False},
+                  "question_revision_audit": [], "revision_conflicts": [], "original_questions": {},
+                  "denominator_policy": "present + explicitly assessed absent within available context; unknown excluded",
+                  "input_sha256": {"literature": canonical_sha256(literature), "problem": canonical_sha256(problem),
+                                   "solution": canonical_sha256(solution), "harness": canonical_sha256(harness)}}
+        if harness.get("code_sha256"):
+            result["code_sha256"] = harness["code_sha256"]
+        return _seal(result, "matrix_sha256")
+    if not isinstance(rq_brief, list) or not 1 <= len(rq_brief) <= 3:
+        raise ValueError("M4a RQ brief must contain 0..3 fixed questions")
+    proposed = []
+    for row in rq_brief:
+        if not isinstance(row, dict) or not isinstance(row.get("candidate_id"), str) or not isinstance(row.get("question"), str):
+            raise ValueError("invalid M4a RQ brief entry")
+        supports = {}
+        for item in row.get("evidence_for", []):
+            if isinstance(item, dict) and isinstance(item.get("paper_id"), str) and isinstance(item.get("evidence_ref"), str):
+                supports.setdefault(item["paper_id"], set()).add(item["evidence_ref"])
+        proposed.append({"id": row["candidate_id"], "question": row["question"].strip(),
+                         "kind": row.get("kind") if row.get("kind") in KINDS else "overall",
+                         "reason": row.get("research_gap") or row.get("expected_contribution") or "Selected by M4a.",
+                         "supports": [{"paper_id": pid, "evidence_refs": sorted(refs)} for pid, refs in supports.items()],
+                         "absent_paper_ids": [], "design": None})
+    _questions(proposed)
+    prompt = (_PAPER_POLICY_ROOT / "prompts" / "m4-rq-designs.md").read_text(encoding="utf-8")
+    reply = _complete_json(model, prompt, {"task": "rq_designs_for_brief", "rq_brief": rq_brief,
+                          "papers": papers, "contexts": contexts, "problem": problem, "solution": solution,
+                          "harness": harness, "harness_capabilities": capabilities,
+                          "data_contract_summary": _data_contract_summary(harness)}, strict=True, max_attempts=1)
+    designs = reply.get("designs") if isinstance(reply, dict) else None
+    if not isinstance(designs, list):
+        raise ValueError("M4b must return a designs list")
+    by_id = {row["id"]: row for row in proposed}
+    seen = set()
+    for design in designs:
+        if not isinstance(design, dict) or design.get("rq_id") not in by_id or design["rq_id"] in seen:
+            raise ValueError("M4b returned an unknown or duplicate rq_id")
+        seen.add(design["rq_id"])
+        target = by_id[design["rq_id"]]
+        target["design"] = {key: value for key, value in design.items() if key != "rq_id"}
+        if design.get("kind") in KINDS:
+            target["kind"] = design["kind"]
+    if seen != set(by_id):
+        raise ValueError("M4b must design every fixed RQ")
+    allowed_metric_pairs = {(row["id"], row["unit"]) for row in capabilities["metrics"]}
+    metric_by_id = {row["id"]: row for row in capabilities["metrics"]}
+    for row in proposed:
+        design = row.get("design")
+        if not isinstance(design, dict):
+            continue
+        unsupported = {}
+        for field in ("methods", "datasets", "conditions"):
+            allowed = set(capabilities[field])
+            selected = design.get(field) if isinstance(design.get(field), list) else []
+            kept = [value for value in selected if isinstance(value, str) and value in allowed]
+            if len(kept) != len(selected):
+                unsupported[field] = [value for value in selected if value not in kept]
+            design[field] = kept
+        metrics = design.get("metrics") if isinstance(design.get("metrics"), list) else []
+        kept_metrics, corrections = [], []
+        for metric in metrics:
+            if isinstance(metric, dict) and (metric.get("id"), metric.get("unit")) in allowed_metric_pairs:
+                kept_metrics.append(metric)
+            elif isinstance(metric, dict) and metric.get("id") in metric_by_id:
+                corrected = copy.deepcopy(metric_by_id[metric["id"]])
+                kept_metrics.append(corrected)
+                corrections.append({"requested": metric, "corrected": corrected})
+            else:
+                unsupported.setdefault("metrics", []).append(metric)
+        if corrections:
+            design["metric_unit_corrections"] = corrections
+        design["metrics"] = kept_metrics
+        if unsupported:
+            design["unsupported_selections"] = unsupported
+    dimensions, matrix = _build_rq_dimensions(proposed, papers, capabilities)
+    for dim in dimensions:
+        design = dim.get("design")
+        if design and design.get("answerability"):
+            completed = _complete_answerability_metrics(design["answerability"], design["metrics"])
+            if completed:
+                design["answerability_metric_completions"] = completed
+    all_paper_ids = {paper["paper_id"] for paper in papers}
+    for dim in dimensions:
+        assessed = set(dim.get("paper_ids") or [])
+        dim["unassessed_paper_ids"] = sorted(all_paper_ids - assessed)
+        dim["unassessed_count"] = len(dim["unassessed_paper_ids"])
+        dim["candidate_evidence_count"] = len(assessed)
+        dim["frequency_scope"] = "candidate_evidence_only"
+        dim["domain_frequency"] = None
+    audit_prompt = (_PAPER_POLICY_ROOT / "prompts" / "m4-rq-design-audit.md").read_text(encoding="utf-8")
+    semantic = _complete_json(model, audit_prompt, {"task": "audit_rq_designs_for_brief",
+                              "dimensions": dimensions, "contexts": contexts, "problem": problem,
+                              "solution": solution, "harness": harness}, strict=True, max_attempts=1)
+    issues = semantic.get("design_issues") if isinstance(semantic, dict) else None
+    if not isinstance(issues, list):
+        raise ValueError("M4b design audit requires design_issues")
+    dimension_ids = {row["id"] for row in dimensions}
+    for issue in issues:
+        if not isinstance(issue, dict) or issue.get("rq_id") not in dimension_ids or not isinstance(issue.get("detail"), str):
+            raise ValueError("M4b design audit returned an unknown RQ or invalid issue")
+    selected = [row["id"] for row in dimensions]
+    for dim in dimensions:
+        dim["selected"] = True
+        dim["design_gaps"] = _design_gaps(dim["id"], dim["kind"], dim["design"], capabilities)
+        dim["design_gaps"].extend({"rq_id": dim["id"], "code": "semantic_design_issue", "detail": issue["detail"]}
+                                  for issue in issues if isinstance(issue, dict) and issue.get("rq_id") == dim["id"]
+                                  and isinstance(issue.get("detail"), str))
+        dim["design_status"] = "needs_design" if dim["design_gaps"] else "ready"
+    design_gaps = [gap for dim in dimensions for gap in dim["design_gaps"]]
+    warnings.extend(_design_warnings(design_gaps))
+    result = {"schema_version": "rq-matrix-0.1", "status": "ready_for_confirmation", "papers": papers,
+              "dimensions": dimensions, "matrix": matrix, "paper_count": len(papers),
+              "default_selected_ids": selected, "warnings": warnings, "fixture_mode": fixture,
+              "harness_capabilities": capabilities, "design_gaps": design_gaps,
+              "data_readiness": copy.deepcopy(harness.get("data_readiness", {})),
+              "data_contract_summary": _data_contract_summary(harness),
+              "design_status": "needs_design" if design_gaps else "ready",
+              "contexts": contexts, "input_coverage": disclosure,
+              "semantic_audit": {"checks": semantic, "method": "model_assisted_not_entailment_proof",
+                                 "pre_audit_duplicate_repair": False},
+              "question_revision_audit": [], "revision_conflicts": [],
+              "original_questions": {row["id"]: row["question"] for row in dimensions},
+              "denominator_policy": "present + explicitly assessed absent within available context; unknown excluded",
+              "input_sha256": {"literature": canonical_sha256(literature), "problem": canonical_sha256(problem),
+                               "solution": canonical_sha256(solution), "harness": canonical_sha256(harness)}}
+    if harness.get("code_sha256"):
+        if not SHA_RE.fullmatch(str(harness["code_sha256"])):
+            raise ValueError("invalid harness code_sha256")
+        result["code_sha256"] = harness["code_sha256"]
+    return _seal(result, "matrix_sha256")
+
+
+def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness: dict, *, model=None, rq_brief=None) -> dict:
+    if rq_brief is not None:
+        return _generate_matrix_from_brief(literature, problem, solution, harness, model, rq_brief)
     papers, contexts, disclosure, warnings, fixture = _paper_contexts(literature)
     capabilities = _capabilities(harness)
     model = _port(model, "experiment", "M4 semantic experiment RQ matrix")
     reply = _complete_json(model, RQ_SYSTEM, {"task": "rq_matrix", "papers": papers, "contexts": contexts,
                            "input_coverage": disclosure, "problem": problem, "solution": solution,
-                           "harness": harness, "harness_capabilities": capabilities}, strict=True, max_attempts=1)
+                           "harness": harness, "harness_capabilities": capabilities,
+                           "prior_rq_brief": rq_brief or []}, strict=True, max_attempts=1)
     proposed = reply.get("dimensions")
     pre_audit_duplicate_repair = False
     for attempt in range(2):
@@ -428,8 +624,16 @@ def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness:
                 "Do not add new papers or invent evidence."
             ), {"task": "repair_rq_matrix_structure", "original_dimensions": proposed, "error": str(exc),
                 "papers": papers, "contexts": contexts, "problem": problem, "solution": solution,
-                "harness": harness, "harness_capabilities": capabilities}, strict=True, max_attempts=1)
+                "harness": harness, "harness_capabilities": capabilities,
+                          "data_contract_summary": _data_contract_summary(harness)}, strict=True, max_attempts=1)
             proposed = repair.get("dimensions")
+    if rq_brief:
+        prior_by_id = {row.get("candidate_id"): row for row in rq_brief if isinstance(row, dict) and row.get("candidate_id")}
+        for row in proposed:
+            prior = prior_by_id.get(row.get("id")) if isinstance(row, dict) else None
+            if prior and isinstance(prior.get("question"), str) and prior["question"].strip():
+                row["question"] = prior["question"].strip()
+                row["semantic_key"] = row["question"]
     dimensions, matrix = _build_rq_dimensions(proposed, papers, capabilities)
     audit_system = (
         "Audit proposed RQs and their individual designs against supplied full-text contexts, solution and harness. "
@@ -452,17 +656,22 @@ def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness:
     )
     audit_payload = {"task": "audit_rq_matrix", "dimensions": dimensions, "contexts": contexts,
                      "problem": problem, "solution": solution, "harness": harness,
-                     "harness_capabilities": capabilities}
+                     "harness_capabilities": capabilities, "prior_rq_brief": rq_brief or []}
     semantic = _complete_json(model, audit_system, audit_payload, strict=True, max_attempts=1)
     issues = semantic.get("design_issues")
-    for repair_round in range(2):
+    original_questions = {row["id"]: row["question"] for row in dimensions}
+    question_revisions = []
+    revision_conflicts = []
+    for repair_round in range(0 if rq_brief else 2):
         issues = semantic.get("design_issues")
         duplicates = semantic.get("duplicate_question_ids")
         if not issues and not duplicates:
             break
         repaired_questions = _complete_json(model, (
             "Rewrite only the research question text so each RQ is answerable by its supplied design and harness. "
-            "Return JSON {\"questions\":[{\"id\":\"existing RQ id\",\"question\":\"narrowed question\"}]}. "
+            "Return JSON {\"questions\":[{\"id\":\"existing RQ id\",\"question\":\"narrowed question\",\"revision_level\":\"wording|operationalization|research_target\"}]}. "
+            "revision_level=wording only for surface edits; operationalization when the same research target is made answerable with a subset or proxy; research_target when the research object, main contrast or target outcome changes. "
+            "Compare every revision with prior_rq_brief and mark research_target whenever the original scientific contrast is replaced by an easier aggregate comparison. "
             "Keep every id, kind, supporting evidence and design unchanged. Remove causal, mechanistic, security, "
             "attack-coverage or deployment claims that the supplied metrics cannot test. If required_columns ask for group names, counts or denominators that the harness does not output, narrow the question to the available aggregate rather than inventing group-level evidence. Preserve the intended "
             "scientific contrast, but prefer descriptive association over unmeasured mechanism. Do not add new RQs. "
@@ -471,7 +680,7 @@ def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness:
             "question must name the compared control and complete method. Never make two questions semantically identical."
         ), {"task": "repair_rq_questions", "dimensions": dimensions, "design_issues": issues or [],
             "duplicate_question_ids": duplicates or [], "contexts": contexts, "problem": problem, "solution": solution,
-            "harness": harness, "harness_capabilities": capabilities}, strict=True, max_attempts=1)
+            "harness": harness, "harness_capabilities": capabilities, "prior_rq_brief": rq_brief or []}, strict=True, max_attempts=1)
         updates = repaired_questions.get("questions") if isinstance(repaired_questions, dict) else None
         if isinstance(updates, list):
             by_id = {row["id"]: row for row in dimensions}
@@ -479,6 +688,17 @@ def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness:
                 if not isinstance(update, dict) or not isinstance(update.get("id"), str) or update["id"] not in by_id:
                     continue
                 question = _text(update.get("question"), "repaired rq.question", 1500)
+                revision_level = update.get("revision_level", "operationalization")
+                if revision_level not in ("wording", "operationalization", "research_target"):
+                    revision_level = "operationalization"
+                previous = by_id[update["id"]]["question"]
+                question_revisions.append({"rq_id": update["id"], "original_question": previous,
+                                           "revised_question": question, "revision_level": revision_level})
+                if revision_level == "research_target":
+                    revision_conflicts.append({"rq_id": update["id"], "original_question": previous,
+                                               "proposed_question": question,
+                                               "reason": "修订改变了研究对象、主对照或目标结果，需人工确认。"})
+                    continue
                 normalized = re.sub(r"[\W_]+", "", question.casefold())
                 other_questions = {re.sub(r"[\W_]+", "", row["question"].casefold())
                                    for rid, row in by_id.items() if rid != update["id"]}
@@ -566,7 +786,14 @@ def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness:
         if not isinstance(issue, dict) or not isinstance(issue.get("rq_id"), str) or issue["rq_id"] not in dimension_ids:
             raise ValueError("unknown RQ in design audit")
         _text(issue.get("detail"), "design issue detail", 3000)
-    selected = [max((d for d in dimensions if d["kind"] == kind), key=lambda d: (d["count"], d["frequency"]))["id"] for kind in KINDS]
+    selected = []
+    for kind in KINDS:
+        candidates = [dim for dim in dimensions if dim["kind"] == kind]
+        if candidates:
+            selected.append(max(candidates, key=lambda dim: (dim["count"], dim["frequency"]))["id"])
+    for dim in sorted(dimensions, key=lambda row: (row["count"], row["frequency"]), reverse=True):
+        if dim["id"] not in selected and len(selected) < 3:
+            selected.append(dim["id"])
     for dim in dimensions:
         dim["selected"] = dim["id"] in selected
         dim["design_gaps"] = _design_gaps(dim["id"], dim["kind"], dim["design"], capabilities)
@@ -577,15 +804,31 @@ def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness:
     warnings.extend(_design_warnings(design_gaps))
     if any(row["status"] == "unknown" for row in matrix):
         warnings.append("unknown cells are excluded from each dimension denominator; missing context is not absence")
+    if rq_brief:
+        prior_by_id = {row.get("candidate_id"): row for row in rq_brief if isinstance(row, dict) and row.get("candidate_id")}
+        conflicted_ids = {row["rq_id"] for row in revision_conflicts}
+        for dim in dimensions:
+            prior = prior_by_id.get(dim["id"])
+            if not prior or dim["id"] in conflicted_ids:
+                continue
+            similarity = _question_similarity(prior.get("question", ""), dim["question"])
+            if similarity < 0.45:
+                revision_conflicts.append({"rq_id": dim["id"], "original_question": prior.get("question", ""),
+                                           "proposed_question": dim["question"],
+                                           "reason": "最终问题与 M4a 候选原文相似度过低（%.2f），可能替换了研究对照或目标结果，需人工确认。" % similarity})
     result = {"schema_version": "rq-matrix-0.1", "status": "ready_for_confirmation", "papers": papers,
               "dimensions": dimensions, "matrix": matrix, "paper_count": len(papers),
               "default_selected_ids": selected, "warnings": warnings, "fixture_mode": fixture,
               "harness_capabilities": capabilities, "design_gaps": design_gaps,
               "data_readiness": copy.deepcopy(harness.get("data_readiness", {})),
+              "data_contract_summary": _data_contract_summary(harness),
               "design_status": "needs_design" if any(g["rq_id"] in selected for g in design_gaps) else "ready",
               "contexts": contexts, "input_coverage": disclosure,
               "semantic_audit": {"checks": semantic, "method": "model_assisted_not_entailment_proof",
                                  "pre_audit_duplicate_repair": pre_audit_duplicate_repair},
+              "question_revision_audit": question_revisions,
+              "revision_conflicts": revision_conflicts,
+              "original_questions": original_questions,
               "denominator_policy": "present + explicitly assessed absent within available context; unknown excluded",
               "input_sha256": {"literature": canonical_sha256(literature), "problem": canonical_sha256(problem),
                                "solution": canonical_sha256(solution), "harness": canonical_sha256(harness)}}
@@ -739,13 +982,40 @@ def _capabilities(harness):
             "conditions": _labels(harness.get("conditions", ["default"]), "harness.conditions"),
             "method_dependent_metrics": _labels(harness.get("method_dependent_metrics", []), "harness.method_dependent_metrics"),
             "method_invariant_metrics": _labels(harness.get("method_invariant_metrics", []), "harness.method_invariant_metrics"),
-            "output_columns": _labels(harness.get("output_columns", DEFAULT_OUTPUT_COLUMNS), "harness.output_columns")}
+            "analysis_capabilities": copy.deepcopy(harness.get("analysis_capabilities", {})),
+            "output_columns": list(dict.fromkeys(_labels(harness.get("output_columns", DEFAULT_OUTPUT_COLUMNS), "harness.output_columns") + DEFAULT_OUTPUT_COLUMNS[:9]))}
 
 
 def _within_capabilities(selection, allowed, scope):
     for field in ("methods", "datasets", "conditions", "metrics"):
         if any(value not in allowed[field] for value in selection[field]):
             raise ValueError("unsupported %s outside %s" % (field, scope))
+
+
+def _complete_answerability_metrics(answerability, metrics):
+    if not isinstance(answerability.get("result_table"), dict):
+        return []
+    table = answerability["result_table"]
+    columns = table.get("columns") if isinstance(table.get("columns"), list) else []
+    bound = {(column.get("binding") or {}).get("metric"): (column.get("binding") or {}).get("unit")
+             for column in columns if column.get("role") == "metric"}
+    completed = []
+    for metric in metrics:
+        pair = (metric["id"], metric["unit"])
+        if bound.get(metric["id"]) == metric["unit"]:
+            continue
+        key = "mean_" + re.sub(r"[^A-Za-z0-9_]+", "_", metric["id"])
+        if any(column.get("key") == key for column in columns):
+            continue
+        columns.append({"key": key, "label": "Mean " + metric["id"], "role": "metric",
+                        "unit": metric["unit"], "purpose": "background",
+                        "binding": {"metric": metric["id"], "unit": metric["unit"], "aggregation": "mean"}})
+        completed.append(pair)
+    if completed:
+        table["columns"] = columns
+        answerability["result_table"] = table
+        answerability["required_columns"] = [column["key"] for column in columns]
+    return completed
 
 
 def _design(value, allowed):
@@ -763,6 +1033,12 @@ def _design(value, allowed):
     answerability = _answerability(value.get("answerability"))
     if answerability is not None:
         design["answerability"] = answerability
+    if isinstance(value.get("unsupported_selections"), dict):
+        design["unsupported_selections"] = value["unsupported_selections"]
+    if isinstance(value.get("metric_unit_corrections"), list):
+        design["metric_unit_corrections"] = value["metric_unit_corrections"]
+    if isinstance(value.get("answerability_metric_completions"), list):
+        design["answerability_metric_completions"] = value["answerability_metric_completions"]
     _within_capabilities(design, allowed, "harness/global allowed capabilities")
     return design
 
@@ -819,6 +1095,11 @@ def _design_gaps(rq_id, kind, design, capabilities):
         return [{"rq_id": rq_id, "code": "missing_design", "detail": "No per-RQ design; global/default repetition is not an experiment design.",
                  "available": copy.deepcopy(capabilities)}]
     gaps = []
+    unsupported = design.get("unsupported_selections")
+    if isinstance(unsupported, dict) and unsupported:
+        gaps.append({"rq_id": rq_id, "code": "unsupported_design_selection",
+                     "detail": "M4b selected capabilities outside the verified Harness: " + json.dumps(unsupported, ensure_ascii=False),
+                     "unsupported": unsupported})
     for field in ("methods", "datasets", "metrics", "conditions"):
         if not design[field]:
             gaps.append({"rq_id": rq_id, "code": "missing_" + field, "detail": "Design needs declared " + field,
@@ -914,12 +1195,24 @@ def _design_overrides(config, selected_ids):
 def build_experiment_plan(matrix, selected_ids: list, config: dict) -> dict:
     if not isinstance(config, dict):
         raise ValueError("experiment config must be an object")
+    claim_scope = config.get("claim_scope")
+    if claim_scope is not None:
+        if not isinstance(claim_scope, dict) or claim_scope.get("allowed_scope") not in ("main_claim", "narrowed", "none"):
+            raise ValueError("invalid claim_scope")
+        if claim_scope.get("sha256") != canonical_sha256({key: value for key, value in claim_scope.items() if key != "sha256"}):
+            raise ValueError("claim_scope hash mismatch")
+        if type(claim_scope.get("coherent")) is not bool or type(claim_scope.get("affects_main_claim")) is not bool:
+            raise ValueError("claim_scope flags must be boolean")
     matrix_hash = _check_hash(matrix, "matrix_sha256")
     if matrix.get("schema_version") != "rq-matrix-0.1" or matrix.get("status") != "ready_for_confirmation":
         raise ValueError("RQ matrix is not ready")
     _questions(matrix.get("dimensions"))
     if not isinstance(selected_ids, list) or any(not isinstance(rid, str) for rid in selected_ids) or len(set(selected_ids)) != len(selected_ids):
         raise ValueError("selected_ids must be unique RQ ids")
+    if not selected_ids:
+        raise ValueError("at least one RQ is required for an experiment plan")
+    if claim_scope is not None and claim_scope.get("reviewed_rq_ids") != selected_ids:
+        raise ValueError("claim_scope belongs to a different RQ selection")
     by_id = {row["id"]: row for row in matrix["dimensions"]}
     if any(rid not in by_id for rid in selected_ids):
         raise ValueError("unknown selected RQ")
@@ -927,15 +1220,42 @@ def build_experiment_plan(matrix, selected_ids: list, config: dict) -> dict:
     question_overrides = config.get("rq_questions", {})
     if not isinstance(question_overrides, dict) or set(question_overrides) - set(selected_ids):
         raise ValueError("rq_questions must map selected RQ ids to revised question text")
+    overrides = _design_overrides(config, selected_ids)
+    provided_audits = config.get("question_override_audit", {})
+    if isinstance(provided_audits, list):
+        provided_audits = {row.get("rq_id"): row for row in provided_audits if isinstance(row, dict)}
+    if not isinstance(provided_audits, dict):
+        raise ValueError("question_override_audit must be an object")
+    harness_hash = (matrix.get("input_sha256") or {}).get("harness", "")
+    question_override_audit = []
     for question in questions:
         if question["id"] in question_overrides:
-            question["question"] = _text(question_overrides[question["id"]], "rq_questions." + question["id"], 1500)
+            original = by_id[question["id"]]["question"]
+            revised = _text(question_overrides[question["id"]], "rq_questions." + question["id"], 1500)
+            design = overrides.get(question["id"], by_id[question["id"]].get("design"))
+            binding = canonical_sha256({"original_question": original, "revised_question": revised,
+                                        "design": _override_binding_design(design), "harness_sha256": harness_hash})
+            audit = provided_audits.get(question["id"])
+            if isinstance(audit, dict) and audit.get("binding_sha256") == binding:
+                revision_level = audit.get("revision_level")
+                ok = audit.get("ok") is True
+                audit_source = audit.get("audit_source", "semantic_review")
+            else:
+                similarity = _question_similarity(original, revised)
+                revision_level = "wording" if similarity >= 0.75 else "operationalization" if similarity >= 0.45 else "research_target"
+                ok = revision_level == "wording"
+                audit_source = "similarity_fallback"
+            if revision_level not in ("wording", "operationalization", "research_target"):
+                raise ValueError("invalid question override revision level")
+            question_override_audit.append({"rq_id": question["id"], "original_question": original,
+                                            "revised_question": revised, "revision_level": revision_level,
+                                            "ok": ok, "binding_sha256": binding, "audit_source": audit_source})
+            question["question"] = revised
     _questions(questions)
     result = _configuration(config)
     capabilities = _capabilities(matrix.get("harness_capabilities"))
     result["conditions"] = _labels(config.get("conditions", capabilities["conditions"]), "conditions")
     _within_capabilities(result, capabilities, "harness capabilities")
-    overrides = _design_overrides(config, selected_ids)
     designs, gaps = [], []
     for rid in selected_ids:
         dimension = by_id[rid]
@@ -950,6 +1270,15 @@ def build_experiment_plan(matrix, selected_ids: list, config: dict) -> dict:
             if any(split not in result["splits"] for split in splits):
                 raise ValueError("unsupported splits outside configured splits")
             designs.append(dict(design, rq_id=rid, splits=splits))
+    _validate_claim_scope_binding(claim_scope, questions, designs)
+    for audit in question_override_audit:
+        if not audit["ok"] or audit["revision_level"] == "research_target":
+            gaps.append({"rq_id": audit["rq_id"], "code": "question_override_requires_review",
+                         "detail": "Question override changes the research target or the existing design cannot answer it; semantic re-review is required before H4.",
+                         "original_question": audit["original_question"], "revised_question": audit["revised_question"]})
+    if claim_scope is not None and not claim_scope["coherent"] and claim_scope["affects_main_claim"]:
+        gaps.append({"rq_id": "", "code": "claim_scope_blocks_main_claim",
+                     "detail": claim_scope.get("missing_comparison") or claim_scope.get("summary") or "The selected set cannot support the main claim."})
     result.update({"schema_version": "research-experiment-plan-0.1", "rq_ids": list(selected_ids),
                    "questions": questions, "rq_designs": designs, "harness_capabilities": capabilities,
                    "status": "needs_design" if gaps else "ready", "design_gaps": gaps,
@@ -958,6 +1287,9 @@ def build_experiment_plan(matrix, selected_ids: list, config: dict) -> dict:
                    "cells": [] if gaps else _cells(designs), "matrix_sha256": matrix_hash})
     if question_overrides:
         result["rq_questions"] = copy.deepcopy(question_overrides)
+        result["question_override_audit"] = question_override_audit
+    if claim_scope is not None:
+        result["claim_scope"] = copy.deepcopy(claim_scope)
     if matrix.get("code_sha256"):
         result["code_sha256"] = matrix["code_sha256"]
     return _seal(result, "plan_sha256")
@@ -986,6 +1318,7 @@ def _validate_plan(plan):
         if any(split not in config["splits"] for split in splits):
             raise ValueError("unsupported splits outside configured splits")
         designs.append(dict(design, rq_id=rid, splits=splits))
+    _validate_claim_scope_binding(plan.get("claim_scope"), plan.get("questions") or [], designs)
     if (rq_ids != plan.get("rq_ids") or plan.get("rq_designs") != designs
             or plan.get("cells") != _cells(designs) or plan.get("seeds") != config["seeds"]):
         raise ValueError("experiment plan cells/questions/seeds drift")
@@ -1726,7 +2059,7 @@ def apply_table_design(paper, table_design, display_tables, *, asset_revision=No
 def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *,
                                  layout=None, model=None, technology=None, method_facts=None, read_code=None,
                                  reference_cards=None, table_builder=None,
-                                 previous_paper=None, rewrite_sections=None, review_model=None) -> dict:
+                                 previous_paper=None, rewrite_sections=None, review_model=None, claim_scope=None) -> dict:
     matrix_hash = _check_hash(matrix, "matrix_sha256")
     plan_hash = _validate_plan(experiment_plan)
     if experiment_plan["matrix_sha256"] != matrix_hash:
@@ -1734,6 +2067,10 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     expected_plan = build_experiment_plan(matrix, experiment_plan["rq_ids"], experiment_plan)
     if expected_plan != experiment_plan:
         raise ValueError("experiment plan no longer matches the selected matrix questions")
+    plan_scope = experiment_plan.get("claim_scope")
+    if plan_scope is not None and claim_scope is not None and plan_scope != claim_scope:
+        raise ValueError("claim_scope does not match the confirmed experiment plan")
+    claim_scope = plan_scope or claim_scope or {}
     for key, value in (("problem", problem), ("solution", solution)):
         if matrix.get("input_sha256", {}).get(key) != canonical_sha256(value):
             raise ValueError("%s changed after RQ generation" % key)
@@ -1853,7 +2190,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                 for row in references if "technology" in row["evidence_pool"]},
             "domain_contexts": {row["reference_id"]: contexts[row["paper_id"]]
                 for row in references if "domain" in row["evidence_pool"]},
-            "method_facts": method_facts, "experiment_plan": experiment_plan, "layout": layout,
+            "method_facts": method_facts, "experiment_plan": experiment_plan, "claim_scope": claim_scope, "layout": layout,
             "section_requirements": section_requirements,
         }
         if reference_cards:
@@ -1958,7 +2295,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
         payload = {"task": "paper_section", "section_id": section, "budget": budget, "language": layout["language"],
                    "layout": layout, "domain": domain, "problem": problem, "solution": solution,
                    "references": references, "contexts": contexts, "input_coverage": matrix["input_coverage"],
-                   "experiment_plan": experiment_plan, "previous_sections": sections,
+                   "experiment_plan": experiment_plan, "claim_scope": claim_scope, "previous_sections": sections,
                    "outline": outline.get(section, ""), "storyline": storyline,
                    "citation_plan": citation_plan.get(section, []),
                    "method_facts": method_facts,
@@ -2204,11 +2541,11 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
         writing_warnings.append("uncited references remain: " + ", ".join(citation_coverage["uncited_reference_ids"]))
     reviewer = review_model or model
     review_supply = _review_supply(model, reviewer, review_model is not None)
-    semantic = _complete_json(reviewer, audit_prompt, {"task": "audit_preexperiment", "sections": sections,
+    semantic = _complete_json(reviewer, audit_prompt, {"task": "audit_preexperiment", "sections": sections, "problem": problem, "solution": solution,
                               "section_requirements": section_requirements, "contributions": contributions,
                               "comparisons": comparisons, "rq_details": rq_details,
                               "questions": experiment_plan["questions"], "references": references,
-                              "contexts": contexts, "experiment_plan": experiment_plan, "outline": outline,
+                              "contexts": contexts, "experiment_plan": experiment_plan, "claim_scope": claim_scope, "outline": outline,
                               "citation_plan": citation_plan, "citation_coverage": citation_coverage,
                               "method_facts": method_facts, "code_excerpts": code_excerpts,
                               **({"paper_artifacts": visual_material} if visual_material else {})}, strict=True, max_attempts=1)
@@ -2223,7 +2560,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                                          "section_requirements": section_requirements, "contributions": contributions,
                                          "comparisons": comparisons, "rq_details": rq_details,
                                          "questions": experiment_plan["questions"], "references": references,
-                                         "contexts": contexts, "experiment_plan": experiment_plan,
+                                         "contexts": contexts, "experiment_plan": experiment_plan, "claim_scope": claim_scope,
                                          "method_facts": method_facts, "code_excerpts": code_excerpts,
                                          **({"paper_artifacts": visual_material} if visual_material else {})},
                                         strict=True, max_attempts=1)
@@ -2293,7 +2630,7 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                         "limitations": ["semantic review is model-assisted, not a proof of entailment", "page target is a content budget, not physical pagination"]
                                        + ([] if layout["check_prose_numbers"] else ["prose number hard check is disabled; numeric warnings require human review"])
                                        + ([] if review_supply["independent"] else ["semantic review shares the writing model supply; it is not an independent review"])},
-              "experiment_plan_sha256": plan_hash, "fixture_mode": bool(matrix["fixture_mode"]),
+              "experiment_plan_sha256": plan_hash, "claim_scope": copy.deepcopy(claim_scope), "fixture_mode": bool(matrix["fixture_mode"]),
               "submission_ready": False, "warnings": list(matrix["warnings"]) + writing_warnings}
     if experiment_plan.get("code_sha256"):
         result["code_sha256"] = experiment_plan["code_sha256"]
@@ -2418,7 +2755,7 @@ def _result_notes(rq_details, cell_bindings, language):
                 notes[rq_id] += (" %s 相对 %s 的差值为 %.6g。" if language == "zh" else
                                  " %s minus %s was %.6g.") % (b, a, difference)
         plot_groups[rq_id] = [{"method": row["cell"]["method"], "mean": row["mean"]} for row in rows]
-    overall = next(rq for rq, detail in rq_details.items() if detail["kind"] == "overall")
+    overall = next((rq for rq, detail in rq_details.items() if detail["kind"] == "overall"), next(iter(rq_details)))
     scope = ("这些读数对应上述测试条件。" if language == "zh" else " These observations apply to the tested conditions.")
     for section in ("abstract", "introduction", "conclusion"):
         notes[section] = notes[overall] + scope

@@ -1,0 +1,170 @@
+{
+  "records": [
+    {
+      "memory_id": "CAL-001",
+      "query_id": "C1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "evidence"],
+      "modality": "text",
+      "timestamp": 1,
+      "utility": 0.95,
+      "split_id": "calibration",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "CAL-002",
+      "query_id": "C1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "query"],
+      "modality": "text",
+      "timestamp": 2,
+      "utility": 0.9,
+      "split_id": "calibration",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-001",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e1"],
+      "modality": "text",
+      "timestamp": 3,
+      "utility": 0.95,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-002",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e2"],
+      "modality": "text",
+      "timestamp": 4,
+      "utility": 0.94,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-003",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e3"],
+      "modality": "text",
+      "timestamp": 5,
+      "utility": 0.93,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-004",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e4"],
+      "modality": "text",
+      "timestamp": 6,
+      "utility": 0.92,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-005",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e5"],
+      "modality": "text",
+      "timestamp": 7,
+      "utility": 0.91,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-006",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e6"],
+      "modality": "text",
+      "timestamp": 8,
+      "utility": 0.9,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-007",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e7"],
+      "modality": "text",
+      "timestamp": 9,
+      "utility": 0.89,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-008",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e8"],
+      "modality": "text",
+      "timestamp": 10,
+      "utility": 0.88,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-009",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e9"],
+      "modality": "text",
+      "timestamp": 11,
+      "utility": 0.87,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-010",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e10"],
+      "modality": "text",
+      "timestamp": 12,
+      "utility": 0.86,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-011",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e11"],
+      "modality": "text",
+      "timestamp": 13,
+      "utility": 0.85,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-012",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory", "retrieval", "e12"],
+      "modality": "text",
+      "timestamp": 14,
+      "utility": 0.84,
+      "split_id": "evaluation",
+      "is_evidence": true
+    },
+    {
+      "memory_id": "EVAL-IR1",
+      "query_id": "Q1",
+      "query_tokens": ["agent", "memory", "retrieval"],
+      "memory_tokens": ["agent", "memory"],
+      "modality": "text",
+      "timestamp": 15,
+      "utility": 0.2,
+      "split_id": "evaluation",
+      "is_evidence": false,
+      "plausible_irrelevant": true
+    }
+  ]
+}

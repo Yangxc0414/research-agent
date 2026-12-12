@@ -82,6 +82,195 @@ def _model_info(model):
     }
 
 
+def document_reading_context(literature):
+    rows = []
+    for document in literature.get("documents") or []:
+        sections = []
+        position = 0
+        for section in document.get("sections") or []:
+            text = str(section.get("text") or "").strip()
+            if not text:
+                continue
+            sections.append({"section": section.get("name", ""), "page": section.get("page"),
+                             "offset": position, "text": text})
+            position += len(text) + 2
+        if not sections:
+            continue
+        rows.append({"ref": str(document["source_id"]) + "-FULL", "source_id": document["source_id"],
+                     "title": document.get("title", ""), "kind": "literature",
+                     "text": "\n\n".join(row["text"] for row in sections), "sections": sections,
+                     "complete_text": True})
+    if rows:
+        return rows
+    blocked = {item.get("source_id") for item in literature.get("hits", []) if item.get("full_text") is False}
+    titles = {item.get("source_id"): item.get("title", "") for item in literature.get("hits", [])}
+    grouped = {}
+    for span in literature.get("spans") or []:
+        source = str(span.get("source_id") or "")
+        if not source or source in blocked:
+            continue
+        grouped.setdefault(source, []).append({"section": str(span.get("section") or ""),
+                                               "page": span.get("page"), "text": str(span.get("text") or "")})
+    for source, parts in grouped.items():
+        sections, position = [], 0
+        for part in parts:
+            text = part["text"].strip()
+            if not text:
+                continue
+            sections.append({"section": part["section"], "page": part["page"], "offset": position, "text": text})
+            position += len(text) + 2
+        if not sections:
+            continue
+        text = "\n\n".join(row["text"] for row in sections)
+        rows.append({"ref": source + "-AVAILABLE", "source_id": source, "title": titles.get(source, ""),
+                     "kind": "literature", "text": text, "complete_text": False, "sections": sections})
+    return rows
+
+
+def build_reading_plan(literature, per_paper_chars=24000):
+    key_sections = re.compile(r"(?im)^\s*(?:\d+(?:\.\d+)*[ .]*)?(?:abstract|introduction|method|experiment|result|evaluation|discussion|conclusion|limitation|摘要|引言|方法|实验|结果|讨论|结论|局限)")
+    plan = []
+    for paper in document_reading_context(literature):
+        sections = paper["sections"]
+        total = sum(len(row["text"]) for row in sections)
+        if total <= per_paper_chars:
+            tier, selected = "full", list(range(len(sections)))
+        else:
+            preferred = [index for index, row in enumerate(sections) if key_sections.search(row["section"])]
+            if not preferred:
+                preferred = list(range(min(4, len(sections))))
+            preferred_chars = sum(len(sections[index]["text"]) for index in preferred)
+            if preferred_chars <= per_paper_chars:
+                tier, selected = "structured", preferred
+            else:
+                tier, selected = "section_map", preferred
+        omitted = [index for index in range(len(sections)) if index not in selected]
+        plan.append({"paper_id": paper["source_id"], "source_id": paper["source_id"], "title": paper["title"],
+                     "reading_tier": tier, "text_characters": total,
+                     "selected_sections": selected, "omitted_sections": omitted,
+                     "content_sha256": canonical_sha256(paper["text"])})
+    return plan
+
+
+def build_paper_reading_notes(model, literature, plan, prompt_dir, *, cache_dir=None, max_workers=4):
+    from concurrent.futures import ThreadPoolExecutor
+    from .independence import supply_of
+    from .storage import write_json_atomic
+
+    prompt = (prompt_dir / "m1-paper-reading.md").read_text(encoding="utf-8")
+    prompt_hash = canonical_sha256(prompt)
+    supply_hash = canonical_sha256(supply_of(model))
+    by_id = {row["source_id"]: row for row in document_reading_context(literature)}
+    cache_root = Path(cache_dir) if cache_dir else None
+    if cache_root is not None:
+        cache_root.mkdir(parents=True, exist_ok=True)
+
+    def read_one(item):
+        paper = by_id[item["paper_id"]]
+        cache_path = None
+        if cache_root is not None:
+            key = canonical_sha256({"paper": item["content_sha256"], "tier": item["reading_tier"],
+                                    "prompt": prompt_hash, "supply": supply_hash})
+            cache_path = cache_root / (key + ".json")
+            if cache_path.is_file():
+                try:
+                    cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                    note = cached["note"]
+                    if note.get("paper_id") == item["paper_id"] and note.get("status") == "complete":
+                        return note, cached.get("evidence_candidates", []), {
+                            "paper_id": item["paper_id"], "status": "complete", "cache_hit": True}
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+        sections = [paper["sections"][index] for index in item["selected_sections"]]
+        position, reading_sections = 0, []
+        for section in sections:
+            text = section["text"]
+            if item["reading_tier"] == "section_map":
+                text = text[:400]
+            reading_sections.append({"section": section["section"], "page": section["page"],
+                                     "offset": position, "text": text})
+            position += len(text) + 2
+        context = dict(paper, text="\n\n".join(row["text"] for row in reading_sections), sections=reading_sections)
+        selected_keys = {(row["section"], row["page"]) for row in reading_sections}
+        spans = [row for row in evidence_spans([paper]) if (row["section"], row["page"]) in selected_keys]
+        span_ids = {row["span_id"] for row in spans}
+        try:
+            reply = _complete_json(model, prompt, {"task": "m1_paper_reading", "paper_id": item["paper_id"],
+                "title": item["title"], "reading_tier": item["reading_tier"], "contexts": [context],
+                "available_spans": compact_spans(spans), "unread_sections": item["omitted_sections"]},
+                strict=True, max_attempts=1)
+            if not isinstance(reply, dict) or reply.get("paper_id") != item["paper_id"]:
+                raise ValueError("reading note paper_id mismatch")
+            candidates = reply.get("problem_candidates")
+            if not isinstance(candidates, list):
+                raise ValueError("reading note requires problem_candidates")
+            normalized_candidates, local_candidates = [], []
+            for candidate in candidates:
+                if not isinstance(candidate, dict):
+                    raise ValueError("invalid reading problem candidate")
+                refs = candidate.get("evidence_refs")
+                if not isinstance(refs, list) or not refs or any(ref not in span_ids for ref in refs):
+                    raise ValueError("reading candidate has unresolved evidence")
+                role = candidate.get("role")
+                if role not in ("supporting", "limitation", "counter"):
+                    raise ValueError("invalid reading evidence role")
+                author_reported = candidate.get("author_reported") is True
+                normalized_candidates.append({"statement": str(candidate.get("statement") or "").strip(),
+                    "evidence_refs": list(dict.fromkeys(refs)), "role": role,
+                    "author_reported": author_reported, "model_inferred": not author_reported})
+                for ref in refs:
+                    local_candidates.append({"paper_id": item["paper_id"], "span_id": ref, "role": role,
+                                             "author_reported": author_reported, "model_inferred": not author_reported})
+            counterevidence = reply.get("counterevidence") if isinstance(reply.get("counterevidence"), list) else []
+            for row in counterevidence:
+                refs = row.get("evidence_refs") if isinstance(row, dict) else None
+                if not isinstance(refs, list) or any(ref not in span_ids for ref in refs):
+                    raise ValueError("reading counterevidence has unresolved evidence")
+            reading_questions = {}
+            raw_questions = reply.get("reading_questions") if isinstance(reply.get("reading_questions"), dict) else {}
+            for key in ("problem", "importance", "challenge", "prior_solutions", "prior_limitations",
+                        "proposed_solution", "advantages", "technical_details", "experiment_design",
+                        "results", "analysis", "conclusion", "effectiveness_and_gaps"):
+                question_item = raw_questions.get(key) if isinstance(raw_questions.get(key), dict) else {}
+                refs = question_item.get("evidence_refs") if isinstance(question_item.get("evidence_refs"), list) else []
+                if any(ref not in span_ids for ref in refs):
+                    raise ValueError("reading question has unresolved evidence")
+                reading_questions[key] = {"answer": str(question_item.get("answer") or "").strip(),
+                                          "evidence_refs": list(dict.fromkeys(refs))}
+            note = {"paper_id": item["paper_id"], "status": "complete", "reading_tier": item["reading_tier"],
+                    "research_question": str(reply.get("research_question") or ""),
+                    "reading_questions": reading_questions,
+                    "setting": reply.get("setting") if isinstance(reply.get("setting"), dict) else {},
+                    "method": reply.get("method") if isinstance(reply.get("method"), dict) else {},
+                    "evaluation": reply.get("evaluation") if isinstance(reply.get("evaluation"), dict) else {},
+                    "threats_to_validity": reply.get("threats_to_validity") if isinstance(reply.get("threats_to_validity"), list) else [],
+                    "problem_candidates": normalized_candidates, "counterevidence": counterevidence,
+                    "unread_sections": reply.get("unread_sections") if isinstance(reply.get("unread_sections"), list) else item["omitted_sections"],
+                    "content_sha256": item["content_sha256"]}
+            if cache_path is not None:
+                write_json_atomic(cache_path, {"note": note, "evidence_candidates": local_candidates,
+                                               "response": reply})
+            return note, local_candidates, {"paper_id": item["paper_id"], "status": "complete", "response": reply}
+        except (ModelRequiredError, ModelTurnPending, ValueError) as exc:
+            if isinstance(exc, ModelTurnPending):
+                raise
+            note = {"paper_id": item["paper_id"], "status": "needs_input", "reading_tier": item["reading_tier"],
+                    "error": str(exc)[:600], "unread_sections": item["omitted_sections"],
+                    "content_sha256": item["content_sha256"]}
+            return note, [], {"paper_id": item["paper_id"], "status": "needs_input", "error": str(exc)[:600]}
+
+    workers = max(1, min(int(max_workers), 8))
+    if workers == 1 or len(plan) <= 1:
+        results = [read_one(item) for item in plan]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            results = list(executor.map(read_one, plan))
+    notes = [row[0] for row in results]
+    evidence_candidates = [item for row in results for item in row[1]]
+    trace = [row[2] for row in results]
+    return notes, evidence_candidates, trace
+
+
 def audit_and_repair(model, candidate, span_by_id, schema, prompt_dir):
     validator_prompt = (prompt_dir / "m1-validate-candidate.md").read_text(encoding="utf-8")
     repair_prompt = (prompt_dir / "m1-repair-candidate.md").read_text(encoding="utf-8")

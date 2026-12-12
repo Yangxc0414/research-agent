@@ -283,11 +283,23 @@ export function ResearchFlowWorkspace() {
             {viewedStage === "problem" && problem && <ProblemStep artifact={problem} session={session} disabled={disabled} act={act} />}
             {viewedStage === "radar" && radar && <PlanStep artifact={radar} session={session} disabled={disabled} act={act} />}
             {viewedStage === "method" && method && (stage.status === "completed"
-              ? <p className="rf-notice">{method.receipt?.validation_mode === "static" ? "改进代码与实验入口已通过静态验收。" : "此阶段已有验收回执。"} 正式实验安排可在后续阶段查看。</p>
+              ? <><p className="rf-notice">{method.receipt?.validation_mode === "static" ? "改进代码与实验入口已通过静态验收。" : "此阶段已有验收回执。"} 正式实验安排可在后续阶段查看。</p>
+                {method.contrast_contract && <details className="rf-source" open>
+                  <summary>M3 科学对照契约 · {method.scientific_readiness ?? "unknown"}</summary>
+                  <p><b>实际差异：</b>{method.contrast_contract.actual_differences?.join("；") || method.contrast_contract.error}</p>
+                  <p><b>保持条件：</b>{method.contrast_contract.held_constant?.join("；")}</p>
+                  <p><b>决策时可见：</b>{method.contrast_contract.decision_time_inputs?.join("；")}</p>
+                  <p><b>仅评估可见：</b>{method.contrast_contract.evaluation_only_inputs?.join("；")}</p>
+                  <p><b>支持主张：</b>{method.contrast_contract.supported_claims?.join("；")}</p>
+                  <p><b>不支持主张：</b>{method.contrast_contract.unsupported_claims?.join("；")}</p>
+                  {!!method.contrast_contract.mock_limitations?.length && <p><b>Mock 限制：</b>{method.contrast_contract.mock_limitations.join("；")}</p>}
+                  {method.contrast_contract.implementation_evidence && <small>代码证据：{method.contrast_contract.implementation_evidence.path} · {method.contrast_contract.implementation_evidence.file_sha256.slice(0, 12)}</small>}
+                </details>}</>
               : <ExecutionStep plan={method.execution_plan} session={session} purpose="validation" disabled={disabled} act={act} onBusy={setExecutionBusy} refresh={refresh} />)}
             {viewedStage === "experiment" && experiment && <>
               {stage.status === "completed" && confirmedPlan && <button type="button" onClick={() => download(confirmedPlan)}>下载已确认的实验计划</button>}
-              <ExperimentStep artifact={experiment} sessionId={session.session_id} disabled={disabled} reviewOnly={stage.status === "completed"} act={act} />
+              <ExperimentStep artifact={experiment} sessionId={session.session_id} disabled={disabled} reviewOnly={stage.status === "completed"} act={act}
+                questionOverrideAudit={session.config.rq_question_override_audit} setReview={session.config.rq_set_review} />
             </>}
             {viewedStage === "paper" && paper && <><PaperPreview paper={paper} downloads={draftActions} canConfirm={stage.id === session.current_stage && stage.status === "awaiting_confirmation"} />
               {stage.id === session.current_stage && stage.status === "awaiting_confirmation" && <div id="rf-paper-confirm" tabIndex={-1} className="rf-paper-confirm">

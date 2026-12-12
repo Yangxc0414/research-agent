@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { useFlowDraft } from "./drafts";
 import type { DisplayTable, StageArtifacts, WorkingPaper } from "../../adapters/researchFlowApi";
 import type { Act } from "./ProblemAndPlan";
@@ -37,7 +37,7 @@ function StyledTablesView({ tables }: { tables: DisplayTable[] }) {
   })}</div>;
 }
 
-export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act }: { artifact: StageArtifacts["experiment"]; sessionId: string; disabled: boolean; reviewOnly: boolean; act: Act }) {
+export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act, questionOverrideAudit, setReview }: { artifact: StageArtifacts["experiment"]; sessionId: string; disabled: boolean; reviewOnly: boolean; act: Act; questionOverrideAudit?: Record<string, { revision_level: string; ok: boolean; issues: string[]; summary: string }>; setReview?: { coherent: boolean; affects_main_claim?: boolean; allowed_scope?: string; missing_comparison: string; summary: string; reviewed_rq_ids?: string[] } }) {
   const { matrix, plan_config: config } = artifact;
   const key = `${sessionId}:experiment`;
   const [selected, setSelected] = useFlowDraft(`${key}:selected`, () => matrix.dimensions.filter((row) => row.selected).map((row) => row.id));
@@ -47,16 +47,40 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act 
   const [seeds, setSeeds] = useFlowDraft(`${key}:seeds`, config.seeds.join(", "));
   const [budget, setBudget] = useFlowDraft(`${key}:budget`, config.budget_seconds);
   const [language, setLanguage] = useFlowDraft(`${key}:language`, "zh");
-  const kindsReady = Object.keys(kindLabels).every((kind) => matrix.dimensions.some((row) => row.kind === kind && selected.includes(row.id)));
+  const [editingRq, setEditingRq] = useState("");
+  const [questionDrafts, setQuestionDrafts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(matrix.dimensions.map((row) => [row.id, row.question])));
+  const [designDrafts, setDesignDrafts] = useState<Record<string, { methods: string; datasets: string; conditions: string; rationale: string }>>(() =>
+    Object.fromEntries(matrix.dimensions.map((row) => [row.id, {
+      methods: row.design?.methods.join(", ") ?? "", datasets: row.design?.datasets.join(", ") ?? "",
+      conditions: row.design?.conditions.join(", ") ?? "", rationale: row.design?.rationale ?? ""
+    }])));
   const seedValues = splitList(seeds).map(Number);
   const validSeeds = seedValues.length > 0 && seedValues.every(Number.isSafeInteger);
   const staleSelection = selected.some((id) => !matrix.dimensions.some((row) => row.id === id));
-  const incompleteDesign = matrix.dimensions.some((row) => selected.includes(row.id) && row.design_status === "needs_design");
+  const rqQuestions = Object.fromEntries(selected.map((rid) => {
+    const original = matrix.dimensions.find((row) => row.id === rid)?.question ?? "";
+    return [rid, questionDrafts[rid] ?? original];
+  }).filter(([rid, question]) => question !== matrix.dimensions.find((row) => row.id === rid)?.question));
+  const rqDesigns = selected.map((rid) => {
+    const row = matrix.dimensions.find((item) => item.id === rid);
+    const draft = designDrafts[rid];
+    if (!row?.design || !draft) return null;
+    const changed = draft.methods !== row.design.methods.join(", ") || draft.datasets !== row.design.datasets.join(", ")
+      || draft.conditions !== row.design.conditions.join(", ") || draft.rationale !== row.design.rationale;
+    if (!changed) return null;
+    return { ...row.design, rq_id: rid, methods: splitList(draft.methods), datasets: splitList(draft.datasets),
+      conditions: splitList(draft.conditions), rationale: draft.rationale };
+  }).filter(Boolean);
+  const editedDesignIds = new Set(rqDesigns.map((design) => design?.rq_id));
+  const incompleteDesign = matrix.dimensions.some((row) => selected.includes(row.id)
+    && row.design_status === "needs_design" && !editedDesignIds.has(row.id));
   return <form onSubmit={(event) => { event.preventDefault(); if (!validSeeds || reviewOnly) return; void act("confirm_rqs", {
-    selected_ids: selected, config: { methods: splitList(methods), datasets: splitList(datasets), metrics, seeds: seedValues, budget_seconds: budget },
+    selected_ids: selected, config: { methods: splitList(methods), datasets: splitList(datasets), metrics, seeds: seedValues, budget_seconds: budget,
+      rq_questions: rqQuestions, rq_designs: rqDesigns },
     layout: { language }
   }); }}><fieldset disabled={disabled} className="rf-fields"><legend>{reviewOnly ? "RQ 频次与设计依据" : "确认 RQ 频次表与实验安排"}</legend>
-    <p className="rf-muted">{reviewOnly ? "下表保留生成时的频次与建议。实际实验范围见已确认的实验计划。" : "总体效果、机制诊断、消融至少各选一项。频次按可判定的论文统计。"}</p>
+    <p className="rf-muted">{reviewOnly ? "下表保留生成时的频次与建议。实际实验范围见已确认的实验计划。" : "选择 1–3 条有证据且可回答的 RQ；类型由实际对照决定，不要求三类齐全。"}</p>
     {matrix.data_readiness && <div className="rf-source">
       <strong>数据准备状态</strong>
       <p>{matrix.data_readiness.impact}</p>
@@ -64,10 +88,38 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act 
         {dataset.dataset_id} · {dataset.path} · {dataset.status} · 数据契约：{dataset.contract_status ?? "未声明"} · 字段/切分核对：{dataset.validation_status}
       </li>)}</ul>
     </div>}
+    {artifact.rq_lab && <details className="rf-source" open>
+      <summary>M4a 研究问题候选与筛选 · {artifact.rq_lab.candidate_pool?.length ?? 0} 个候选</summary>
+      {artifact.rq_lab.shortfall_reason && <p className="rf-notice">{artifact.rq_lab.shortfall_reason}</p>}
+      <ul>{(artifact.rq_lab.rq_brief ?? []).map((row, index) => <li key={String(row.candidate_id ?? index)}>
+        <b>{String(row.question ?? "")}</b><small>类型 {String(row.candidate_type ?? "")} · H1 {String((row.h1_link as { coverage?: string } | undefined)?.coverage ?? "")}</small>
+      </li>)}</ul>
+      <details><summary>查看筛选理由</summary><ul>{(artifact.rq_lab.screening_report ?? []).map((row, index) => <li key={String(row.candidate_id ?? index)}>
+        {String(row.candidate_id ?? "")} · {String(row.status ?? "")} · {String(row.weighted_score ?? "")}
+        <small>{Array.isArray(row.reasons) ? row.reasons.join("；") : ""}</small>
+      </li>)}</ul></details>
+    </details>}
+    {!!matrix.revision_conflicts?.length && <div className="rf-notice" role="alert">
+      <strong>RQ 修订改变了研究目标，需人工确认</strong>
+      <ul>{matrix.revision_conflicts.map((row, index) => <li key={`${row.rq_id}-${index}`}>
+        <p>原问题：{row.original_question}</p><p>建议问题：{row.proposed_question}</p><small>{row.reason}</small>
+      </li>)}</ul>
+    </div>}
+    {questionOverrideAudit && <div className="rf-source">
+      <strong>H4 问题改写审阅</strong>
+      <ul>{Object.entries(questionOverrideAudit).map(([rid, audit]) => <li key={rid}>
+        {rid} · {audit.revision_level} · {audit.ok ? "可沿用设计" : "需要补充设计"}
+        <small>{audit.issues.join("；") || audit.summary}</small>
+      </li>)}</ul>
+    </div>}
+    {setReview && !setReview.coherent && <div className={setReview.affects_main_claim === false ? "rf-notice" : "rf-notice"} role="alert">
+      <strong>{setReview.affects_main_claim === false ? "结论范围需要收窄" : "最终 RQ 集合需要调整"}</strong>
+      <p>{setReview.missing_comparison || setReview.summary}</p>
+    </div>}
     <div className="rf-table-scroll" tabIndex={0} aria-label="RQ 论文频次表"><table><thead><tr><th>{reviewOnly ? "研究问题" : "选择 / 研究问题"}</th><th>类型</th><th>篇数 / 分母</th><th>频次</th><th>论文与证据</th><th>实验设计</th></tr></thead><tbody>
       {matrix.dimensions.map((row) => <tr key={row.id} className={!reviewOnly && selected.includes(row.id) ? "is-selected" : ""}>
         <td>{reviewOnly ? <b>{row.question}</b> : <label className="rf-check"><input type="checkbox" checked={selected.includes(row.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} />{row.question}</label>}<small>{row.reason}</small></td>
-        <td>{kindLabels[row.kind]}</td><td>{row.count} / {row.denominator}</td><td>{Number.isFinite(row.frequency) ? `${(row.frequency * 100).toFixed(1)}%` : "未知"}</td>
+        <td>{kindLabels[row.kind]}</td><td>{row.candidate_evidence_count ?? row.count} / {row.denominator}{row.unassessed_count ? ` · 未判定 ${row.unassessed_count}` : ""}</td><td>{row.frequency_scope === "candidate_evidence_only" ? `支持论文 ${row.candidate_evidence_count ?? row.count} 篇${row.unassessed_count ? `，另有 ${row.unassessed_count} 篇未判定` : ""}` : `${(row.domain_frequency ?? row.frequency) * 100}%`}</td>
         <td><details><summary>{row.paper_ids.length} 篇论文</summary>{row.paper_ids.join(" · ")}<small>{row.evidence_refs.join(" · ")}</small></details></td>
         <td>{row.design && <details><summary>查看对照与测量</summary>
           <small>方法：{row.design.methods.join("、")}</small><small>数据集：{row.design.datasets.join("、")}</small>
@@ -81,10 +133,22 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act 
             {row.design.answerability.result_table?.row_key && <small>行唯一键：{row.design.answerability.result_table.row_key.join("、")}</small>}
           </>}
         </details>}
+          {!reviewOnly && selected.includes(row.id) && <button type="button" className="rf-secondary" onClick={() => setEditingRq(editingRq === row.id ? "" : row.id)}>
+            {editingRq === row.id ? "收起修订" : "修改问题 / 补充设计"}
+          </button>}
           {row.design_status === "needs_design" && <ul>{row.design_gaps?.map((gap, index) => <li key={`${gap.code}-${index}`}>{gap.detail}</li>)}</ul>}
         </td>
       </tr>)}
     </tbody></table></div>
+    {!reviewOnly && editingRq && <section className="rf-source" aria-label="修订选中的研究问题">
+      <strong>修订 {editingRq}</strong>
+      <label>问题范围<textarea value={questionDrafts[editingRq] ?? ""} onChange={(event) => setQuestionDrafts((current) => ({ ...current, [editingRq]: event.target.value }))} /></label>
+      <label>方法（逗号分隔）<input value={designDrafts[editingRq]?.methods ?? ""} onChange={(event) => setDesignDrafts((current) => ({ ...current, [editingRq]: { ...current[editingRq], methods: event.target.value } }))} /></label>
+      <label>数据集（逗号分隔）<input value={designDrafts[editingRq]?.datasets ?? ""} onChange={(event) => setDesignDrafts((current) => ({ ...current, [editingRq]: { ...current[editingRq], datasets: event.target.value } }))} /></label>
+      <label>条件（逗号分隔）<input value={designDrafts[editingRq]?.conditions ?? ""} onChange={(event) => setDesignDrafts((current) => ({ ...current, [editingRq]: { ...current[editingRq], conditions: event.target.value } }))} /></label>
+      <label>对照与观测说明<textarea value={designDrafts[editingRq]?.rationale ?? ""} onChange={(event) => setDesignDrafts((current) => ({ ...current, [editingRq]: { ...current[editingRq], rationale: event.target.value } }))} /></label>
+      <p className="rf-muted">保存草稿后点击下方确认；系统会重新核对问题、设计、数据契约与整组 RQ。</p>
+    </section>}
     {!reviewOnly && <>
     <details className="rf-confirmation rf-inline-settings" onInvalid={(event) => { event.currentTarget.open = true; }}>
       <summary>调整实验参数与论文语言 <small>{config.seeds.length ? `${seedValues.length} 个种子 · ${budget} 秒` : ""} · {language === "zh" ? "中文" : "English"}</small></summary>
@@ -100,10 +164,9 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act 
       <label>正式实验预算（秒）<input type="number" required min={10} max={3600} value={budget} onChange={(event) => setBudget(Number(event.target.value))} /></label>
       <label>论文语言<select value={language} onChange={(event) => setLanguage(event.target.value)}><option value="zh">中文</option><option value="en">English</option></select></label></div>
     </div></details>
-    {!kindsReady && <p className="rf-notice">请至少选择总体效果、机制诊断、消融各一项。</p>}
     {incompleteDesign && <p className="rf-notice">所选 RQ 有待补齐的实验设计。可改选有可执行设计的 RQ，或返回方法验证补齐 Harness。</p>}
     {staleSelection && <div className="rf-notice">草稿包含当前版本已移除的 RQ，其他编辑已保留。<button type="button" onClick={() => setSelected((current) => current.filter((id) => matrix.dimensions.some((row) => row.id === id)))}>移除已失效的选择</button></div>}
-    <button className="rf-primary" type="submit" disabled={staleSelection || incompleteDesign || !kindsReady || !validSeeds || !splitList(methods).length || !splitList(datasets).length}>确认 RQ 与安排，生成全篇占位稿</button>
+    <button className="rf-primary" type="submit" disabled={staleSelection || incompleteDesign || !selected.length || !validSeeds || !splitList(methods).length || !splitList(datasets).length}>确认 RQ 与安排，生成全篇占位稿</button>
     </>}
   </fieldset></form>;
 }

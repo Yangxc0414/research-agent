@@ -13,6 +13,8 @@ interface ProblemExcerpt {
 interface StageTechnique {
   id: string; name: string; input: string; output: string; mechanism: string; evidence_refs: string[]; source_domain?: string;
   prerequisites?: string; change_point?: string; required_data?: string; minimum_validation?: string;
+  source_claim?: string; transfer_hypothesis?: string; required_assumptions?: string[];
+  minimum_transfer_test?: string; transfer_failure_conditions?: string[];
 }
 export interface SolutionStageCard {
   label: string; purpose: string; inputs: string[]; outputs: string[]; constraints: string[];
@@ -84,6 +86,8 @@ export interface DataReadiness {
 export interface RQDimension {
   id: string; question: string; kind: "overall" | "diagnostic" | "ablation";
   count: number; denominator: number; frequency: number;
+  unassessed_paper_ids?: string[]; unassessed_count?: number; candidate_evidence_count?: number;
+  frequency_scope?: string; domain_frequency?: number | null;
   paper_ids: string[]; evidence_refs: string[]; reason: string; selected: boolean;
   design?: {
     methods: string[]; datasets: string[]; metrics: PlanConfiguration["metrics"];
@@ -189,6 +193,13 @@ export interface StageArtifacts {
   problem: { frame: Omit<ResearchFrame, "problem_space"> & { problem_evidence?: ProblemExcerpt[];
       problem_space?: Omit<ProblemPool, "problems"> & { problems?: Array<ProblemCandidate & { stage_card?: SolutionStageCard }> };
       problem_map?: ProblemMap; problem_map_sha256?: string;
+      paper_reading_plan?: Array<{ paper_id: string; title: string; reading_tier: string; text_characters: number; omitted_sections: number[] }>;
+      paper_reading_notes?: Array<{ paper_id: string; status: string; reading_tier: string; research_question?: string;
+        reading_questions?: Record<string, { answer: string; evidence_refs: string[] }>;
+        evaluation?: { main_findings?: string[]; reported_limitations?: string[] };
+        problem_candidates?: Array<{ statement: string; evidence_refs: string[]; role: string; author_reported: boolean }>;
+        unread_sections?: Array<number | string>; error?: string }>;
+      evidence_candidates?: Array<{ paper_id: string; span_id: string; role: string; author_reported: boolean; model_inferred: boolean }>;
       m1_validation?: { ok?: boolean; summary?: string;
         issues?: Array<{ path: string; reason: string; severity?: string }>;
         warnings?: Array<{ path: string; message: string }> };
@@ -213,8 +224,20 @@ export interface StageArtifacts {
     stage_card?: SolutionStageCard;
     baseline_repository_clues?: RepositoryReference[]; baseline_local_path?: string;
     retrieval_trace?: { reused: Array<{ run_id: string; sha256: string }>; supplement: FlowSource | null; query: string; gap: string } };
-  method: { execution_plan?: ExecutionPlan; receipt?: Record<string, unknown> };
-  experiment: { matrix: { dimensions: RQDimension[]; data_readiness?: DataReadiness; [key: string]: unknown }; plan_config: PlanConfiguration };
+  method: { execution_plan?: ExecutionPlan; receipt?: Record<string, unknown>;
+    contrast_contract?: { actual_differences?: string[]; held_constant?: string[]; decision_time_inputs?: string[];
+      evaluation_only_inputs?: string[]; supported_claims?: string[]; unsupported_claims?: string[];
+      mock_limitations?: string[]; file_refs?: Array<{ path: string; reason: string }>; status?: string; error?: string;
+      implementation_evidence?: { path: string; file_sha256: string; excerpt_sha256: string; excerpt_truncated?: boolean; excerpt: string;
+        excerpts?: Array<{ path: string; start_line: number; end_line: number; reason: string; sha256: string }>;
+        coverage?: { entry_files: string[]; imported_files: string[]; reviewed_files: string[]; unreviewed_files: string[] } } };
+    scientific_readiness?: string };
+  experiment: { matrix: { dimensions: RQDimension[]; data_readiness?: DataReadiness;
+      revision_conflicts?: Array<{ rq_id: string; original_question: string; proposed_question: string; reason: string }>;
+      question_revision_audit?: Array<{ rq_id: string; original_question: string; revised_question: string; revision_level: string }>;
+      [key: string]: unknown }; plan_config: PlanConfiguration;
+    rq_lab?: { candidate_pool?: Array<Record<string, unknown>>; screening_report?: Array<Record<string, unknown>>;
+      rq_brief?: Array<Record<string, unknown>>; h1_coverage?: Record<string, number>; shortfall_reason?: string } };
   paper: WorkingPaper;
   results: { execution_plan?: ExecutionPlan; receipt?: Record<string, unknown>; paper?: WorkingPaper };
 }
@@ -245,7 +268,9 @@ export interface ResearchSession {
   session_id: string; domain: string; revision: number; status: string;
   current_stage: StageId; updated_at: string; stages: FlowStage[];
   config: { source: FlowSource; technology_source: FlowSource; allow_network: boolean; max_sources: number; technology_max_sources?: number;
-    repository_url?: string; repository_path?: string; execution?: ExecutionConfiguration };
+    repository_url?: string; repository_path?: string; execution?: ExecutionConfiguration;
+    rq_question_override_audit?: Record<string, { revision_level: string; ok: boolean; issues: string[]; summary: string }>;
+    rq_set_review?: { coherent: boolean; affects_main_claim?: boolean; allowed_scope?: string; missing_comparison: string; summary: string; reviewed_rq_ids?: string[] } };
   decisions: Record<string, unknown>; artifacts: FlowArtifact[]; warnings: string[];
   pending_host_model?: unknown; pending_turn?: unknown; next_action?: unknown; interrupted?: boolean;
   paper_asset_jobs?: PaperAssetJobs;

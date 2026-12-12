@@ -11,6 +11,8 @@ from research_agent.research_flow_writing import (
     SECTIONS,
     DEFAULT_OUTPUT_COLUMNS,
     _answerability_tables,
+    _capabilities,
+    _claim_scope_binding,
     _check_prose,
     _normalize_number,
     _trim_to_budget,
@@ -111,6 +113,18 @@ class FakeRQModel:
         if self.payloads[-1]["task"] == "audit_rq_matrix":
             return json.dumps(self.audit if self.audit is not None else {
                 "duplicate_question_ids": [], "unsupported_dimension_ids": [], "design_issues": []})
+        if self.payloads[-1]["task"] == "audit_rq_designs_for_brief":
+            return json.dumps({"design_issues": [], "summary": "fixed RQ designs passed"})
+        if self.payloads[-1]["task"] == "rq_designs_for_brief":
+            designs = []
+            by_kind = {"overall": DESIGNS[0], "diagnostic": DESIGNS[1], "ablation": DESIGNS[2]}
+            for index, row in enumerate(self.payloads[-1]["rq_brief"]):
+                kind = row.get("kind") or ("overall", "diagnostic", "ablation")[index % 3]
+                design = copy.deepcopy(by_kind.get(kind, DESIGNS[0]))
+                design["rq_id"] = row["candidate_id"]
+                design["kind"] = kind
+                designs.append(design)
+            return json.dumps({"designs": designs})
         dimensions = [
             {"id": "RQ1", "question": "How does the complete method compare with the baseline?", "kind": "overall",
              "reason": "A matched overall comparison in the full-text evaluation.",
@@ -246,6 +260,107 @@ class ResearchFlowRQTest(unittest.TestCase):
         self.assertEqual(model.audits, 2)
         self.assertEqual(result["semantic_audit"]["checks"]["duplicate_question_ids"], [])
 
+    def test_research_target_revision_is_not_silently_applied(self):
+        class TargetChangeModel(FakeRQModel):
+            def __init__(self):
+                super().__init__()
+                self.audits = 0
+
+            def complete(self, messages, json_mode=True):
+                payload = json.loads(messages[-1]["content"])
+                if payload.get("task") == "audit_rq_matrix":
+                    self.audits += 1
+                    if self.audits == 1:
+                        return json.dumps({"duplicate_question_ids": [], "unsupported_dimension_ids": [],
+                                           "design_issues": [{"rq_id": "RQ1", "detail": "Needs a narrower target."}]})
+                    return json.dumps({"duplicate_question_ids": [], "unsupported_dimension_ids": [], "design_issues": []})
+                if payload.get("task") == "repair_rq_questions":
+                    return json.dumps({"questions": [{"id": "RQ1", "question": "What is the overall error rate?",
+                                                       "revision_level": "research_target"}]})
+                return super().complete(messages, json_mode=json_mode)
+
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=TargetChangeModel())
+        self.assertEqual(len(result["revision_conflicts"]), 1)
+        self.assertEqual(result["revision_conflicts"][0]["rq_id"], "RQ1")
+        self.assertNotEqual(result["dimensions"][0]["question"], "What is the overall error rate?")
+
+    def test_empty_brief_stays_needs_rq_without_old_fallback(self):
+        model = FakeRQModel()
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=model, rq_brief=[])
+        self.assertEqual(result["status"], "needs_rq")
+        self.assertEqual(result["dimensions"], [])
+        self.assertEqual(model.payloads, [])
+
+    def test_single_rq_brief_is_allowed_and_kind_is_not_forced(self):
+        prior = [{"candidate_id": "RQ1", "question": "Does the complete method beat the baseline?",
+                  "candidate_type": "mechanism", "kind": "overall",
+                  "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1"}]}]
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel(), rq_brief=prior)
+        self.assertEqual(len(result["dimensions"]), 1)
+        self.assertEqual(result["dimensions"][0]["kind"], "overall")
+
+    def test_prior_rq_question_is_read_only_in_m4b(self):
+        prior = [
+            {"candidate_id": "RQ1", "question": "Does failure history add information beyond score margin?", "kind": "overall",
+             "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1"}]},
+            {"candidate_id": "RQ2", "question": "Which failure types benefit from recovery?", "kind": "diagnostic",
+             "evidence_for": [{"paper_id": "doi:10.1234/diagnostic", "evidence_ref": "SP2"}]},
+            {"candidate_id": "RQ3", "question": "Does query rewriting add value beyond candidate depth?", "kind": "ablation",
+             "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1-copy"}]},
+        ]
+        model = FakeRQModel(lambda reply: reply["dimensions"][0].update(question="What is the overall error rate?"))
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=model, rq_brief=prior)
+        self.assertEqual(result["dimensions"][0]["question"], "Does failure history add information beyond score margin?")
+
+    def test_unsupported_brief_design_selection_becomes_gap(self):
+        class InvalidDesignModel(FakeRQModel):
+            def complete(self, messages, json_mode=True):
+                reply = super().complete(messages, json_mode=json_mode)
+                payload = json.loads(messages[-1]["content"])
+                if payload.get("task") == "rq_designs_for_brief":
+                    body = json.loads(reply)
+                    body["designs"][0]["conditions"].append("invented_condition")
+                    return json.dumps(body)
+                return reply
+
+        prior = [
+            {"candidate_id": "RQ1", "question": "Q1?", "kind": "overall", "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1"}]},
+            {"candidate_id": "RQ2", "question": "Q2?", "kind": "diagnostic", "evidence_for": [{"paper_id": "doi:10.1234/diagnostic", "evidence_ref": "SP2"}]},
+            {"candidate_id": "RQ3", "question": "Q3?", "kind": "ablation", "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1-copy"}]},
+        ]
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=InvalidDesignModel(), rq_brief=prior)
+        self.assertTrue(any(gap["code"] == "unsupported_design_selection" for gap in result["design_gaps"]))
+
+    def test_metric_unit_is_corrected_from_unique_harness_id(self):
+        class WrongUnitModel(FakeRQModel):
+            def complete(self, messages, json_mode=True):
+                reply = super().complete(messages, json_mode=json_mode)
+                payload = json.loads(messages[-1]["content"])
+                if payload.get("task") == "rq_designs_for_brief":
+                    body = json.loads(reply)
+                    body["designs"][0]["metrics"][0]["unit"] = "wrong-unit"
+                    return json.dumps(body)
+                return reply
+        prior = [{"candidate_id": "RQ1", "question": "Q1?", "kind": "overall",
+                  "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1"}]}]
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=WrongUnitModel(), rq_brief=prior)
+        design = result["dimensions"][0]["design"]
+        self.assertEqual(design["metrics"][0]["unit"], HARNESS["metrics"][0]["unit"])
+        self.assertTrue(design["metric_unit_corrections"])
+        self.assertFalse(any(gap["code"] == "unsupported_design_selection" for gap in result["design_gaps"]))
+
+    def test_data_contract_summary_marks_validation_deferred(self):
+        harness = dict(HARNESS, data_contracts={"user-corpus": {"required_fields": ["x"], "unique_field": "id"}},
+                       data_readiness={"datasets": [{"dataset_id": "user-corpus", "status": "present_unvalidated",
+                                                     "contract_status": "declared", "validation_status": "not_checked"}]})
+        prior = [{"candidate_id": "RQ1", "question": "Q1?", "kind": "overall",
+                  "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1"}]}]
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, harness, model=FakeRQModel(), rq_brief=prior)
+        summary = result["data_contract_summary"]
+        self.assertEqual(summary["validation_deferred_to"], "M6")
+        self.assertFalse(summary["pending_validation_is_design_gap"])
+        self.assertEqual(summary["datasets"][0]["contract_status"], "declared")
+
     def test_duplicate_proposed_questions_are_repaired_before_audit(self):
         model = FakeRQModel(lambda reply: reply["dimensions"][1].update(question=reply["dimensions"][0]["question"]))
         result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=model)
@@ -262,7 +377,13 @@ class ResearchFlowRQTest(unittest.TestCase):
                     return json.dumps(reply)
                 return super().complete(messages, json_mode=json_mode)
         result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=RepairStructure())
-        self.assertEqual({row["kind"] for row in result["dimensions"]}, {"overall", "diagnostic", "ablation"})
+        self.assertEqual({row["kind"] for row in result["dimensions"]}, {"overall", "diagnostic"})
+
+    def test_analysis_capabilities_are_forwarded_to_m4(self):
+        harness = dict(HARNESS, analysis_capabilities={"methods": {"archive": {"features": ["utility"],
+            "outcomes": ["score"], "covariates": [], "supports_unclassifiable": True, "requires_fit": True}},
+            "metrics": {"utility": {"role": "effect"}}})
+        self.assertEqual(_capabilities(harness)["analysis_capabilities"], harness["analysis_capabilities"])
 
     def test_canonical_paper_votes_and_unknown_are_not_slice_counts(self):
         model = FakeRQModel()
@@ -282,13 +403,20 @@ class ResearchFlowRQTest(unittest.TestCase):
         self.assertTrue(any("fixture_mode" in warning for warning in result["warnings"]))
         self.assertEqual(result["matrix_sha256"], canonical_sha256({k: v for k, v in result.items() if k != "matrix_sha256"}))
 
+    def test_declared_output_columns_keep_base_dimensions(self):
+        harness = dict(HARNESS, output_columns=["group_name"])
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, harness, model=FakeRQModel())
+        self.assertIn("method", result["harness_capabilities"]["output_columns"])
+        self.assertIn("condition", result["harness_capabilities"]["output_columns"])
+        self.assertIn("group_name", result["harness_capabilities"]["output_columns"])
+
     def test_model_receives_kind_specific_design_contract_and_audit_context(self):
         model = FakeRQModel()
         rq = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=model)
         self.assertEqual(len(model.payloads), 2)
         self.assertEqual(rq["harness_capabilities"], dict({key: HARNESS[key] for key in ("methods", "datasets", "metrics", "conditions")},
                                                         output_columns=DEFAULT_OUTPUT_COLUMNS,
-                                                        method_dependent_metrics=[], method_invariant_metrics=[]))
+                                                        method_dependent_metrics=[], method_invariant_metrics=[], analysis_capabilities={}))
         self.assertEqual(rq["design_status"], "ready")
         self.assertEqual([d["design"] for d in rq["dimensions"]], DESIGNS)
         self.assertEqual(model.payloads[1]["solution"], SOLUTION)
@@ -380,13 +508,16 @@ class ResearchFlowRQTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel(edit))
 
-    def test_insufficient_or_duplicate_questions_rejected(self):
-        edits = [lambda r: r["dimensions"].pop(),
-                 lambda r: r["dimensions"][2].update(kind="diagnostic"),
-                 lambda r: r["dimensions"][0].update(supports=[])]
-        for edit in edits:
-            with self.subTest(edit=edit), self.assertRaises(ValueError):
-                generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel(edit))
+    def test_two_rqs_and_duplicate_kinds_allowed_but_empty_supports_rejected(self):
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS,
+                                    model=FakeRQModel(lambda reply: reply["dimensions"].pop()))
+        self.assertEqual(len(result["dimensions"]), 2)
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS,
+                                    model=FakeRQModel(lambda reply: reply["dimensions"][2].update(kind="diagnostic")))
+        self.assertEqual(len(result["dimensions"]), 3)
+        with self.assertRaises(ValueError):
+            generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS,
+                               model=FakeRQModel(lambda reply: reply["dimensions"][0].update(supports=[])))
 
     def test_model_semantic_rq_audit_rejects_synonyms_or_unsupported_purposes(self):
         class SemanticFailure(FakeRQModel):
@@ -580,6 +711,31 @@ class ResearchFlowPlanTest(unittest.TestCase):
         plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
         self.assertEqual(plan["status"], "needs_design")
 
+    def test_selected_metrics_missing_from_answerability_are_added_as_background(self):
+        class EditModel(FakeRQModel):
+            def complete(self, messages, json_mode=True):
+                reply = super().complete(messages, json_mode=json_mode)
+                payload = json.loads(messages[-1]["content"])
+                if payload.get("task") == "rq_designs_for_brief":
+                    body = json.loads(reply)
+                    body["designs"][0]["answerability"]["result_table"] = {"columns": [
+                        {"key": "method", "label": "Method", "role": "dimension"},
+                        {"key": "mean_utility", "label": "Mean utility", "role": "metric", "purpose": "effect",
+                         "binding": {"metric": "utility", "unit": "points", "aggregation": "mean"}},
+                    ], "row_key": ["method"]}
+                    return json.dumps(body)
+                return reply
+        prior = [{"candidate_id": "RQ1", "question": "Q1?", "kind": "overall",
+                  "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1"}]}]
+        rq = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=EditModel(), rq_brief=prior)
+        design = rq["dimensions"][0]["design"]
+        columns = design["answerability"]["result_table"]["columns"]
+        self.assertTrue(any(column.get("binding", {}).get("metric") == "cost" and column.get("purpose") == "background"
+                            for column in columns))
+        self.assertIn(("cost", "seconds"), design["answerability_metric_completions"])
+        plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
+        self.assertIn(("cost", "seconds"), plan["rq_designs"][0]["answerability_metric_completions"])
+
     def test_result_table_schema_defines_required_columns(self):
         def edit(reply):
             answerability = reply["dimensions"][0]["design"]["answerability"]
@@ -740,10 +896,81 @@ class ResearchFlowPlanTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "120 cells"):
             build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
 
-    def test_all_three_kinds_and_only_known_ids_required(self):
-        for selected in (["RQ1", "RQ2"], ["RQ1", "RQ2", "unknown"], ["RQ1", "RQ2", "RQ3", "RQ1"], []):
+    def test_one_to_three_rqs_allowed_but_unknown_duplicate_or_empty_rejected(self):
+        self.assertEqual(build_experiment_plan(self.matrix, ["RQ1", "RQ2"], CONFIG)["status"], "ready")
+        for selected in (["RQ1", "RQ2", "unknown"], ["RQ1", "RQ2", "RQ3", "RQ1"], []):
             with self.subTest(selected=selected), self.assertRaises(ValueError):
                 build_experiment_plan(self.matrix, selected, CONFIG)
+
+    def test_question_override_target_change_requires_review(self):
+        matrix = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel())
+        config = dict(CONFIG, rq_questions={"RQ1": "Does the method improve long-term memory retention after one year?"})
+        plan = build_experiment_plan(matrix, ["RQ1"], config)
+        self.assertEqual(plan["status"], "needs_design")
+        self.assertTrue(any(gap["code"] == "question_override_requires_review" for gap in plan["design_gaps"]))
+
+    def test_valid_semantic_audit_allows_operationalization(self):
+        matrix = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel())
+        original = matrix["dimensions"][0]["question"]
+        revised = "Does the method improve long-term memory retention after one year?"
+        design = matrix["dimensions"][0]["design"]
+        binding_design = {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
+                          "rationale", "decision_criteria", "answerability")}
+        binding = canonical_sha256({"original_question": original, "revised_question": revised,
+                                    "design": binding_design, "harness_sha256": matrix["input_sha256"]["harness"]})
+        config = dict(CONFIG, rq_questions={"RQ1": revised}, question_override_audit={"RQ1": {
+            "revision_level": "operationalization", "ok": True, "binding_sha256": binding,
+            "issues": [], "summary": "The revised design includes longitudinal observation."}})
+        plan = build_experiment_plan(matrix, ["RQ1"], config)
+        self.assertEqual(plan["status"], "ready")
+        self.assertEqual(plan["question_override_audit"][0]["audit_source"], "semantic_review")
+
+    def test_brief_frequency_marks_unassessed_papers(self):
+        prior = [{"candidate_id": "RQ1", "question": "Does the complete method beat the baseline?",
+                  "kind": "overall", "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1"}]}]
+        result = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel(), rq_brief=prior)
+        dimension = result["dimensions"][0]
+        self.assertEqual(dimension["candidate_evidence_count"], 1)
+        self.assertEqual(dimension["unassessed_count"], 2)
+        self.assertIsNone(dimension["domain_frequency"])
+
+    def test_claim_scope_is_bound_into_experiment_plan(self):
+        base = build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], CONFIG)
+        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"])
+        scope = {"coherent": True, "affects_main_claim": False, "allowed_scope": "main_claim",
+                 "missing_comparison": "", "summary": "Matched controls support the main claim.",
+                 "reviewed_rq_ids": self.matrix["default_selected_ids"],
+                 "reviewed_questions_sha256": question_hash, "reviewed_design_sha256": design_hash}
+        scope["sha256"] = canonical_sha256(scope)
+        plan = build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], dict(CONFIG, claim_scope=scope))
+        self.assertEqual(plan["status"], "ready")
+        self.assertEqual(plan["claim_scope"], scope)
+        self.assertNotEqual(plan["plan_sha256"], build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], CONFIG)["plan_sha256"])
+
+    def test_claim_scope_can_block_main_claim(self):
+        base = build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], CONFIG)
+        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"])
+        scope = {"coherent": False, "affects_main_claim": True, "allowed_scope": "none",
+                 "missing_comparison": "The matched control is missing.", "summary": "The main claim is unsupported.",
+                 "reviewed_rq_ids": self.matrix["default_selected_ids"],
+                 "reviewed_questions_sha256": question_hash, "reviewed_design_sha256": design_hash}
+        scope["sha256"] = canonical_sha256(scope)
+        plan = build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], dict(CONFIG, claim_scope=scope))
+        self.assertEqual(plan["status"], "needs_design")
+        self.assertTrue(any(gap["code"] == "claim_scope_blocks_main_claim" for gap in plan["design_gaps"]))
+
+    def test_claim_scope_rejects_stale_question_or_design_fingerprint(self):
+        base = build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], CONFIG)
+        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"])
+        for field in ("reviewed_questions_sha256", "reviewed_design_sha256"):
+            scope = {"coherent": True, "affects_main_claim": False, "allowed_scope": "main_claim",
+                     "missing_comparison": "", "summary": "Matched controls support the main claim.",
+                     "reviewed_rq_ids": self.matrix["default_selected_ids"],
+                     "reviewed_questions_sha256": question_hash, "reviewed_design_sha256": design_hash}
+            scope[field] = "f" * 64
+            scope["sha256"] = canonical_sha256(scope)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "fingerprint"):
+                build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], dict(CONFIG, claim_scope=scope))
 
     def test_config_missing_not_inferred(self):
         for field in CONFIG:
@@ -771,6 +998,46 @@ class ResearchFlowPlanTest(unittest.TestCase):
 
 
 class ResearchFlowPaperTest(unittest.TestCase):
+    def test_styled_markdown_preserves_pending_slots_in_grouped_rows(self):
+        from research_agent.paper_tables import render_table_markdown
+
+        table = {"caption": "Comparison", "headers": ["Method", "Accuracy"],
+                 "rows": [{"group": "Overall", "values": ["Baseline", "xxx"], "cell_ids": ["a"]},
+                          {"group": "Overall", "values": ["Proposed", "xxx"], "cell_ids": ["b"]}]}
+        slots = [{"cell_id": cell, "token": "{{RESULT:" + cell + "}}"} for cell in ("a", "b")]
+        markdown = render_table_markdown(table, slots)
+        self.assertEqual(markdown.count("**Overall**"), 1)
+        for slot in slots:
+            self.assertEqual(markdown.count(slot["token"]), 1)
+
+    def test_claim_scope_reaches_outline_sections_and_audit(self):
+        rq, plan, _ = artifacts()
+        model = FakePaperModel()
+        scope = {"allowed_scope": "narrowed", "affects_main_claim": False,
+                 "missing_comparison": "No matched history-only control exists.",
+                 "summary": "Only complete-strategy differences can be claimed."}
+        paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=model,
+                                             claim_scope=scope)
+        relevant = [payload for payload in model.payloads if payload["task"] in
+                    ("paper_outline", "paper_section", "audit_preexperiment", "audit_preexperiment_missing")]
+        self.assertTrue(relevant)
+        self.assertTrue(all(payload.get("claim_scope") == scope for payload in relevant))
+
+    def test_paper_inherits_claim_scope_from_plan(self):
+        rq = matrix()
+        base = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
+        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"])
+        scope = {"coherent": True, "affects_main_claim": False, "allowed_scope": "main_claim",
+                 "missing_comparison": "", "summary": "Matched controls support the main claim.",
+                 "reviewed_rq_ids": rq["default_selected_ids"],
+                 "reviewed_questions_sha256": question_hash, "reviewed_design_sha256": design_hash}
+        scope["sha256"] = canonical_sha256(scope)
+        plan = build_experiment_plan(rq, rq["default_selected_ids"], dict(CONFIG, claim_scope=scope))
+        paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=FakePaperModel())
+        self.assertEqual(paper["claim_scope"], scope)
+
     def test_full_paper_sections_budget_tables_and_escaped_svg(self):
         model = FakePaperModel()
         rq, plan, paper = artifacts(model)
@@ -847,11 +1114,11 @@ class ResearchFlowPaperTest(unittest.TestCase):
         plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
         facts = {"code_sha256": HARNESS["code_sha256"], "entry_paths": []}
         first = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                             layout={"language": "en", "target_pages": 6}, model=FakePaperModel(),
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=FakePaperModel(),
                                              method_facts=facts)
         model = FakePaperModel()
         second = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                              layout={"language": "en", "target_pages": 6}, model=model,
+                                              layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=model,
                                               method_facts=facts, previous_paper=first,
                                               rewrite_sections=["introduction"])
         drafted = [payload["section_id"] for payload in model.payloads if payload.get("task") == "paper_section"]
@@ -956,6 +1223,11 @@ class ResearchFlowPaperTest(unittest.TestCase):
         _check_prose("The threshold is 0.05.", "method", paper["references"], plan, rq["contexts"], "text",
                      [{"path": "gate.py", "text": "threshold = 0.05"}])
 
+    def test_metric_cutoff_names_are_not_prose_result_numbers(self):
+        rq, plan, paper = artifacts()
+        _check_prose("We evaluate Evidence Recall@10 on the final context.", "introduction",
+                     paper["references"], plan, rq["contexts"], "text")
+
     def test_numeric_error_includes_sentence_and_source_hint(self):
         rq, plan, paper = artifacts()
         contexts = copy.deepcopy(rq["contexts"])
@@ -984,6 +1256,23 @@ class ResearchFlowPaperTest(unittest.TestCase):
             artifacts(bad_citation, check_numbers=None)
         with self.assertRaisesRegex(ValueError, "check_prose_numbers must be boolean"):
             artifacts(layout={"language": "en", "target_pages": 6, "check_prose_numbers": "false"}, check_numbers=None)
+
+    def test_registered_guardrail_criteria_allow_hypothetical_rate(self):
+        rq = matrix()
+        plan = build_experiment_plan(rq, rq["default_selected_ids"], dict(
+            CONFIG, rq_designs=[dict(copy.deepcopy(DESIGNS[0]), rq_id="RQ1",
+                                     decision_criteria=["Support requires marginal_fpr <= 0.05."])]))
+        sentence = ("A marginal FPR at or below the 0.05 guardrail in the registered decision criteria would pass "
+                    "this rule while the affected stratum experiences a far higher block rate, and the evidence "
+                    "score—built from the same features that define the failing regime—gives no warning.")
+        _check_prose(sentence, "introduction", [], plan, {}, "text")
+        for observed in ("The measured marginal FPR would pass the 0.05 guardrail.",
+                         "The accuracy was 0.05 and would pass the guardrail."):
+            with self.subTest(observed=observed):
+                with self.assertRaisesRegex(ValueError, "unregistered prose number"):
+                    _check_prose(observed, "introduction", [], plan, {}, "text")
+        with self.assertRaisesRegex(ValueError, "unregistered prose number"):
+            _check_prose(sentence.replace("0.05", "0.06"), "method", [], plan, {}, "text")
 
     def test_background_numbers_outside_method_are_left_to_semantic_review(self):
         def edit(payload, reply):
@@ -1065,23 +1354,6 @@ class ResearchFlowPaperTest(unittest.TestCase):
             generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
                                          layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=FakePaperModel(edit))
 
-    def test_registered_guardrail_criteria_allow_hypothetical_rate(self):
-        rq = matrix()
-        plan = build_experiment_plan(rq, rq["default_selected_ids"], dict(
-            CONFIG, rq_designs=[dict(copy.deepcopy(DESIGNS[0]), rq_id="RQ1",
-                                     decision_criteria=["Support requires marginal_fpr <= 0.05."])]))
-        sentence = ("A marginal FPR at or below the 0.05 guardrail in the registered decision criteria would pass "
-                    "this rule while the affected stratum experiences a far higher block rate, and the evidence "
-                    "score—built from the same features that define the failing regime—gives no warning.")
-        _check_prose(sentence, "introduction", [], plan, {}, "text")
-        for observed in ("The measured marginal FPR would pass the 0.05 guardrail.",
-                         "The accuracy was 0.05 and would pass the guardrail."):
-            with self.subTest(observed=observed):
-                with self.assertRaisesRegex(ValueError, "unregistered prose number"):
-                    _check_prose(observed, "introduction", [], plan, {}, "text")
-        with self.assertRaisesRegex(ValueError, "unregistered prose number"):
-            _check_prose(sentence.replace("0.05", "0.06"), "method", [], plan, {}, "text")
-
     def test_decision_criteria_ignore_ids_and_parse_scientific_numbers(self):
         rq = matrix()
         plan = build_experiment_plan(rq, rq["default_selected_ids"], dict(
@@ -1133,7 +1405,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
         rq = matrix()
         plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
         paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                             layout={"language": "en", "target_pages": 6}, model=model,
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=model,
                                              method_facts={"code_sha256": HARNESS["code_sha256"], "entry_paths": []})
         self.assertEqual(paper["status"], "ready_for_confirmation", paper["audit"]["citation_coverage"])
         self.assertTrue(paper["audit"]["ok"])
@@ -1277,7 +1549,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
         rq = matrix()
         plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
         paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                             layout={"language": "en", "target_pages": 6}, model=model,
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=model,
                                              method_facts={"code_sha256": HARNESS["code_sha256"], "entry_paths": []})
         coverage = paper["audit"]["citation_coverage"]
         self.assertTrue(coverage["repair"]["attempted"])
@@ -1382,7 +1654,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
         rq = matrix()
         plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
         paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                             layout={"language": "en", "target_pages": 6}, model=model,
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=model,
                                              method_facts={"code_sha256": HARNESS["code_sha256"], "entry_paths": []})
         coverage = paper["audit"]["citation_coverage"]
         self.assertEqual(coverage["repair"]["uncited_before"], ["REF-02"])
@@ -1401,7 +1673,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
         rq = matrix()
         plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
         paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
-                                             layout={"language": "en", "target_pages": 6},
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True},
                                              model=FakePaperModel(remove_all_related_citations),
                                              method_facts={"code_sha256": HARNESS["code_sha256"], "entry_paths": []})
         self.assertEqual(paper["status"], "ready_for_confirmation")
@@ -1473,6 +1745,20 @@ class ResearchFlowPaperTest(unittest.TestCase):
 
 
 class ResearchFlowFillTest(unittest.TestCase):
+    def test_fill_works_without_overall_rq(self):
+        def edit(reply):
+            for dimension in reply["dimensions"]:
+                dimension["kind"] = "diagnostic"
+                dimension["design"]["conditions"] = ["default", "sparse-query"]
+        rq = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel(edit))
+        plan = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
+        paper = generate_preexperiment_paper("Archive retrieval", PROBLEM, SOLUTION, rq, plan,
+                                             layout={"language": "en", "target_pages": 6, "check_prose_numbers": True}, model=FakePaperModel())
+        filled = fill_working_draft(paper, plan, receipt_for(plan, paper))
+        self.assertEqual(filled["status"], "filled_unpublished")
+
+
+
     @classmethod
     def setUpClass(cls):
         cls.rq, cls.plan, cls.paper = artifacts()

@@ -244,6 +244,7 @@ def render_table_markdown(table, slots):
                  ("**%s**" if index in table.get("primary_columns", []) else "%s") % _md(header)
                  for index, header in enumerate(table["headers"])) + " |",
              "| " + " | ".join("---" for _ in table["headers"]) + " |"]
+    previous_group = None
     for item in table["rows"]:
         values = [str(value) for value in item["values"]]
         cell_ids = list(item.get("cell_ids") or [])
@@ -258,8 +259,10 @@ def render_table_markdown(table, slots):
                 text = "**%s**" % text
             cells.append(text)
         group = item.get("group")
-        if group is not None and group != "":
-            cells = ["**%s**" % _md(group)] + [""] * max(0, len(values) - 1)
+        if group and group != previous_group:
+            group_cells = ["**%s**" % _md(group)] + [""] * max(0, len(values) - 1)
+            lines.append("| " + " | ".join(group_cells) + " |")
+        previous_group = group
         lines.append("| " + " | ".join(cells) + " |")
     note = str(table.get("note") or "").strip()
     if note:

@@ -245,6 +245,7 @@ export function ProblemStep({ artifact, session, disabled, act }: { artifact: St
   const validation = artifact.frame.m1_validation;
   const validationErrors = (validation?.issues ?? []).filter((issue) => issue.severity === "error");
   const validationWarnings = validation?.warnings ?? [];
+  const researchJudgment = (session.decisions.problem as { research_judgment?: Record<string, unknown> } | undefined)?.research_judgment;
   const legacyExcerpts = excerpts.filter((excerpt) => selected?.evidence_refs?.includes(excerpt.ref));
   const recordedMapStageId = recorded?.stage_id ?? (recorded?.problem_stage
     ? problemMap?.intervention_stages.find((stage) => stage.label === recorded.problem_stage)?.id : undefined);
@@ -288,6 +289,42 @@ export function ProblemStep({ artifact, session, disabled, act }: { artifact: St
       {!!validationWarnings.length && <details className="rf-source">
         <summary>M1 质量警告（不阻断）</summary>
         <ul>{validationWarnings.map((warning, index) => <li key={`${warning.path}-${index}`}>{warning.path}：{warning.message}</li>)}</ul>
+      </details>}
+      {!!artifact.frame.paper_reading_plan?.length && <details className="rf-source">
+        <summary>论文阅读计划与笔记 · {artifact.frame.paper_reading_plan.length} 篇</summary>
+        <ul>{artifact.frame.paper_reading_plan.map((row) => {
+          const note = artifact.frame.paper_reading_notes?.find((item) => item.paper_id === row.paper_id);
+          return <li key={row.paper_id}>
+            <b>{row.title || row.paper_id}</b> · {row.reading_tier} · {note?.status ?? "pending"}
+            {row.omitted_sections.length > 0 && <small> · 未读章节 {row.omitted_sections.length}</small>}
+            {note?.research_question && <p>研究问题：{note.research_question}</p>}
+            {note?.reading_questions && <details><summary>13 项阅读思考</summary>
+              <ul>{Object.entries(note.reading_questions).map(([key, value]) => <li key={key}>
+                <b>{key}</b>：{value.answer || "未涉及"}
+                {value.evidence_refs.length > 0 && <small> · {value.evidence_refs.join("、")}</small>}
+              </li>)}</ul>
+            </details>}
+            {note?.evaluation?.reported_limitations?.length ? <p>作者局限：{note.evaluation.reported_limitations.join("；")}</p> : null}
+            {note?.problem_candidates?.length ? <details><summary>问题候选 {note.problem_candidates.length}</summary>
+              <ul>{note.problem_candidates.map((candidate, index) => <li key={index}>{candidate.statement}
+                <small>{candidate.evidence_refs.join("、")} · {candidate.author_reported ? "作者报告" : "模型推测"}</small>
+              </li>)}</ul>
+            </details> : null}
+            {note?.error && <p className="rf-notice">{note.error}</p>}
+          </li>;
+        })}</ul>
+      </details>}
+      {researchJudgment && <details className="rf-source" open>
+        <summary>H1 研究判断</summary>
+        <p><b>现象：</b>{String(researchJudgment.phenomenon ?? "")}</p>
+        <p><b>适用条件：</b>{String(researchJudgment.context ?? "")}</p>
+        <p><b>需要区分的解释：</b></p>
+        <ul>{Array.isArray(researchJudgment.alternative_explanations) && researchJudgment.alternative_explanations.map((row, index) => {
+          const item = row as { explanation?: string; design_implication?: string };
+          return <li key={index}>{item.explanation} → {item.design_implication}</li>;
+        })}</ul>
+        <p><b>影响的设计决策：</b>{String(researchJudgment.decision_affected ?? "")}</p>
+        <p><b>最小区分观察：</b>{String(researchJudgment.minimum_distinguishing_observation ?? "")}</p>
       </details>}
       {problemMap ? <>
         <ProblemMapRoutes map={problemMap} problemId={mapProblemId} stageId={mapStageId} excerpts={excerpts}
@@ -384,9 +421,26 @@ export function PlanStep({ artifact, session, disabled, act }: { artifact: Stage
   const recorded = session.decisions.plan as { proposal_id?: string } | undefined;
   const [draftId, setProposalId] = useFlowDraft(`${key}:selection`, "");
   const proposalId = recorded?.proposal_id ?? draftId;
+  const mainRq = (session.decisions.plan as { main_rq_draft?: Record<string, unknown>; scope_contract?: Record<string, unknown> } | undefined)?.main_rq_draft;
+  const scopeContract = (session.decisions.plan as { scope_contract?: Record<string, unknown> } | undefined)?.scope_contract;
   return <form onSubmit={(event) => { event.preventDefault(); void act("select_plan", { proposal_id: proposalId }); }}>
     <p className="rf-muted">对应问题 {artifact.problem_id} · 解决阶段：{artifact.problem_stage}。技术池独立于领域池。</p>
     {artifact.stage_card && <StageCardDetails card={artifact.stage_card} />}
+    {mainRq && <details className="rf-source" open>
+      <summary>H2 主研究问题草案</summary>
+      <p><b>主问题：</b>{String(mainRq.main_rq_draft ?? "")}</p>
+      <p><b>机制假设：</b>{String(mainRq.mechanism_hypothesis ?? "")}</p>
+      <p><b>最强简单替代：</b>{String(mainRq.strongest_simple_alternative ?? "")}</p>
+      <p><b>失效条件：</b>{Array.isArray(mainRq.failure_conditions) ? mainRq.failure_conditions.join("；") : ""}</p>
+      <p><b>削弱解释的结果：</b>{String(mainRq.disconfirming_result ?? "")}</p>
+    </details>}
+    {scopeContract && <details className="rf-source" open>
+      <summary>H2 研究范围契约</summary>
+      <p><b>子问题：</b>{String(scopeContract.subproblem ?? "")}</p>
+      <p><b>领域挑战：</b>{String(scopeContract.domain_challenge ?? scopeContract.agent_memory_challenge ?? "")}</p>
+      <p><b>预期贡献：</b>{String(scopeContract.expected_contribution ?? "")}</p>
+      <p><b>不做什么：</b>{Array.isArray(scopeContract.non_goals) ? scopeContract.non_goals.join("；") : ""}</p>
+    </details>}
     {artifact.retrieval_trace && <details className="rf-source">
       <summary>本轮技术检索 · 复用 {artifact.retrieval_trace.reused.length} 份索引{artifact.retrieval_trace.supplement ? " · 已补查" : ""}</summary>
       {!!artifact.retrieval_trace.reused.length && <ul>{artifact.retrieval_trace.reused.map((item) =>
@@ -404,6 +458,11 @@ export function PlanStep({ artifact, session, disabled, act }: { artifact: Stage
         {technique.change_point && <p>改动点：{technique.change_point}</p>}
         {technique.required_data && <p>所需数据：{technique.required_data}</p>}
         {technique.minimum_validation && <p>最低验证：{technique.minimum_validation}</p>}
+        {technique.source_claim && <p><b>原文结论：</b>{technique.source_claim}</p>}
+        {technique.transfer_hypothesis && <p><b>迁移假设：</b>{technique.transfer_hypothesis}</p>}
+        {technique.required_assumptions?.length ? <p><b>迁移前提：</b>{technique.required_assumptions.join("；")}</p> : null}
+        {technique.minimum_transfer_test && <p><b>最小迁移测试：</b>{technique.minimum_transfer_test}</p>}
+        {technique.transfer_failure_conditions?.length ? <p><b>迁移失效条件：</b>{technique.transfer_failure_conditions.join("；")}</p> : null}
         <small>{technique.evidence_refs.join(" · ")}</small>
       </li>)}</ul>
     </details>}
@@ -419,7 +478,14 @@ export function PlanStep({ artifact, session, disabled, act }: { artifact: Stage
         <span><b>{proposal.components.join(" / ")}</b><p>{proposal.mechanism}</p><p>跨域适配：{proposal.adaptation}</p>
           <ol>{proposal.implementation_steps.map((step, index) => <li key={index}>{step}</li>)}</ol>
           <small>领域证据：{proposal.problem_evidence_refs.join(" · ")}</small><small>技术证据：{proposal.technology_evidence_refs.join(" · ")}</small>
-          <small>预期观察（待验证）：{proposal.expected_observation}</small></span>
+          <small>预期观察（待验证）：{proposal.expected_observation}</small>
+          {proposal.simple_alternative && <p><b>最强简单替代：</b>{proposal.simple_alternative}</p>}
+          {proposal.transfer_assumptions?.length ? <p><b>迁移前提：</b>{proposal.transfer_assumptions.join("；")}</p> : null}
+          {proposal.validation_status && <p><b>验证状态：</b>{proposal.validation_status}</p>}
+          {proposal.complexity_cost && <p><b>复杂度代价：</b>{proposal.complexity_cost}</p>}
+          {proposal.abandoned_requirements?.length ? <p><b>暂不覆盖的需求：</b>{proposal.abandoned_requirements.join("；")}</p> : null}
+          {proposal.failure_conditions?.length ? <p><b>失效条件：</b>{proposal.failure_conditions.join("；")}</p> : null}
+          {proposal.blocking_gaps?.length ? <p className="rf-notice"><b>阻断缺口：</b>{proposal.blocking_gaps.join("；")}</p> : null}</span>
       </label>)}
       {!artifact.technical_combinations?.length && <p className="rf-notice">没有可采用的技术方案；请检查来源与模型后重试。</p>}
       {proposalId && !artifact.technical_combinations?.some((proposal) => proposal.proposal_id === proposalId) && <p className="rf-notice">原方案选择已失效，请从当前结果重新选择。</p>}

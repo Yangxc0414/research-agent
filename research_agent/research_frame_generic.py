@@ -401,9 +401,25 @@ def _normalise_model_combination(row, problem_refs, technology_evidence, index):
     output_text = "\n".join(components + baselines + steps + list(fields.values()))
     if set(_URL_RE.findall(output_text)) - known_urls:
         return None
+    optional = {}
+    for key in ("simple_alternative", "complexity_cost"):
+        if not isinstance(row.get(key), str) or not row[key].strip():
+            return None
+        optional[key] = row[key].strip()
+    for key in ("transfer_assumptions", "failure_conditions"):
+        if not isinstance(row.get(key), list) or not row[key]:
+            return None
+        optional[key] = _string_list(row[key])
+    if not isinstance(row.get("blocking_gaps"), list):
+        return None
+    optional["blocking_gaps"] = _string_list(row["blocking_gaps"])
+    target_refs = _references(row.get("target_domain_evidence_refs", []), problem_refs)
+    optional["target_domain_evidence_refs"] = target_refs
+    if isinstance(row.get("abandoned_requirements"), list):
+        optional["abandoned_requirements"] = _string_list(row["abandoned_requirements"])
     return dict(fields, proposal_id="GM-%02d" % index, components=components,
                 baselines=baselines, implementation_steps=steps,
-                problem_evidence_refs=p_refs, technology_evidence_refs=t_refs)
+                problem_evidence_refs=p_refs, technology_evidence_refs=t_refs, **optional)
 
 
 def build_solution_space(
@@ -467,6 +483,10 @@ def build_solution_space(
         if row is None:
             warnings.append("solution candidate rejected: required fields, dual-pool refs or source-backed URLs invalid")
             continue
+        if fixture or row["blocking_gaps"]:
+            row["validation_status"] = "deferred" if row["blocking_gaps"] and not fixture else "proxy"
+        else:
+            row["validation_status"] = "direct" if row["target_domain_evidence_refs"] else "proxy"
         result["technical_combinations"].append(row)
         if len(result["technical_combinations"]) >= payload["max_combinations"]:
             break
