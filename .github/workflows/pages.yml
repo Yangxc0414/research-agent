@@ -2,7 +2,7 @@ name: Build and deploy site
 
 on:
   push:
-    branches: [main]
+    branches: [demo/six-stage-contract-preview]
     paths:
       - "site/**"
       - "demo/**"
@@ -15,7 +15,7 @@ on:
       - "scripts/refresh-digest.mjs"
       - ".github/workflows/refresh-digest.yml"
   pull_request:
-    branches: [main]
+    branches: [main, demo/six-stage-contract-preview]
     paths:
       - "site/**"
       - "demo/**"
@@ -68,17 +68,17 @@ jobs:
         run: node scripts/check-site.mjs
 
       - name: Configure Pages
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/demo/six-stage-contract-preview'
         uses: actions/configure-pages@v5
 
       - name: Upload artifact
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/demo/six-stage-contract-preview'
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/demo/six-stage-contract-preview'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

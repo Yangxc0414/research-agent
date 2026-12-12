@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 
 const root = path.resolve(process.cwd(), "site");
 const failures = [];
@@ -46,6 +47,65 @@ check(
 
 const landing = read("index.html");
 check(landing.includes("./app/"), "landing page does not link to ./app/");
+check(landing.includes('id="six-stage-flow"'), "missing six-stage contract preview");
+check(landing.includes('href="#six-stage-flow"'), "missing six-stage navigation");
+const flowStages = [...landing.matchAll(/data-stage="(M[1-6])"/g)].map(match => match[1]);
+check(flowStages.join(",") === "M1,M2,M3,M4,M5,M6", "six-stage contract order or uniqueness changed");
+const stageControls = [...landing.matchAll(/data-stage-select="(M[1-6])"/g)].map(match => match[1]);
+check(stageControls.join(",") === flowStages.join(","), "stage navigation does not match cards");
+for (const asset of ["research-demo.css", "research-demo.js"]) {
+  check(landing.includes("./assets/" + asset), "landing missing " + asset);
+  check(fs.existsSync(path.join(root, "assets", asset)), "missing " + asset);
+}
+for (const id of flowStages) {
+  check(landing.includes('id="ra-stage-' + id + '"') && landing.includes('aria-controls="ra-stage-' + id + '"'), "stage target mismatch: " + id);
+}
+
+// Exercise the real static explorer with a small DOM-shaped fixture, without a browser or network.
+function element(dataset = {}) {
+  return {
+    dataset, listeners: {}, attrs: {}, hidden: false, open: false, disabled: false,
+    addEventListener(name, callback) { this.listeners[name] = callback; },
+    setAttribute(name, value) { this.attrs[name] = value; },
+    focus() { this.focused = true; },
+    querySelector() { return {}; },
+    click() { if (!this.disabled) this.listeners.click?.(); }
+  };
+}
+if (fs.existsSync(path.join(root, "assets/research-demo.js"))) {
+  const cards = flowStages.map(stage => element({ stage }));
+  const buttons = flowStages.map(stageSelect => element({ stageSelect }));
+  const prev = element(), next = element(), counter = element(), nav = element();
+  const controls = { "[data-stage-prev]": prev, "[data-stage-next]": next,
+    "[data-stage-counter]": counter, ".ra-stage-nav": nav };
+  let enhanced = false;
+  const shell = {
+    querySelectorAll(selector) { return selector.startsWith(".six-stage-card") ? cards : buttons; },
+    querySelector(selector) { return controls[selector]; },
+    classList: { add(name) { enhanced = name === "is-enhanced"; } }
+  };
+  try {
+    vm.runInNewContext(read("assets/research-demo.js"), { document: { querySelector: () => shell } });
+    function expectStage(index) {
+      check(cards.every((card, i) => card.hidden === (i !== index) && card.open === (i === index)), "stage visibility mismatch at " + index);
+      check(buttons.every((button, i) => button.attrs["aria-pressed"] === String(i === index)), "stage selection mismatch at " + index);
+      check(prev.disabled === (index === 0) && next.disabled === (index === cards.length - 1), "stage bounds mismatch");
+      check(counter.textContent === "阶段 " + (index + 1) + " / " + cards.length, "stage counter mismatch");
+    }
+    check(enhanced, "stage explorer did not initialize");
+    expectStage(0);
+    next.click(); expectStage(1);
+    buttons[5].click(); expectStage(5);
+    prev.click(); expectStage(4);
+    nav.listeners.keydown({ target: buttons[4], key: "Home", preventDefault() {} }); expectStage(0);
+    nav.listeners.keydown({ target: buttons[0], key: "End", preventDefault() {} }); expectStage(5);
+  } catch (error) { failures.push("stage explorer error: " + error.message); }
+}
+
+for (const contract of ["Research Judgment", "Main RQ Draft", "Scope Contract", "Contrast Contract", "claim_scope", "filled_unpublished"]) {
+  check(landing.includes(contract), "six-stage contract preview missing " + contract);
+}
+
 check(fs.existsSync(path.join(root, "app", "favicon.svg")), "missing app/favicon.svg");
 
 // Every hand-written demo page must carry the shared legibility layer: without it
