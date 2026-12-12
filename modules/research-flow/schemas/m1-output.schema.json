@@ -5,6 +5,22 @@
   "additionalProperties": false,
   "required": ["screening", "coverage_gap", "problem_map", "repository_matches"],
   "properties": {
+    "cross_paper_comparisons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["finding", "comparability", "implication", "sources"],
+        "properties": {
+          "finding": {"type": "string"},
+          "comparability": {"type": "string"},
+          "implication": {"type": "string"},
+          "sources": {"type": "array", "minItems": 2, "items": {
+            "type": "object", "required": ["paper_id", "span_id", "role"],
+            "properties": {"paper_id": {"type": "string"}, "span_id": {"type": "string"}, "role": {"type": "string"}}
+          }}
+        }
+      }
+    },
     "screening": {
       "type": "array",
       "items": {

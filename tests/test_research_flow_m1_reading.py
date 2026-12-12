@@ -44,6 +44,53 @@ def paper(lengths):
 
 
 class PaperReadingTest(unittest.TestCase):
+    def test_full_context_and_identity_bound_retrieval(self):
+        from research_agent.research_flow_m1 import document_reading_context, evidence_spans, resolve_paper_passages
+        source = {"documents": [paper([30000, 1000])]}
+        plan = build_reading_plan(source)[0]
+        self.assertEqual(plan["reading_tier"], "full")
+        doc = document_reading_context(source)[0]
+        ref = evidence_spans([doc])[1]["span_id"]
+        request = {"paper_id": "P1", "content_sha256": plan["content_sha256"], "span_ids": [ref]}
+        self.assertEqual(resolve_paper_passages(doc, request)[0]["page"], 2)
+        for mismatch in ({"paper_id": "P2"}, {"content_sha256": "old"}, {"span_ids": ["foreign"]}):
+            with self.assertRaises(ValueError):
+                resolve_paper_passages(doc, dict(request, **mismatch))
+
+    def test_cross_paper_comparison_rejects_misattributed_evidence(self):
+        from research_agent.research_flow_m1 import verified_comparisons
+        spans = {"a": {"source_id": "A"}, "b": {"source_id": "B"}}
+        row = {"finding": "difference", "comparability": "same task", "implication": "check split",
+               "sources": [{"paper_id": "A", "span_id": "a", "role": "support"},
+                           {"paper_id": "B", "span_id": "b", "role": "counter"}]}
+        self.assertEqual(verified_comparisons([row], spans, {"A", "B"}), [row])
+        self.assertEqual(verified_comparisons([row], spans, {"A"}), [])
+        row["sources"][1]["span_id"] = "a"
+        self.assertEqual(verified_comparisons([row], spans, {"A", "B"}), [])
+
+    def test_technical_notes_have_separate_cache_and_use_selected_passage(self):
+        class Reader(CountingModel):
+            def complete(self, messages, json_mode=True):
+                payload = json.loads(messages[-1]["content"])
+                if payload["task"] == "m1_select_passages":
+                    return json.dumps({"paper_id": payload["paper_id"],
+                                       "content_sha256": payload["content_sha256"],
+                                       "span_ids": [payload["catalog"][1]["span_id"]]})
+                return super().complete(messages, json_mode)
+
+        literature = {"documents": [paper([500, 80])]}
+        plan = build_reading_plan(literature, per_paper_chars=100)
+        reader = Reader()
+        with tempfile.TemporaryDirectory() as tmp:
+            for technical in (False, True, True):
+                notes, _, trace = build_paper_reading_notes(
+                    reader, literature, plan, Path("modules/research-flow/prompts"),
+                    cache_dir=Path(tmp), technical=technical)
+                self.assertEqual(notes[0]["read_sections"], [1])
+                self.assertEqual(notes[0]["unread_sections"], [0])
+            self.assertEqual(reader.calls, 2)
+            self.assertTrue(trace[0]["cache_hit"])
+
     def test_long_paper_uses_structured_or_section_map_instead_of_omission(self):
         literature = {"documents": [paper([30000, 1000, 1000])]}
         plan = build_reading_plan(literature, per_paper_chars=5000)

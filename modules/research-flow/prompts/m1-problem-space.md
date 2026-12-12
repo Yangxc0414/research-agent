@@ -53,7 +53,7 @@ problem_map.problems:
 - Use stable IDs such as PROB-01.
 - direction_id must reference an existing direction.
 - statement is a non-empty Chinese research question, not a solved result.
-- Each problem must be narrow and falsifiable: one primary failure mode, one intervention stage, one primary metric and one guardrail metric. Do not bundle several independent mechanisms or a research agenda into one problem.
+- Each problem must be narrow and falsifiable: one primary failure mode, one intervention stage per relation (multiple alternative stages may share a problem), one primary metric and one guardrail metric. Do not bundle several independent mechanisms or a research agenda into one problem.
 - evidence supports the existence of the problem.
 - counter_evidence records limitations, contradictions or failed approaches when available.
 - research_need explains why solving it matters.
@@ -104,3 +104,8 @@ repository_matches:
 - Use an empty array when no match is supported.
 
 Before returning, self-check that all IDs are unique, every reference resolves, every problem-stage relationship has its own reason and expected observation, every fact status has appropriate evidence, and no evidence comes from an excluded paper. Return JSON only.
+
+For each failure, compare plausible intervention positions in the original pipelines. Keep one problem when the same failure can be addressed at multiple stages. Give each supported alternative its own intervention_reason, expected_observation, selection_evidence and method-neutral functional search target. Avoid duplicating problems to make stages fit. Keep a single route when evidence only supports one.
+
+Before forming the map, compare the included papers' reading notes. Match task, population, split, budget, metric and baseline before interpreting differences. Distinguish agreement, genuine tension, incomparable settings, and untested shared assumptions. Preserve negative evidence. Never equate an unread section with a reported absence.
+Return a top-level cross_paper_comparisons array alongside problem_map. Each item has finding, comparability, implication (Chinese text), and sources (at least two distinct included papers, each with paper_id, span_id and role). Use the exact paper_id and span_id from the same supplied source. Ground the map in these comparisons. When no defensible comparison exists return [].

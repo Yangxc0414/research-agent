@@ -48,3 +48,5 @@ Rules:
 - Do not claim that a single-paper limitation is a domain-wide problem.
 - If the supplied reading is partial, list unread_sections and lower confidence.
 - Do not invent datasets, metrics, results, repositories or numeric values.
+
+If only part of the document was supplied, list unresolved_questions as short strings. Distinguish unobserved material from absence. Only cite the supplied spans.

@@ -891,7 +891,7 @@ class ResearchFlowService:
             validation_issues = (base_artifact.get("validation") or {}).get("issues", [])
         else:
             literature = self._retrieve(state, "problem", state["domain"], model)
-            reading_plan = build_reading_plan(literature)
+            reading_plan = build_reading_plan(literature, model=model)
             reading_notes, evidence_candidates, reading_trace = build_paper_reading_notes(
                 model, literature, reading_plan, _PROMPTS,
                 cache_dir=self._root(state["session_id"]) / "reading-cache", max_workers=4)
@@ -902,7 +902,8 @@ class ResearchFlowService:
         paper_budget = None if input_budget is None else input_budget - repo_budget
         context, coverage = _source_context(literature, state["config"]["observations"],
                                             whole_papers=True, byte_budget=paper_budget)
-        _require(context, "没有领域全文或实验观察可供阅读，请补充资料")
+        _require(context or any(note.get("status") == "complete" for note in reading_notes),
+                 "没有领域全文或实验观察可供阅读，请补充资料")
         reading, excerpts = {"status": "no_local_repository", "files": [], "matches": []}, []
         if reading_path:
             root = _inside(self.source_root, self.source_root / reading_path)
@@ -1055,6 +1056,9 @@ class ResearchFlowService:
         if problem_map is not None:
             frame["problem_map"] = problem_map
             frame["problem_map_sha256"] = problem_map["sha256"]
+        from .research_flow_m1 import verified_comparisons
+        frame["cross_paper_comparisons"] = verified_comparisons(
+            candidate.get("cross_paper_comparisons", []), span_by_id, selected_ids)
         frame["paper_reading_plan"] = reading_plan
         frame["paper_reading_notes"] = reading_notes
         frame["evidence_candidates"] = evidence_candidates
@@ -1170,9 +1174,22 @@ class ResearchFlowService:
         technology = merge_technology(sources, fixture)
         from .research_flow_reading import model_input_budget
 
+        from .research_flow_m1 import build_paper_reading_notes, build_reading_plan
+        from .research_flow_reading import json_bytes
+
         input_budget = model_input_budget(model)
+        technical_notes, technical_trace = [], []
+        if technology.get("documents"):
+            plan = build_reading_plan(technology, model=model)
+            activity.report("逐篇阅读技术文献", inputs={"论文数": len(plan)})
+            technical_notes, _, technical_trace = build_paper_reading_notes(
+                model, technology, plan, _PROMPTS, technical=True,
+                cache_dir=self._root(state["session_id"]) / "technology-reading-cache")
+        paper_budget = input_budget
+        if input_budget is not None:
+            paper_budget = max(0, input_budget - json_bytes(technical_notes))
         context, coverage = _source_context(technology, include_partial=True,
-                                            whole_papers=input_budget is not None, byte_budget=input_budget)
+                                            whole_papers=input_budget is not None, byte_budget=paper_budget)
         _require(context, "该解决阶段尚无技术全文；请补充跨领域技术来源")
         extraction = RadarModelCall(model, activity, "从已读文献提取技术",
                                     {"解决阶段": stage_card["label"], "阅读材料": list(dict.fromkeys(
@@ -1181,13 +1198,15 @@ class ResearchFlowService:
         payload = {"problem_stage": decision["problem_stage"], "stage_card": stage_card,
                    "contexts": context, "coverage": coverage,
                    "available_refs": [row["ref"] for row in context]}
+        if technical_notes:
+            payload["technical_reading_notes"] = technical_notes
         indexed = _complete_json(extraction, prompt, payload, strict=True)
         components = (indexed or {}).get("components")
         _require(isinstance(components, list) and components, "没有找到与所选解决阶段相关的技术部件")
 
         def collect_components(items):
             collected_spans, collected_index, errors = [], [], []
-            for index, component in enumerate(items[:8]):
+            for index, component in enumerate(items):
                 if not isinstance(component, dict) or not all(
                     isinstance(component.get(key), str) and component[key].strip()
                     for key in ("name", "input", "output", "mechanism", "prerequisites", "change_point",
@@ -1264,6 +1283,9 @@ class ResearchFlowService:
         activity.report("校验改进方案", inputs={"候选方案": result["technical_combinations"],
                                            "核验提示": result.get("warnings", [])})
         _require(result["technical_combinations"], "技术部件尚未形成有双来源依据的方案，请补充来源或调整阶段")
+        result["technical_reading_notes"] = technical_notes
+        result["technical_reading_trace"] = [{key: value for key, value in row.items() if key != "response"}
+                                             for row in technical_trace]
         result["stage_index"], result["reading_coverage"] = stage_index, coverage
         result["stage_card"] = stage_card
         result["retrieval_target"] = retrieval_target
@@ -1306,6 +1328,17 @@ class ResearchFlowService:
         solution = self._artifact(state, "radar")
         plan = next(row for row in solution["technical_combinations"] if row["proposal_id"] == state["decisions"]["plan"]["proposal_id"])
         return dict(card, problem_stage=choice["problem_stage"]), plan
+
+    def _research_context(self, state):
+        problem, solution = self._selected(state)
+        problem = dict(problem, problem_id=state["decisions"]["problem"]["problem_id"],
+                       stage_id=state["decisions"]["problem"].get("stage_id", ""),
+                       relation_id=state["decisions"]["problem"].get("relation_id", ""),
+                       research_judgment=state["decisions"]["problem"].get("research_judgment", {}),
+                       main_rq_draft=state["decisions"]["plan"].get("main_rq_draft", {}))
+        solution = dict(solution, contrast_contract=self._artifact(state, "method").get("contrast_contract", {}),
+                        scope_contract=state["decisions"]["plan"].get("scope_contract", {}))
+        return problem, solution
 
     def _fresh_method(self, state, *, verified_workspace=None):
         from .research_flow_execution import ingest_prepared
@@ -1369,14 +1402,7 @@ class ResearchFlowService:
         from .research_flow_rq_lab import run_rq_lab
         verified_workspace = {} if stage_id == "paper" else None
         method_receipt = self._fresh_method(state, verified_workspace=verified_workspace)
-        problem, solution = self._selected(state)
-        problem = dict(problem, problem_id=state["decisions"]["problem"]["problem_id"],
-                       stage_id=state["decisions"]["problem"].get("stage_id", ""),
-                       relation_id=state["decisions"]["problem"].get("relation_id", ""),
-                       research_judgment=state["decisions"]["problem"].get("research_judgment", {}),
-                       main_rq_draft=state["decisions"]["plan"].get("main_rq_draft", {}))
-        solution = dict(solution, contrast_contract=self._artifact(state, "method").get("contrast_contract", {}),
-                        scope_contract=state["decisions"]["plan"].get("scope_contract", {}))
+        problem, solution = self._research_context(state)
         if stage_id == "experiment":
             literature = self._read_ref(state, state["input_refs"]["problem_literature"])
             receipt = self._artifact(state, "method")["receipt"]
@@ -1741,7 +1767,7 @@ class ResearchFlowService:
                                      or set_review.get("reviewed_rq_ids") != selected_ids):
                     from .research_flow_rq_lab import review_rq_set
                     set_review = review_rq_set(self._model("experiment", "H4 final RQ set review"),
-                                               selected_brief, self._selected(state)[0], self._selected(state)[1],
+                                               selected_brief, *self._research_context(state),
                                                design_sha256=final_design_hash)
                 state["config"]["rq_set_review"] = set_review
                 from .research_flow_rq_lab import claim_scope_from_review

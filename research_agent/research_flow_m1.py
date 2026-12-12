@@ -84,7 +84,10 @@ def _model_info(model):
 
 def document_reading_context(literature):
     rows = []
+    blocked = {item.get("source_id") for item in literature.get("hits", []) if item.get("full_text") is False}
     for document in literature.get("documents") or []:
+        if document.get("source_id") in blocked:
+            continue
         sections = []
         position = 0
         for section in document.get("sections") or []:
@@ -100,9 +103,7 @@ def document_reading_context(literature):
                      "title": document.get("title", ""), "kind": "literature",
                      "text": "\n\n".join(row["text"] for row in sections), "sections": sections,
                      "complete_text": True})
-    if rows:
-        return rows
-    blocked = {item.get("source_id") for item in literature.get("hits", []) if item.get("full_text") is False}
+    blocked.update(row["source_id"] for row in rows)
     titles = {item.get("source_id"): item.get("title", "") for item in literature.get("hits", [])}
     grouped = {}
     for span in literature.get("spans") or []:
@@ -127,49 +128,86 @@ def document_reading_context(literature):
     return rows
 
 
-def build_reading_plan(literature, per_paper_chars=24000):
-    key_sections = re.compile(r"(?im)^\s*(?:\d+(?:\.\d+)*[ .]*)?(?:abstract|introduction|method|experiment|result|evaluation|discussion|conclusion|limitation|摘要|引言|方法|实验|结果|讨论|结论|局限)")
+def build_reading_plan(literature, per_paper_chars=None, *, model=None):
+    from .research_flow_reading import json_bytes, model_input_budget
+
+    budget = model_input_budget(model)
     plan = []
     for paper in document_reading_context(literature):
         sections = paper["sections"]
         total = sum(len(row["text"]) for row in sections)
-        if total <= per_paper_chars:
-            tier, selected = "full", list(range(len(sections)))
-        else:
-            preferred = [index for index, row in enumerate(sections) if key_sections.search(row["section"])]
-            if not preferred:
-                preferred = list(range(min(4, len(sections))))
-            preferred_chars = sum(len(sections[index]["text"]) for index in preferred)
-            if preferred_chars <= per_paper_chars:
-                tier, selected = "structured", preferred
-            else:
-                tier, selected = "section_map", preferred
-        omitted = [index for index in range(len(sections)) if index not in selected]
-        plan.append({"paper_id": paper["source_id"], "source_id": paper["source_id"], "title": paper["title"],
-                     "reading_tier": tier, "text_characters": total,
-                     "selected_sections": selected, "omitted_sections": omitted,
+        fits = per_paper_chars is None or total <= per_paper_chars
+        if budget is not None:
+            fits = fits and json_bytes([paper, compact_spans(evidence_spans([paper]))]) <= budget
+        plan.append({"paper_id": paper["source_id"], "source_id": paper["source_id"],
+                     "title": paper["title"], "reading_tier": "full" if fits else "section_map",
+                     "text_characters": total, "byte_budget": budget,
+                     "selected_sections": list(range(len(sections))) if fits else [],
+                     "omitted_sections": [] if fits else list(range(len(sections))),
                      "content_sha256": canonical_sha256(paper["text"])})
     return plan
 
 
-def build_paper_reading_notes(model, literature, plan, prompt_dir, *, cache_dir=None, max_workers=4):
+def resolve_paper_passages(paper, request):
+    if (not isinstance(request, dict) or request.get("paper_id") != paper["source_id"]
+            or request.get("content_sha256") != canonical_sha256(paper["text"])):
+        raise ValueError("reading request paper or version mismatch")
+    spans = {row["span_id"]: row for row in evidence_spans([paper])}
+    ids = request.get("span_ids")
+    if not isinstance(ids, list) or not ids or any(not isinstance(ref, str) or ref not in spans for ref in ids):
+        raise ValueError("reading request has unresolved or foreign spans")
+    return [spans[ref] for ref in dict.fromkeys(ids)]
+
+
+def verified_comparisons(rows, span_by_id, included):
+    result = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k].strip()
+                                                for k in ("finding", "comparability", "implication")):
+            continue
+        sources = row.get("sources")
+        if not isinstance(sources, list):
+            continue
+        papers = set()
+        for source in sources:
+            if not isinstance(source, dict) or not isinstance(source.get("span_id"), str) or not source.get("role"):
+                break
+            span = span_by_id.get(source["span_id"])
+            if not span or span["source_id"] != source.get("paper_id") or span["source_id"] not in included:
+                break
+            papers.add(span["source_id"])
+        else:
+            if len(papers) >= 2:
+                result.append(row)
+    return result
+
+
+def build_paper_reading_notes(model, literature, plan, prompt_dir, *, cache_dir=None, max_workers=4, technical=False):
     from concurrent.futures import ThreadPoolExecutor
     from .independence import supply_of
     from .storage import write_json_atomic
 
     prompt = (prompt_dir / "m1-paper-reading.md").read_text(encoding="utf-8")
-    prompt_hash = canonical_sha256(prompt)
+    selector = (prompt_dir / "m1-select-passages.md").read_text(encoding="utf-8")
+    if technical:
+        prompt += "\n" + (prompt_dir / "m2-paper-reading.md").read_text(encoding="utf-8")
+    prompt_hash = canonical_sha256([prompt, selector])
     supply_hash = canonical_sha256(supply_of(model))
-    by_id = {row["source_id"]: row for row in document_reading_context(literature)}
+    documents = document_reading_context(literature)
+    by_id = {row["source_id"]: row for row in documents}
+    if len(by_id) != len(documents):
+        raise ValueError("ambiguous duplicate paper_id")
     cache_root = Path(cache_dir) if cache_dir else None
     if cache_root is not None:
         cache_root.mkdir(parents=True, exist_ok=True)
 
     def read_one(item):
         paper = by_id[item["paper_id"]]
+        if item["content_sha256"] != canonical_sha256(paper["text"]):
+            raise ValueError("stale paper reading plan")
         cache_path = None
         if cache_root is not None:
-            key = canonical_sha256({"paper": item["content_sha256"], "tier": item["reading_tier"],
+            key = canonical_sha256({"paper": item, "structure": compact_spans(evidence_spans([paper])),
                                     "prompt": prompt_hash, "supply": supply_hash})
             cache_path = cache_root / (key + ".json")
             if cache_path.is_file():
@@ -181,23 +219,42 @@ def build_paper_reading_notes(model, literature, plan, prompt_dir, *, cache_dir=
                             "paper_id": item["paper_id"], "status": "complete", "cache_hit": True}
                 except (OSError, ValueError, KeyError, TypeError):
                     pass
-        sections = [paper["sections"][index] for index in item["selected_sections"]]
-        position, reading_sections = 0, []
-        for section in sections:
-            text = section["text"]
-            if item["reading_tier"] == "section_map":
-                text = text[:400]
-            reading_sections.append({"section": section["section"], "page": section["page"],
-                                     "offset": position, "text": text})
-            position += len(text) + 2
-        context = dict(paper, text="\n\n".join(row["text"] for row in reading_sections), sections=reading_sections)
-        selected_keys = {(row["section"], row["page"]) for row in reading_sections}
-        spans = [row for row in evidence_spans([paper]) if (row["section"], row["page"]) in selected_keys]
-        span_ids = {row["span_id"] for row in spans}
         try:
+            from .research_flow_reading import json_bytes
+            spans = evidence_spans([paper])
+            selected = list(item["selected_sections"])
+            if item["reading_tier"] == "section_map":
+                request = _complete_json(model, selector, {
+                    "task": "m1_select_passages", "paper_id": item["paper_id"],
+                    "content_sha256": item["content_sha256"], "title": item["title"],
+                    "catalog": compact_spans(spans)}, strict=True, max_attempts=1)
+                passages = resolve_paper_passages(paper, request)
+                positions = {row["span_id"]: index for index, row in enumerate(spans)}
+                remaining = item.get("byte_budget")
+                for passage in passages:
+                    index = positions[passage["span_id"]]
+                    size = json_bytes([paper["sections"][index], passage["text"], compact_spans([passage])])
+                    if remaining is None or size <= remaining:
+                        selected.append(index)
+                        if remaining is not None:
+                            remaining -= size
+                if not selected:
+                    raise ValueError("no selected passage fits model input budget")
+            selected = sorted(set(selected))
+            unread = sorted(set(range(len(paper["sections"]))) - set(selected))
+            reading_sections = []
+            position = 0
+            for index in selected:
+                section = dict(paper["sections"][index], offset=position)
+                reading_sections.append(section)
+                position += len(section["text"]) + 2
+            context = dict(paper, text="\n\n".join(row["text"] for row in reading_sections),
+                           sections=reading_sections, complete_text=paper["complete_text"] and not unread)
+            spans = [spans[index] for index in selected]
+            span_ids = {row["span_id"] for row in spans}
             reply = _complete_json(model, prompt, {"task": "m1_paper_reading", "paper_id": item["paper_id"],
                 "title": item["title"], "reading_tier": item["reading_tier"], "contexts": [context],
-                "available_spans": compact_spans(spans), "unread_sections": item["omitted_sections"]},
+                "available_spans": compact_spans(spans), "unread_sections": unread},
                 strict=True, max_attempts=1)
             if not isinstance(reply, dict) or reply.get("paper_id") != item["paper_id"]:
                 raise ValueError("reading note paper_id mismatch")
@@ -245,7 +302,9 @@ def build_paper_reading_notes(model, literature, plan, prompt_dir, *, cache_dir=
                     "evaluation": reply.get("evaluation") if isinstance(reply.get("evaluation"), dict) else {},
                     "threats_to_validity": reply.get("threats_to_validity") if isinstance(reply.get("threats_to_validity"), list) else [],
                     "problem_candidates": normalized_candidates, "counterevidence": counterevidence,
-                    "unread_sections": reply.get("unread_sections") if isinstance(reply.get("unread_sections"), list) else item["omitted_sections"],
+                    "unread_sections": unread, "read_sections": selected,
+                    "read_characters": sum(len(row["text"]) for row in reading_sections),
+                    "unresolved_questions": reply.get("unresolved_questions", []),
                     "content_sha256": item["content_sha256"]}
             if cache_path is not None:
                 write_json_atomic(cache_path, {"note": note, "evidence_candidates": local_candidates,

@@ -26,7 +26,7 @@ Rules:
 - Use error for schema violations, duplicate IDs, unresolved references, unknown span_id, evidence from excluded sources, missing relationship reasons, missing expected observations, fact statuses without supporting spans, or basis/status mismatches (inferred_intervention with paper_reported, or paper_implemented/reported_limitation with model_inferred).
 - Check that paper_implemented and reported_limitation statements cite the spans that establish them.
 - Check that inferred_intervention records inspiring evidence and a model reason rather than pretending the author stated it.
-- Check that each problem is narrow enough to test: one primary failure mode, one intervention stage, one primary metric and one guardrail. Use warnings for overly broad statements or minimum_validation that does not explicitly name baseline, intervention, condition, primary metric and guardrail.
+- Check that each problem is narrow enough to test: one primary failure mode, one intervention stage per relation (multiple alternative stages may share a problem), one primary metric and one guardrail. Use warnings for overly broad statements or minimum_validation that does not explicitly name baseline, intervention, condition, primary metric and guardrail.
 - Check that high confidence is consistent with counter_evidence; unstable or non-significant comparisons should lower confidence.
 - Check that the same stage used by different problems keeps relationship-specific reasons, expected observations and selection evidence.
 - Check that cross_domain_function is abstract enough for retrieval but still specifies inputs, outputs and constraints without locking a specific method family.
@@ -37,3 +37,5 @@ Rules:
 - Return JSON only.
 
 Distinguish directly observed failures from author hypotheses, agent hypotheses and unsearched coverage. A genuine citation cannot establish an inference merely by discussing the same topic. Seek counterevidence for the claimed failure and state the limits of the available excerpts.
+
+For each failure, compare plausible intervention positions in the original pipelines. Keep one problem when the same failure can be addressed at multiple stages. Give each supported alternative its own intervention_reason, expected_observation, selection_evidence and method-neutral functional search target. Avoid duplicating problems to make stages fit. Keep a single route when evidence only supports one.
