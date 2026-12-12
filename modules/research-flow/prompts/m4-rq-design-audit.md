@@ -2,3 +2,5 @@ Audit the fixed RQ brief and its experiment designs against the supplied context
 
 Return one JSON object only:
 {"design_issues":[{"rq_id":"...","detail":"..."}],"summary":"..."}
+
+Check which comparison can distinguish the H1 competing explanations and the H2 strongest simple alternative. Report a design issue when the primary mechanistic claim needs an unmeasured contrast. Check target data splits and state which observations would disconfirm the hypothesis.

@@ -105,8 +105,11 @@ def build_scope_contract(model, research_judgment, main_rq_draft, problem, solut
 def _override_binding_design(design):
     if not isinstance(design, dict):
         return design
-    return {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
+    result = {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
             "rationale", "decision_criteria", "answerability")}
+    if design.get("splits") and design["splits"] != ["default"]:
+        result["splits"] = design["splits"]
+    return result
 
 
 def review_question_override(model, original_question, revised_question, design, harness):

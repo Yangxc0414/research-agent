@@ -9,3 +9,4 @@ For every proposal also state:
 - failure_conditions: when the mechanism should not be expected to help.
 
 Prefer a simple proposal when it can answer the same RQ. Do not present cross-domain similarity as proof of transfer. Do not claim direct validation when only a proxy or workflow fixture exists.
+Check whether the proposed mechanism has its required inputs at decision time, aligns with the target objective, and fits available data and resources. Identify the simplest competing explanation and the smallest observation that would falsify the transfer. Preserve the confirmed H1 phenomenon and report any narrowed scope explicitly.

@@ -271,7 +271,10 @@ def build_paper_reading_notes(model, literature, plan, prompt_dir, *, cache_dir=
     return notes, evidence_candidates, trace
 
 
-def audit_and_repair(model, candidate, span_by_id, schema, prompt_dir):
+def audit_and_repair(model, candidate, span_by_id, schema, prompt_dir, *, reviewer=None):
+    from .independence import supply_key, supply_of
+
+    validator = reviewer or model
     validator_prompt = (prompt_dir / "m1-validate-candidate.md").read_text(encoding="utf-8")
     repair_prompt = (prompt_dir / "m1-repair-candidate.md").read_text(encoding="utf-8")
 
@@ -283,7 +286,7 @@ def audit_and_repair(model, candidate, span_by_id, schema, prompt_dir):
             "available_refs": sorted({row["context_ref"] for row in span_by_id.values()}),
             "referenced_spans": _referenced_spans(value, span_by_id),
         }
-        return _complete_json(model, validator_prompt, payload, strict=True)
+        return _complete_json(validator, validator_prompt, payload, strict=True)
 
     trace = {"generator_response": deepcopy(candidate), "validator_response": None,
              "repair_response": None, "final_validator_response": None}
@@ -312,8 +315,10 @@ def audit_and_repair(model, candidate, span_by_id, schema, prompt_dir):
         report = dict(report, ok=False, status="review_incomplete",
                       summary="DeepSeek 附加审阅未完成，已保留审阅前的问题候选。")
     trace["final_validator_response"] = deepcopy(report)
-    report["model"] = _model_info(model)
-    report["independent"] = False
+    report["model"] = _model_info(validator)
+    supplies = [supply_of(item) for item in (model, validator)]
+    report["independent"] = bool(reviewer and all(row["provider_id"] and row["model"] for row in supplies)
+                                 and supply_key(supplies[0]) != supply_key(supplies[1]))
     return candidate, report, trace
 
 

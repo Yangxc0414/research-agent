@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.45.0
+version: 0.46.0
 status: pilot
 owner: research-agent
 inputs:
@@ -256,6 +256,8 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 4. 重导出workspace；CLI新增命令时重导出plugin；同步site/release并运行docs_audit/repo_hygiene。
 
 ## Changelog
+
+- v0.46.0: Bind H4 review to dataset splits, preserve a direct RQ, and pass H1/H2 research contracts into M3 preparation.
 
 - v0.45.0 · M6 增加逐 RQ 结果解释审计与不完整证据时的结论抑制。
 

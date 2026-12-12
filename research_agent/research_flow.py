@@ -77,8 +77,11 @@ def _decision(checkpoint, object_id, content_sha256, dependency_sha256, payload,
 def _review_design(design):
     if not isinstance(design, dict):
         return design
-    return {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
+    result = {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
             "rationale", "decision_criteria", "answerability")}
+    if design.get("splits") and design["splits"] != ["default"]:
+        result["splits"] = design["splits"]
+    return result
 
 
 def _inside(root, path):
@@ -925,7 +928,9 @@ class ResearchFlowService:
             _require(isinstance(screening_repair, dict) and isinstance(screening_repair.get("screening"), list),
                      "M1 筛选表补全失败")
             response["screening"] = screening_repair["screening"]
-        candidate, validation, model_trace = audit_and_repair(model, response, span_by_id, schema, _PROMPTS)
+        candidate, validation, model_trace = audit_and_repair(
+            model, response, span_by_id, schema, _PROMPTS,
+            reviewer=self._bound_model("judge", "M1 evidence and counterevidence review"))
         if screening_repair is not None:
             model_trace["screening_repair_response"] = screening_repair
         readable = {row["ref"]: row for row in reading_context}
@@ -1310,6 +1315,10 @@ class ResearchFlowService:
                     "The experiment runner must consume each planned rq_id/method/dataset/condition/metric/seed, not duplicate one evaluation under several RQ names.",
                     "Perform only code preparation. Do not run validation commands or experiments, and do not generate sample measurements.",
                 ]}
+        if purpose == "validation":
+            task.update(research_judgment=state["decisions"]["problem"].get("research_judgment", {}),
+                        main_rq_draft=state["decisions"]["plan"].get("main_rq_draft", {}),
+                        scope_contract=state["decisions"]["plan"].get("scope_contract", {}))
         if purpose == "confirmatory":
             self._fresh_method(state)
             experiment_plan = self._read_ref(state, state["input_refs"]["experiment_plan"])
@@ -1669,6 +1678,8 @@ class ResearchFlowService:
                             raise ResearchFlowError("rq_questions 包含未知 RQ")
                         dimension = by_id[rid]
                         design = design_override_map.get(rid, dimension.get("design"))
+                        if isinstance(design, dict):
+                            design = dict(design, splits=design_override_map.get(rid, {}).get("splits", config_payload.get("splits", ["default"])))
                         override_audit[rid] = review_question_override(
                             self._model("experiment", "H4 question override review"),
                             dimension["question"], revised, design, harness_review)
@@ -1688,6 +1699,8 @@ class ResearchFlowService:
                 selected_brief = []
                 for rid in selected_ids:
                     design = design_override_map.get(rid, by_id[rid].get("design"))
+                    if isinstance(design, dict):
+                        design = dict(design, splits=design_override_map.get(rid, {}).get("splits", config_payload.get("splits", ["default"])))
                     selected_brief.append({"candidate_id": rid,
                                            "question": question_overrides.get(rid, by_id[rid]["question"]),
                                            "candidate_type": by_id[rid].get("candidate_type", ""),

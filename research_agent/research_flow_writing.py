@@ -326,14 +326,17 @@ def _questions(dimensions: list):
 def _override_binding_design(design):
     if not isinstance(design, dict):
         return design
-    return {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
+    result = {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
             "rationale", "decision_criteria", "answerability")}
+    if design.get("splits") and design["splits"] != ["default"]:
+        result["splits"] = design["splits"]
+    return result
 
 
 def _claim_scope_binding(questions, designs):
     question_hash = canonical_sha256([{"candidate_id": row["id"], "question": row["question"]} for row in questions])
     design_hash = canonical_sha256([{"rq_id": row["rq_id"],
-        "design": _override_binding_design({key: value for key, value in row.items() if key not in ("rq_id", "splits")})}
+        "design": _override_binding_design({key: value for key, value in row.items() if key != "rq_id"})}
         for row in designs])
     return question_hash, design_hash
 
@@ -1233,6 +1236,8 @@ def build_experiment_plan(matrix, selected_ids: list, config: dict) -> dict:
             original = by_id[question["id"]]["question"]
             revised = _text(question_overrides[question["id"]], "rq_questions." + question["id"], 1500)
             design = overrides.get(question["id"], by_id[question["id"]].get("design"))
+            if isinstance(design, dict):
+                design = dict(design, splits=overrides.get(question["id"], {}).get("splits", config.get("splits", [DEFAULT_SPLIT])))
             binding = canonical_sha256({"original_question": original, "revised_question": revised,
                                         "design": _override_binding_design(design), "harness_sha256": harness_hash})
             audit = provided_audits.get(question["id"])

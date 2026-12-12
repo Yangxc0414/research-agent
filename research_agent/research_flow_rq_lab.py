@@ -163,6 +163,8 @@ def select_rq_brief(candidates, screenings, max_count=3):
         if len(selected) >= max_count:
             break
     for row in ranked:
+        if len(selected) >= max_count:
+            break
         if row in selected:
             continue
         selected.append(row)
@@ -174,7 +176,7 @@ def select_rq_brief(candidates, screenings, max_count=3):
         if not direct_candidates:
             return []
         selected[0] = direct_candidates[0]
-    return selected[:max_count]
+    return selected
 
 
 def _apply_revisions(reply, candidates, screenings):
