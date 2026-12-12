@@ -118,6 +118,19 @@ print('experiment complete')
         self.assertFalse((self.run / "research-session.json").exists())
         self.assertEqual(execution.ingest_prepared(self.project, self.run_id, "confirmatory"), result)
 
+    def test_explicit_smoke_plan_checks_method_coverage_without_metrics(self):
+        for methods, expected in [(["baseline"], True), ([], False)]:
+            self.put("smoke.py", "import pathlib, sys\n(pathlib.Path(sys.argv[1]) / 'smoke.json').write_text(%r)" %
+                     json.dumps({"ok": True, "methods": methods}))
+            plan = self.prepare(config=dict(self.config, validation_mode="static", smoke_test=True))
+            self.assertEqual(plan["smoke_command"], ["{python}", "smoke.py", "{output_dir}"])
+            result = self.execute(plan)
+            self.assertEqual(result["verified"], expected, result)
+            if expected:
+                self.assertTrue(result["smoke_test"]["ok"])
+                self.assertEqual(result["metrics"]["rows"], [])
+                self.assertFalse(result["static_checks"]["experiment_executed"])
+
     def test_static_validation_leaves_experiment_execution_to_confirmatory(self):
         del self.harness["validation_command"]
         del self.harness["validation_outputs"]

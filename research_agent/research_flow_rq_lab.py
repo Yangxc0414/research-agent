@@ -163,6 +163,8 @@ def select_rq_brief(candidates, screenings, max_count=3):
         if len(selected) >= max_count:
             break
     for row in ranked:
+        if len(selected) >= max_count:
+            break
         if row in selected:
             continue
         selected.append(row)
@@ -173,7 +175,7 @@ def select_rq_brief(candidates, screenings, max_count=3):
         direct_candidates = [row for row in ranked if row["h1_link"]["coverage"] == "direct"]
         if not direct_candidates:
             return []
-        selected[0] = direct_candidates[0]
+        selected[-1] = direct_candidates[0]
     return selected[:max_count]
 
 
@@ -252,7 +254,9 @@ def claim_scope_from_review(set_review):
     return scope
 
 
-def run_rq_lab(model, papers, contexts, problem, solution):
+def run_rq_lab(model, papers, contexts, problem, solution, *, reviewer=None):
+    from .research_flow_writing import _review_supply
+    judge = reviewer or model
     candidate_prompt = (PROMPT_DIR / "m4-rq-candidates.md").read_text(encoding="utf-8")
     judge_prompt = (PROMPT_DIR / "m4-rq-judge.md").read_text(encoding="utf-8")
     revise_prompt = (PROMPT_DIR / "m4-rq-revise.md").read_text(encoding="utf-8")
@@ -262,7 +266,7 @@ def run_rq_lab(model, papers, contexts, problem, solution):
     }, strict=True, max_attempts=1)
     candidates = _normalize_candidates(candidate_reply, papers, problem)
     model_calls = 1
-    screenings, calls = _judge_candidates(model, judge_prompt, candidates, contexts, problem, solution)
+    screenings, calls = _judge_candidates(judge, judge_prompt, candidates, contexts, problem, solution)
     model_calls += calls
 
     revise_rows = [row for row in candidates if screenings[row["candidate_id"]]["status"] == "revise"]
@@ -284,7 +288,7 @@ def run_rq_lab(model, papers, contexts, problem, solution):
             }, strict=True, max_attempts=1)
             model_calls += 1
             _apply_revisions(revised_reply, candidates, screenings)
-        revised_screenings, calls = _judge_candidates(model, judge_prompt, revise_rows, contexts, problem, solution)
+        revised_screenings, calls = _judge_candidates(judge, judge_prompt, revise_rows, contexts, problem, solution)
         model_calls += calls
         screenings.update(revised_screenings)
 
@@ -295,7 +299,7 @@ def run_rq_lab(model, papers, contexts, problem, solution):
                   "merge_candidate_ids": [], "summary": "No accepted RQ candidates."}
     review_history = []
     if selected:
-        set_review = review_rq_set(model, selected, problem, solution)
+        set_review = review_rq_set(judge, selected, problem, solution)
         review_history.append({"stage": "initial", "review": copy.deepcopy(set_review)})
         model_calls += 1
     if selected and len(selected) < 3 and set_review["needs_topup"]:
@@ -316,13 +320,13 @@ def run_rq_lab(model, papers, contexts, problem, solution):
                 row["candidate_id"] = "RQC-T%02d" % index
             existing_ids.add(row["candidate_id"])
         if topup:
-            topup_screenings, calls = _judge_candidates(model, judge_prompt, topup, contexts, problem, solution)
+            topup_screenings, calls = _judge_candidates(judge, judge_prompt, topup, contexts, problem, solution)
             model_calls += calls
             candidates.extend(topup)
             screenings.update(topup_screenings)
             selected = select_rq_brief(candidates, screenings, max_count=3)
             if selected and set_review.get("reviewed_rq_ids") != [row["candidate_id"] for row in selected]:
-                set_review = review_rq_set(model, selected, problem, solution)
+                set_review = review_rq_set(judge, selected, problem, solution)
                 review_history.append({"stage": "after_topup", "review": copy.deepcopy(set_review)})
                 model_calls += 1
 
@@ -347,7 +351,7 @@ def run_rq_lab(model, papers, contexts, problem, solution):
                 row["candidate_id"] = "RQC-R%02d" % index
             existing_ids.add(row["candidate_id"])
         if replacements:
-            replacement_screenings, calls = _judge_candidates(model, judge_prompt, replacements, contexts, problem, solution)
+            replacement_screenings, calls = _judge_candidates(judge, judge_prompt, replacements, contexts, problem, solution)
             model_calls += calls
             candidates.extend(replacements)
             screenings.update(replacement_screenings)
@@ -355,7 +359,7 @@ def run_rq_lab(model, papers, contexts, problem, solution):
                 screenings[replace_id]["status"] = "reject"
                 screenings[replace_id]["reasons"].append("Replaced by the set-level main-claim gap review.")
                 selected = select_rq_brief(candidates, screenings, max_count=3)
-                set_review = review_rq_set(model, selected, problem, solution)
+                set_review = review_rq_set(judge, selected, problem, solution)
                 review_history.append({"stage": "after_replacement", "review": copy.deepcopy(set_review)})
                 model_calls += 1
 
@@ -368,6 +372,7 @@ def run_rq_lab(model, papers, contexts, problem, solution):
     result = {
         "schema_version": "rq-lab-0.1",
         "target_count": 3,
+        "review_supply": _review_supply(model, judge, reviewer is not None),
         "candidate_pool": candidates,
         "screening_report": screening_report,
         "rq_brief": [{"candidate_id": row["candidate_id"], "question": row["question"],

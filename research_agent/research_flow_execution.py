@@ -448,6 +448,16 @@ def _validate_data_contract(workspace: Path, harness: dict) -> dict:
             "datasets": results, "errors": errors}
 
 
+def _smoke_report(output, harness):
+    report = _json(_path(output, "smoke.json"))
+    methods = report.get("methods")
+    if (report.get("ok") is not True or not isinstance(methods, list)
+            or not all(isinstance(method, str) for method in methods)
+            or sorted(methods) != sorted(harness["methods"])):
+        raise ResearchFlowExecutionError("smoke.json must confirm all harness methods")
+    return {"ok": True, "methods": methods}
+
+
 def _harness_command_keys(plan):
     if plan["purpose"] == "validation" and plan.get("validation_mode") != "static":
         return ("validation_command", "experiment_command")
@@ -634,6 +644,9 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
     output = attempt / "output"
     workspace = attempt / "workspace"
     workspace_root = None
+    smoke = config.get("smoke_test", False) if static_validation else False
+    if type(smoke) is not bool:
+        raise ResearchFlowExecutionError("smoke_test must be a boolean")
     reuse = config.get("reuse_workspace") if purpose == "validation" else None
     if reuse is not None:
         if not static_validation or not isinstance(reuse, dict) or not isinstance(reuse.get("path"), str) or not re.fullmatch(r"[0-9a-f]{64}", str(reuse.get("sha256", ""))):
@@ -784,6 +797,11 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
             "files. Experiment metrics are {rows:[{rq_id,method,dataset,condition,split_id,metric,unit,seed,value}]}; "
             "split_id may be omitted and defaults to 'default'. "
             "Use data/config already in the authorized repository; no fabricated results."), "boundary": BOUNDARY}
+    if smoke:
+        task_payload["_execution"]["requirements"] += (
+            " Prepare smoke.py taking output_dir as its only argument. Exercise each method on tiny development "
+            "inputs without formal evaluation, network calls or measurements. Write smoke.json with ok=true "
+            "and methods listing the methods actually exercised, only if all checks pass. Do not run it yourself.")
     if len(json.dumps(task_payload, ensure_ascii=False).encode("utf-8")) > MAX_JSON_BYTES:
         raise ResearchFlowExecutionError("task exceeds JSON size limit")
     attempt.mkdir(parents=True, exist_ok=False)
@@ -810,6 +828,8 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
         plan["reuse_workspace"] = True
     if static_validation:
         plan["validation_mode"] = "static"
+        if smoke:
+            plan["smoke_command"] = ["{python}", "smoke.py", "{output_dir}"]
     if dsh_files is not None:
         plan["dsh_files"] = {path: _file_hash(Path(path), allow_hardlinks=True) for path in dsh_files.values()}
     plan["plan_sha256"] = _unsigned(plan, "plan_sha256")
@@ -821,6 +841,8 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
             "plan_sha256": plan["plan_sha256"], "plan_path": plan["paths"]["plan"], "timeout_seconds": timeout,
             "executable_available": bool(executable), "command_preview": preview, "warnings": warnings,
             "harness": harness, "paths": plan["paths"], "validation_mode": plan.get("validation_mode", "")}
+    if smoke:
+        preview_result["smoke_command"] = plan["smoke_command"]
     if "baseline" in repository:
         preview_result["baseline"] = repository["baseline"]
     return preview_result
@@ -1233,6 +1255,11 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
         if static_validation:
             argv = _expand(harness["experiment_command"], variables)
             scripts = _check_python_entries(argv, workspace)
+            if plan.get("smoke_command"):
+                smoke_argv = _expand(plan["smoke_command"], variables)
+                _check_python_entries(smoke_argv, workspace)
+                run_command(smoke_argv, "smoke", workspace)
+                _smoke_report(output, harness)
             write_json_atomic(output / "static-check.json", {"experiment_entry_checked": True,
                               "python_scripts_compiled": scripts, "experiment_executed": False,
                               "data_readiness": receipt["data_readiness"]})
@@ -1320,6 +1347,8 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
         labels = [row["label"] for row in receipt["commands"]]
         required = ([] if plan.get("reuse_workspace") else ["headless"] if static_validation else
                     ["headless", "validation"] if purpose == "validation" else ["confirmatory"])
+        if plan.get("smoke_command"):
+            required.append("smoke")
         if labels[-len(required):] != required:
             raise ResearchFlowExecutionError("missing actual command receipts")
         for command in receipt["commands"]:
@@ -1335,6 +1364,8 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
         result["harness"] = harness
         if static_validation:
             result["static_checks"] = _json(_path(output, "static-check.json"))
+            if plan.get("smoke_command"):
+                result["smoke_test"] = _smoke_report(output, harness)
         if purpose == "confirmatory":
             task = _json(attempt / "task.json")
             result["metrics"] = _metrics(_path(output, harness["result_file"]), task.get("experiment_plan"), harness)

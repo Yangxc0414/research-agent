@@ -256,6 +256,9 @@ def audit_result_interpretation(model, paper, experiment_plan):
         "rq_details": paper.get("rq_details", {}),
         "answerability_tables": paper.get("answerability_tables", []),
         "answerability_bindings": paper.get("answerability_bindings", []),
+        "answerability_pending": paper.get("answerability_pending", []),
+        "observations": [{k: row[k] for k in ("cell", "mean", "std", "seeds")}
+                         for row in paper.get("bindings", {}).get("cells", [])],
         "result_notes": paper.get("result_notes", {}),
         "claim_scope": experiment_plan.get("claim_scope", {}),
         "rq_designs": experiment_plan.get("rq_designs", [])}, strict=True, max_attempts=1)

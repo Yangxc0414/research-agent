@@ -63,6 +63,8 @@ export function ExecutionStep({ plan, session, purpose, disabled, act, onBusy, r
       <dl className="rf-execution-plan"><dt>本地代理启动命令</dt><dd><pre>{plan.broker_command?.argv.map((arg) => JSON.stringify(arg)).join(" ") || String(plan.command_preview)}</pre></dd>
         <dt>Broker 命令工作目录（工作根内）</dt><dd><code>{plan.broker_command?.cwd || "未提供"}</code></dd>
         <dt>{purpose === "validation" ? "代码准备命令" : "正式实验命令"}</dt><dd><pre>{Array.isArray(plan.command_preview) ? plan.command_preview.map((argument) => JSON.stringify(argument)).join(" ") : plan.command_preview}</pre></dd>
+        {plan.smoke_command && <><dt>额外运行检查</dt><dd><pre>{plan.smoke_command.join(" ")}</pre>
+          此脚本使用本机权限，工作副本不提供系统隔离。检查结果不进入论文。</dd></>}
         <dt>独立研究工作副本</dt><dd><code>{plan.paths?.workspace || "由执行计划指定；请核对登记计划产物"}</code></dd>
         {plan.baseline && <>
           <dt>GitHub 基线</dt><dd>{plan.baseline.mode === "cached" ? <>复用缓存 · <code>{plan.baseline.commit}</code></>
@@ -92,7 +94,7 @@ export function ExecutionStep({ plan, session, purpose, disabled, act, onBusy, r
     {plan && <>
       <p className="rf-muted" id="rf-execution-scope">点击授权会以本机用户权限执行上方命令。授权仅适用于该命令、工作目录和时间预算。</p>
       <div className="rf-actions"><button type="button" className="rf-primary" aria-describedby="rf-execution-scope" disabled={disabled || running || !canExecute} onClick={() => void execute()}>
-        {running ? "执行与核验中，请勿重复提交…" : purpose === "validation" ? "授权准备代码并静态验收" : "授权正式执行并填表"}
+        {running ? "执行与核验中，请勿重复提交…" : plan?.smoke_command ? "授权准备代码并运行轻量检查" : purpose === "validation" ? "授权准备代码并静态验收" : "授权正式执行并填表"}
       </button><button type="button" disabled={disabled || running} onClick={() => void act("ingest_execution", { purpose })}>核对执行回执</button></div>
       <p className="rf-muted">若刷新或断线前已在本地执行，可核对已有回执；这只读取与校验，不再次执行或批准研究。</p>
     </>}

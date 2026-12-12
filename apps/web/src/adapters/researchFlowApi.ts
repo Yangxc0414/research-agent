@@ -71,6 +71,7 @@ export interface ExecutionPlan {
   plan_path: string;
   executable_available: boolean;
   validation_mode?: string;
+  smoke_command?: string[];
   timeout_seconds?: number;
   command_preview: string | string[];
   warnings: string[];
@@ -87,6 +88,8 @@ export interface RQDimension {
   id: string; question: string; kind: "overall" | "diagnostic" | "ablation";
   count: number; denominator: number; frequency: number;
   unassessed_paper_ids?: string[]; unassessed_count?: number; candidate_evidence_count?: number;
+  experiment_coverage?: { present: number; assessed: number; unknown: number; frequency: number | null;
+    papers: Array<{ paper_id: string; status: string; evidence_refs: string[] }> };
   frequency_scope?: string; domain_frequency?: number | null;
   paper_ids: string[]; evidence_refs: string[]; reason: string; selected: boolean;
   design?: {
@@ -290,7 +293,7 @@ export interface FlowIndex {
 export interface CreateFlow {
   domain: string; source: FlowSource; technology_source: FlowSource; allow_network: boolean;
   max_sources?: number; technology_max_sources?: number; observations?: string; repository_url?: string; reading_repository_path?: string;
-  human_reason?: string; allow_publication_lookup?: boolean;
+  human_reason?: string; allow_publication_lookup?: boolean; assess_rq_coverage?: boolean;
 }
 export type FlowAction = "select_problem" | "select_plan" | "ingest_execution" | "confirm_rqs" | "confirm_paper" | "retry" | "revise"
   | "optimize_paper_figure" | "optimize_paper_tables" | "insert_paper_figure";

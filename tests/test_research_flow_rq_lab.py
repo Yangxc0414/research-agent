@@ -62,6 +62,16 @@ class RqLabTest(unittest.TestCase):
             {"candidate_id": "RQC-02", "status": "accept", "scores": {"evidence_strength": 3, "h1_relevance": 3, "novelty": 4, "testability": 4, "feasibility": 2, "consequence": 3, "specificity": 4}, "reasons": ["Useful evaluation gap."], "required_changes": []},
         ]
 
+    def test_explicit_judge_screens_candidates_separately(self):
+        writer = FakeModel(self.candidates, [])
+        judge = FakeModel([], self.screenings)
+        writer.provider_id, writer.model_name = "one", "generator"
+        judge.provider_id, judge.model_name = "two", "reviewer"
+        result = run_rq_lab(writer, self.papers, self.contexts, self.problem, self.solution, reviewer=judge)
+        self.assertEqual(writer.calls, ["rq_candidate_pool"])
+        self.assertEqual(judge.calls, ["rq_candidate_judge", "rq_set_review"])
+        self.assertTrue(result["review_supply"]["independent"])
+
     def test_candidate_pool_and_diverse_brief(self):
         model = FakeModel(self.candidates, self.screenings)
         result = run_rq_lab(model, self.papers, self.contexts, self.problem, self.solution)
@@ -167,6 +177,14 @@ class RqLabTest(unittest.TestCase):
         candidates[0]["evidence_for"][0]["evidence_ref"] = "MISSING"
         with self.assertRaisesRegex(ValueError, "unresolved"):
             run_rq_lab(FakeModel(candidates, self.screenings), self.papers, self.contexts, self.problem, self.solution)
+
+    def test_direct_candidate_survives_truncation_after_diverse_top_three(self):
+        candidates = [{"candidate_id": str(i), "candidate_type": kind,
+                       "h1_link": {"coverage": "direct" if i == 3 else "partial"}}
+                      for i, kind in enumerate(["gap", "mechanism", "transfer", "evaluation"])]
+        scores = {str(i): {"status": "accept", "scores": dict.fromkeys(self.screenings[0]["scores"], 5-i)}
+                  for i in range(4)}
+        self.assertEqual([row["candidate_id"] for row in select_rq_brief(candidates, scores)], ["0", "1", "3"])
 
     def test_selection_requires_direct_h1(self):
         screenings = {row["candidate_id"]: row for row in self.screenings}

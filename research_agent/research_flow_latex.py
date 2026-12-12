@@ -172,6 +172,8 @@ def _result_figure(rq_id, rows, zh, acm=False):
             r"\node[anchor=west,font=\small] at (%.2f,%d) {%.6g};" % (line_width + .15, -index, row["mean"]),
         ])
     caption = rq_id + (" 的同条件代表性观测" if zh else " representative observations under matched conditions")
+    if rows[0].get("stratum"):
+        caption += " — " + rows[0]["stratum"]
     return lines + [r"\end{tikzpicture}", r"\caption{%s}" % _text(caption), r"\end{figure}"]
 
 

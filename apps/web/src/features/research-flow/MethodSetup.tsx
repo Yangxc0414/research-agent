@@ -12,6 +12,7 @@ export function MethodSetup({ session, plan, repositories, disabled, act, settin
     .map((repository) => [repository.url, repository])).values()];
   const [url, setUrl] = useFlowDraft(`${key}:url`, session.config.repository_url ?? "");
   const [path, setPath] = useFlowDraft(`${key}:path`, session.config.repository_path ?? "");
+  const [smokeTest, setSmokeTest] = useState(Boolean(plan?.smoke_command));
   const [refreshBaseline, setRefreshBaseline] = useState(false);
   const [executor, setExecutor] = useState<ExecutionConfiguration | null>(null);
   const [error, setError] = useState("");
@@ -33,7 +34,7 @@ export function MethodSetup({ session, plan, repositories, disabled, act, settin
     <summary>{ready ? "修改原论文仓库" : "配置原论文仓库"}</summary>
     <form onSubmit={(event) => {
       event.preventDefault();
-      void act("retry", { repository_url: url.trim(), repository_path: path.trim(),
+      void act("retry", { smoke_test: smokeTest, repository_url: url.trim(), repository_path: path.trim(),
         ...(url.trim() && refreshBaseline ? { refresh_baseline: true } : {}) });
       setRefreshBaseline(false);
     }}>
@@ -49,6 +50,9 @@ export function MethodSetup({ session, plan, repositories, disabled, act, settin
           <span>{error || (loading ? "正在读取本机执行器…" : selected ? `新计划使用 ${selected.backend} · ${selected.timeout_seconds} 秒` : "请先设置本机的方法执行器。")}</span>
           <button type="button" onClick={openSettings}>去设置</button>
         </div>
+        <label className="rf-check"><input type="checkbox" checked={smokeTest} onChange={event => setSmokeTest(event.target.checked)} />
+          在新计划中加入轻量运行检查。授权后会在本机运行工作副本中的 smoke.py，结果只用于检查各方法能否执行。
+        </label>
         {url.trim() && <label className="rf-check">
           <input type="checkbox" checked={refreshBaseline} onChange={event => setRefreshBaseline(event.target.checked)} />
           刷新基线（重新从 GitHub 拉取）

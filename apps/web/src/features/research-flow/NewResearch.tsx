@@ -13,6 +13,7 @@ export function NewResearch({ capabilities, busy, onCreate }: {
   const [source, setSource] = useState<FlowSource | "">(initialSource);
   const [technologySource, setTechnologySource] = useState<FlowSource | "">(initialSource);
   const [network, setNetwork] = useState(false);
+  const [assessCoverage, setAssessCoverage] = useState(false);
   const [maxSources, setMaxSources] = useState(32);
   const [technologyMaxSources, setTechnologyMaxSources] = useState(24);
   const [observations, setObservations] = useState("");
@@ -38,10 +39,11 @@ export function NewResearch({ capabilities, busy, onCreate }: {
     <p className="rf-kicker">从一个领域开始</p>
     <h1 id="new-research-title">你想研究什么？</h1>
     <p className="rf-muted">先从全文中找到问题，再跨域寻找技术。代码通过静态检查后，确认 RQ 和整篇占位稿，最后执行并填表。</p>
-    <p className="rf-muted">M1 会将研究领域、所选文献的相关片段和你填写的观察发送给本阶段使用的模型服务。</p>
+    <p className="rf-muted">M1 会将研究领域、所选文献的相关片段和你填写的观察发送给本阶段使用的模型服务。已绑定 Judge 时，M1 和 M4 也会向其提供审查材料。</p>
     <form onSubmit={(event) => { event.preventDefault(); if (canStart && source && technologySource) onCreate({
       domain: domain.trim(), source, technology_source: technologySource, allow_network: needsNetwork && network,
       ...(source === "arxiv" && network ? { allow_publication_lookup: true } : {}),
+      ...(assessCoverage ? { assess_rq_coverage: true } : {}),
       max_sources: maxSources, technology_max_sources: technologyMaxSources, ...(observations.trim() ? { observations: observations.trim() } : {}),
       ...(repository.trim() ? { repository_url: repository.trim() } : {}),
       ...(readingRepository.trim() ? { reading_repository_path: readingRepository.trim() } : {}),
@@ -58,6 +60,9 @@ export function NewResearch({ capabilities, busy, onCreate }: {
         {fixtureConflict ? <p className="rf-notice" role="alert">两类来源须同时选择演练语料，或同时选择真实来源。</p> :
           fixture && <p className="rf-notice">当前已选择 fixture 演练；产生的材料不能作为真实科研结果。</p>}
         <details><summary>补充观察与来源范围（可选）</summary><div className="rf-fields">
+          <label className="rf-check"><input type="checkbox" checked={assessCoverage} onChange={event => setAssessCoverage(event.target.checked)} />
+            M4 逐篇核对哪些论文做过对应实验（每篇有可读正文的论文额外调用一次模型）
+          </label>
           <label>实验或讨论观察<textarea value={observations} onChange={(event) => setObservations(event.target.value)} rows={3} placeholder="这是用户观察，不会自动作为已验证证据" /></label>
           <label>已知 baseline 仓库 URL<input type="url" value={repository} onChange={(event) => setRepository(event.target.value)} /></label>
           <label>本地原论文仓库（可选）<input value={readingRepository} maxLength={500} onChange={(event) => setReadingRepository(event.target.value)} />

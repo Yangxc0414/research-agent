@@ -925,6 +925,26 @@ class ResearchFlowPlanTest(unittest.TestCase):
         self.assertEqual(plan["status"], "ready")
         self.assertEqual(plan["question_override_audit"][0]["audit_source"], "semantic_review")
 
+    def test_coverage_separates_precedents_from_candidate_citations(self):
+        from research_agent.research_flow_writing import _assess_rq_coverage
+        papers = [{"paper_id": pid, "coverage": {"state": state}, "evidence_refs": [pid]}
+                  for pid, state in [("A", "available_context"), ("B", "available_context"), ("C", "partial")]]
+        dims = [dict(id="R", question="Which comparisons?", candidate_evidence_count=2), dict(id="S", question="Other?")]
+        contexts = {p["paper_id"]: [p["paper_id"]] for p in papers}
+        def assess(model, prompt, payload, **kwargs):
+            present = payload["paper_id"] == "A"
+            return {"assessments": [dict(rq_id="R", status="present" if present else "absent",
+                                         evidence_refs=["A"] if present else [])]}
+        with patch(MODULE + "._complete_json", side_effect=assess):
+            _assess_rq_coverage(None, papers, contexts, dims)
+            self.assertEqual(dims[0]["candidate_evidence_count"], 2)
+            self.assertEqual(dims[0]["experiment_coverage"]["frequency"], 0.5)
+            self.assertEqual(dims[0]["experiment_coverage"]["unknown"], 1)
+            self.assertIsNone(dims[1]["experiment_coverage"]["frequency"])
+            papers[0]["evidence_refs"] = ["B"]
+            with self.assertRaisesRegex(ValueError, "coverage evidence"):
+                _assess_rq_coverage(None, papers, contexts, dims)
+
     def test_brief_frequency_marks_unassessed_papers(self):
         prior = [{"candidate_id": "RQ1", "question": "Does the complete method beat the baseline?",
                   "kind": "overall", "evidence_for": [{"paper_id": "doi:10.1234/archive", "evidence_ref": "SP1"}]}]
@@ -934,9 +954,19 @@ class ResearchFlowPlanTest(unittest.TestCase):
         self.assertEqual(dimension["unassessed_count"], 2)
         self.assertIsNone(dimension["domain_frequency"])
 
+    def test_scope_rejects_changed_splits_and_seeds(self):
+        ids = self.matrix["default_selected_ids"]
+        base = build_experiment_plan(self.matrix, ids, CONFIG)
+        q, d = _claim_scope_binding(base["questions"], base["rq_designs"], base["seeds"])
+        scope = seal(dict(coherent=True, affects_main_claim=False, allowed_scope="main_claim",
+                          reviewed_rq_ids=ids, reviewed_questions_sha256=q, reviewed_design_sha256=d), "sha256")
+        for change in ({"splits": ["seen", "unseen"]}, {"seeds": [3]}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "design fingerprint"):
+                build_experiment_plan(self.matrix, ids, dict(CONFIG, claim_scope=scope, **change))
+
     def test_claim_scope_is_bound_into_experiment_plan(self):
         base = build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], CONFIG)
-        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"])
+        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"], base["seeds"])
         scope = {"coherent": True, "affects_main_claim": False, "allowed_scope": "main_claim",
                  "missing_comparison": "", "summary": "Matched controls support the main claim.",
                  "reviewed_rq_ids": self.matrix["default_selected_ids"],
@@ -949,7 +979,7 @@ class ResearchFlowPlanTest(unittest.TestCase):
 
     def test_claim_scope_can_block_main_claim(self):
         base = build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], CONFIG)
-        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"])
+        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"], base["seeds"])
         scope = {"coherent": False, "affects_main_claim": True, "allowed_scope": "none",
                  "missing_comparison": "The matched control is missing.", "summary": "The main claim is unsupported.",
                  "reviewed_rq_ids": self.matrix["default_selected_ids"],
@@ -961,7 +991,7 @@ class ResearchFlowPlanTest(unittest.TestCase):
 
     def test_claim_scope_rejects_stale_question_or_design_fingerprint(self):
         base = build_experiment_plan(self.matrix, self.matrix["default_selected_ids"], CONFIG)
-        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"])
+        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"], base["seeds"])
         for field in ("reviewed_questions_sha256", "reviewed_design_sha256"):
             scope = {"coherent": True, "affects_main_claim": False, "allowed_scope": "main_claim",
                      "missing_comparison": "", "summary": "Matched controls support the main claim.",
@@ -1027,7 +1057,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
     def test_paper_inherits_claim_scope_from_plan(self):
         rq = matrix()
         base = build_experiment_plan(rq, rq["default_selected_ids"], CONFIG)
-        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"])
+        question_hash, design_hash = _claim_scope_binding(base["questions"], base["rq_designs"], base["seeds"])
         scope = {"coherent": True, "affects_main_claim": False, "allowed_scope": "main_claim",
                  "missing_comparison": "", "summary": "Matched controls support the main claim.",
                  "reviewed_rq_ids": rq["default_selected_ids"],
@@ -1745,6 +1775,33 @@ class ResearchFlowPaperTest(unittest.TestCase):
 
 
 class ResearchFlowFillTest(unittest.TestCase):
+    def test_summary_covers_opposite_splits_and_all_methods_in_any_order(self):
+        from research_agent.research_flow_writing import _result_notes
+        rows = [{"cell": dict(rq_id="R", method=method, dataset="toy", split_id=split,
+                              condition="normal", metric="score", unit="%"), "mean": mean}
+                for split, score in [("seen", 80), ("unseen", 45)]
+                for method, mean in [("base", 60), ("new", score), ("control", 55)]]
+        details = {"R": {"kind": "overall"}}
+        result = _result_notes(details, rows, "en")
+        self.assertEqual(result, _result_notes(details, rows[::-1], "en"))
+        for phrase in ("split seen", "split unseen", "new 80", "new 45", "control 55"):
+            self.assertIn(phrase, result[0]["abstract"])
+
+    def test_audit_rerenders_without_losing_the_original_paper_binding(self):
+        from research_agent.research_flow_writing import apply_interpretation_audit, _render, render_working_latex
+        filled = fill_working_draft(self.paper, self.plan, self.receipt)
+        self.assertTrue(filled["answerability_pending"])
+        rows = [dict(rq_id=rq, status="supported", claim_revision_needed=False) for rq in self.plan["rq_ids"]]
+        reviewed = apply_interpretation_audit(filled, dict(status="complete", rqs=rows))
+        self.assertEqual(reviewed["interpretation_status"], "needs_input")
+        rows[0]["status"] = "contradicted"
+        reviewed = apply_interpretation_audit(filled, dict(status="complete", rqs=rows))
+        self.assertEqual(reviewed["bindings"]["source_paper_sha256"], self.paper["paper_sha256"])
+        self.assertEqual(reviewed["markdown"], _render(reviewed))
+        self.assertEqual(reviewed["latex"], render_working_latex(reviewed))
+        self.assertIn("contradicted", reviewed["markdown"])
+        self.assertIn("contradicted", reviewed["latex"])
+
     def test_fill_works_without_overall_rq(self):
         def edit(reply):
             for dimension in reply["dimensions"]:
@@ -1888,6 +1945,16 @@ class ResearchFlowFillTest(unittest.TestCase):
                             and item["reason"] == "missing_or_inconsistent_bound_values"
                             and item.get("dimension_values", {}).get("group_name") == "B"
                             for item in result["answerability_pending"]))
+        partial = copy.deepcopy(receipt)
+        for row in partial["metrics"]["rows"]:
+            if row.get("group_name") == "A" and row["seed"] == 7:
+                del row["benign_count"]
+        incomplete = fill_working_draft(paper, plan, partial)
+        group_a = next(row for row in incomplete["answerability_tables"][0]["rows"] if row["group_name"] == "A")
+        self.assertEqual(group_a["benign_count"], "xxx")
+        self.assertNotEqual(group_a["mean_utility"], "xxx")
+        self.assertTrue(any(item["reason"] == "missing_column_seeds" and item["missing_seeds"] == [7]
+                            for item in incomplete["answerability_pending"]))
         duplicate = copy.deepcopy(receipt)
         duplicate["metrics"]["rows"].append(copy.deepcopy(next(row for row in rows if row.get("group_name") == 0)))
         with self.assertRaisesRegex(ValueError, "duplicate answerability row_key"):

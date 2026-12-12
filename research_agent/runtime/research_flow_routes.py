@@ -21,6 +21,7 @@ class ResearchFlowCreate(BaseModel):
     technology_source: Literal["local", "real", "arxiv", "fixture"] = "local"
     allow_network: bool = False
     allow_publication_lookup: bool = False
+    assess_rq_coverage: bool = Field(default=False, strict=True)
     max_sources: Optional[int] = Field(default=None, ge=1, le=50, strict=True)
     technology_max_sources: Optional[int] = Field(default=None, ge=1, le=50, strict=True)
     observations: str = Field(default="", max_length=20000)

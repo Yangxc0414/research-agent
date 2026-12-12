@@ -330,18 +330,24 @@ def _override_binding_design(design):
             "rationale", "decision_criteria", "answerability")}
 
 
-def _claim_scope_binding(questions, designs):
+def _review_design(design, seeds):
+    if design is None:
+        return None
+    return dict(_override_binding_design(design), splits=design["splits"], seeds=seeds)
+
+
+def _claim_scope_binding(questions, designs, seeds):
     question_hash = canonical_sha256([{"candidate_id": row["id"], "question": row["question"]} for row in questions])
     design_hash = canonical_sha256([{"rq_id": row["rq_id"],
-        "design": _override_binding_design({key: value for key, value in row.items() if key not in ("rq_id", "splits")})}
+        "design": _review_design(row, seeds)}
         for row in designs])
     return question_hash, design_hash
 
 
-def _validate_claim_scope_binding(claim_scope, questions, designs):
+def _validate_claim_scope_binding(claim_scope, questions, designs, seeds):
     if claim_scope is None:
         return
-    question_hash, design_hash = _claim_scope_binding(questions, designs)
+    question_hash, design_hash = _claim_scope_binding(questions, designs, seeds)
     if claim_scope.get("reviewed_questions_sha256") != question_hash:
         raise ValueError("claim_scope question fingerprint does not match the final RQ set")
     if claim_scope.get("reviewed_design_sha256") != design_hash:
@@ -451,7 +457,45 @@ def _data_contract_summary(harness):
             "pending_validation_is_design_gap": False}
 
 
-def _generate_matrix_from_brief(literature, problem, solution, harness, model, rq_brief):
+def _assess_rq_coverage(model, papers, contexts, dimensions):
+    """Classify experimental precedents separately from papers motivating an RQ."""
+    questions = {row["id"]: row["question"] for row in dimensions}
+    prompt = (_PAPER_POLICY_ROOT / "prompts" / "m4-coverage.md").read_text(encoding="utf-8")
+    records = {rid: [] for rid in questions}
+    for paper in papers:
+        pid = paper["paper_id"]
+        rows = []
+        if contexts.get(pid):
+            reply = _complete_json(model, prompt, {"task": "rq_paper_coverage", "paper_id": pid,
+                                   "questions": questions, "contexts": contexts[pid]}, strict=True, max_attempts=1)
+            rows = reply.get("assessments") if isinstance(reply, dict) else None
+            if not isinstance(rows, list):
+                raise ValueError("coverage requires assessments")
+        seen = set()
+        for row in rows:
+            rid = row.get("rq_id") if isinstance(row, dict) else None
+            if not isinstance(rid, str) or rid not in records or rid in seen:
+                raise ValueError("unknown or duplicate coverage RQ")
+            seen.add(rid)
+            status, refs = row.get("status"), row.get("evidence_refs", [])
+            if (status not in ("present", "absent", "unknown") or not isinstance(refs, list)
+                    or any(not isinstance(ref, str) or ref not in paper["evidence_refs"] for ref in refs)
+                    or (status == "present" and not refs)):
+                raise ValueError("invalid paper coverage evidence")
+            if status == "absent" and paper["coverage"]["state"] != "available_context":
+                status = "unknown"
+            records[rid].append({"paper_id": pid, "status": status, "evidence_refs": sorted(set(refs))})
+        for rid in questions.keys() - seen:
+            records[rid].append({"paper_id": pid, "status": "unknown", "evidence_refs": []})
+    for dim in dimensions:
+        entries = records[dim["id"]]
+        present = sum(item["status"] == "present" for item in entries)
+        assessed = sum(item["status"] != "unknown" for item in entries)
+        dim["experiment_coverage"] = {"present": present, "assessed": assessed, "unknown": len(entries) - assessed,
+                                      "frequency": present / assessed if assessed else None, "papers": entries}
+
+
+def _generate_matrix_from_brief(literature, problem, solution, harness, model, rq_brief, assess_coverage=False):
     papers, contexts, disclosure, warnings, fixture = _paper_contexts(literature)
     capabilities = _capabilities(harness)
     if not rq_brief:
@@ -546,13 +590,20 @@ def _generate_matrix_from_brief(literature, problem, solution, harness, model, r
             if completed:
                 design["answerability_metric_completions"] = completed
     all_paper_ids = {paper["paper_id"] for paper in papers}
+    brief_by_id = {row["candidate_id"]: row for row in rq_brief}
     for dim in dimensions:
+        brief = brief_by_id[dim["id"]]
+        for key in ("candidate_type", "h1_link", "falsifier"):
+            if key in brief:
+                dim[key] = copy.deepcopy(brief[key])
         assessed = set(dim.get("paper_ids") or [])
         dim["unassessed_paper_ids"] = sorted(all_paper_ids - assessed)
         dim["unassessed_count"] = len(dim["unassessed_paper_ids"])
         dim["candidate_evidence_count"] = len(assessed)
         dim["frequency_scope"] = "candidate_evidence_only"
         dim["domain_frequency"] = None
+    if assess_coverage:
+        _assess_rq_coverage(model, papers, contexts, dimensions)
     audit_prompt = (_PAPER_POLICY_ROOT / "prompts" / "m4-rq-design-audit.md").read_text(encoding="utf-8")
     semantic = _complete_json(model, audit_prompt, {"task": "audit_rq_designs_for_brief",
                               "dimensions": dimensions, "contexts": contexts, "problem": problem,
@@ -596,9 +647,9 @@ def _generate_matrix_from_brief(literature, problem, solution, harness, model, r
     return _seal(result, "matrix_sha256")
 
 
-def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness: dict, *, model=None, rq_brief=None) -> dict:
+def generate_rq_matrix(literature: dict, problem: dict, solution: dict, harness: dict, *, model=None, rq_brief=None, assess_coverage=False) -> dict:
     if rq_brief is not None:
-        return _generate_matrix_from_brief(literature, problem, solution, harness, model, rq_brief)
+        return _generate_matrix_from_brief(literature, problem, solution, harness, model, rq_brief, assess_coverage)
     papers, contexts, disclosure, warnings, fixture = _paper_contexts(literature)
     capabilities = _capabilities(harness)
     model = _port(model, "experiment", "M4 semantic experiment RQ matrix")
@@ -1270,7 +1321,7 @@ def build_experiment_plan(matrix, selected_ids: list, config: dict) -> dict:
             if any(split not in result["splits"] for split in splits):
                 raise ValueError("unsupported splits outside configured splits")
             designs.append(dict(design, rq_id=rid, splits=splits))
-    _validate_claim_scope_binding(claim_scope, questions, designs)
+    _validate_claim_scope_binding(claim_scope, questions, designs, result["seeds"])
     for audit in question_override_audit:
         if not audit["ok"] or audit["revision_level"] == "research_target":
             gaps.append({"rq_id": audit["rq_id"], "code": "question_override_requires_review",
@@ -1318,7 +1369,7 @@ def _validate_plan(plan):
         if any(split not in config["splits"] for split in splits):
             raise ValueError("unsupported splits outside configured splits")
         designs.append(dict(design, rq_id=rid, splits=splits))
-    _validate_claim_scope_binding(plan.get("claim_scope"), plan.get("questions") or [], designs)
+    _validate_claim_scope_binding(plan.get("claim_scope"), plan.get("questions") or [], designs, config["seeds"])
     if (rq_ids != plan.get("rq_ids") or plan.get("rq_designs") != designs
             or plan.get("cells") != _cells(designs) or plan.get("seeds") != config["seeds"]):
         raise ValueError("experiment plan cells/questions/seeds drift")
@@ -2683,7 +2734,7 @@ def _result_figures(cell_bindings, receipt_hash):
     figures = []
     for (rq_id, metric, unit), rows in grouped.items():
         rows = sorted(rows, key=lambda row: (
-            row["cell"]["method"], row["cell"]["condition"],
+            row["cell"]["dataset"], row["cell"]["method"], row["cell"]["condition"],
             row["cell"].get("split_id", DEFAULT_SPLIT)
         ))
         values = [float(row["mean"]) for row in rows]
@@ -2704,8 +2755,8 @@ def _result_figures(cell_bindings, receipt_hash):
             cell = row["cell"]
             value = float(row["mean"])
             y = top + index * row_height
-            label = "%s / %s / %s / %s" % (
-                cell["method"], cell["condition"], cell.get("split_id", DEFAULT_SPLIT), cell["metric"]
+            label = "%s / %s / %s / %s / %s" % (
+                cell["dataset"], cell["method"], cell["condition"], cell.get("split_id", DEFAULT_SPLIT), cell["metric"]
             )
             value_x = left + (value - low) / span * (right - left)
             bar_start, bar_end = sorted((baseline, value_x))
@@ -2739,29 +2790,29 @@ def _result_notes(rq_details, cell_bindings, language):
         key = tuple(cell[field] for field in CELL_FIELDS if field != "method")
         groups.setdefault(cell["rq_id"], {}).setdefault(key, []).append(binding)
     notes, plot_groups = {}, {}
-    for rq_id, by_key in groups.items():
-        # Preserve registered RQ/method/condition/metric order; never select by observed coverage.
-        rows = list(by_key.values())[0][:2]
-        cell = rows[0]["cell"]
-        values = ["%s %.6g" % (row["cell"]["method"], row["mean"]) for row in rows]
-        if language == "zh":
-            notes[rq_id] = ("在 %(dataset)s 的 %(condition)s 条件与 %(split_id)s 切分下，"
-                            "%(metric)s（%(unit)s）的实测均值为" % cell) + "、".join(values) + "。"
-        else:
-            notes[rq_id] = ("On %(dataset)s under %(condition)s (split %(split_id)s), the measured mean "
-                            "for %(metric)s (%(unit)s) was " % cell) + " and ".join(values) + "."
-        if len(rows) == 2:
-            first, second = rows
-            difference = second["mean"] - first["mean"]
-            if math.isfinite(difference):
-                a, b = first["cell"]["method"], second["cell"]["method"]
-                notes[rq_id] += (" %s 相对 %s 的差值为 %.6g。" if language == "zh" else
-                                 " %s minus %s was %.6g.") % (b, a, difference)
-        plot_groups[rq_id] = [{"method": row["cell"]["method"], "mean": row["mean"]} for row in rows]
-    overall = next((rq for rq, detail in rq_details.items() if detail["kind"] == "overall"), next(iter(rq_details)))
-    scope = ("这些读数对应上述测试条件。" if language == "zh" else " These observations apply to the tested conditions.")
+    zh = language == "zh"
+    for rq_id, by_key in sorted(groups.items()):
+        observations = []
+        for key, group in sorted(by_key.items()):
+            rows = sorted(group, key=lambda row: row["cell"]["method"])
+            cell = rows[0]["cell"]
+            values = ["%s %.6g" % (row["cell"]["method"], row["mean"]) for row in rows]
+            template = ("在 %(dataset)s 的 %(condition)s 条件与 %(split_id)s 切分下，%(metric)s（%(unit)s）的实测均值为"
+                        if zh else "On %(dataset)s under %(condition)s (split %(split_id)s), the measured mean for %(metric)s (%(unit)s) was ")
+            observations.append(template % cell + ("、" if zh else ", ").join(values) + ("。" if zh else "."))
+            # Keep the existing representative plot, with a deterministic, labelled stratum.
+            if rq_id not in plot_groups:
+                label = "%(dataset)s / %(condition)s / %(split_id)s / %(metric)s (%(unit)s)" % cell
+                plot_groups[rq_id] = [{"method": row["cell"]["method"], "mean": row["mean"], "stratum": label}
+                                      for row in rows]
+        notes[rq_id] = " ".join(observations)
+    overall = sorted(rq for rq, detail in rq_details.items() if detail["kind"] == "overall")
+    summary = " ".join(notes[rq] for rq in overall)
+    if not overall or len(summary) > 900:
+        summary = ("各条件的分项结果见实验部分，未汇总为单一总体效应。" if zh else
+                   "See the stratified experimental results. No pooled effect is reported.")
     for section in ("abstract", "introduction", "conclusion"):
-        notes[section] = notes[overall] + scope
+        notes[section] = summary
     return notes, plot_groups
 
 
@@ -2777,7 +2828,8 @@ def apply_interpretation_audit(paper, audit):
         if not isinstance(rows, list) or {row.get("rq_id") for row in rows if isinstance(row, dict)} != set(result.get("rq_details", {})):
             raise ValueError("interpretation audit RQ coverage mismatch")
         needs_input = any(row.get("status") != "supported" or row.get("claim_revision_needed") is not False for row in rows)
-    result["interpretation_status"] = "needs_input" if needs_input else "ready_for_human_review"
+    incomplete = bool(result.get("answerability_pending")) or not result["audit"]["ok"]
+    result["interpretation_status"] = "needs_input" if needs_input or incomplete else "ready_for_human_review"
     result["audit"]["checks"]["interpretation_reviewed"] = not needs_input
     result["audit"]["checks"]["automatic_conclusion_suppressed"] = result["audit"]["checks"].get("automatic_conclusion_suppressed", False) or needs_input
     if needs_input:
@@ -2790,7 +2842,9 @@ def apply_interpretation_audit(paper, audit):
                         "Interpretation pending: one or more RQs are contradicted, inconclusive or require claim revision; no automatic summary statement is generated.")
         for section in ("abstract", "introduction", "conclusion"):
             result["result_notes"][section] = pending_note
-    result["bindings"]["source_paper_sha256"] = paper_hash
+    result["bindings"]["pre_audit_sha256"] = paper_hash
+    result["markdown"] = _render(result)
+    result["latex"] = render_working_latex(result)
     return _seal(result, "paper_sha256")
 
 
@@ -2956,8 +3010,21 @@ def fill_working_draft(paper, experiment_plan, receipt) -> dict:
                     eligible = [row for row in eligible if row.get("metric") == binding["metric"] and row.get("unit") == binding["unit"]]
                     values = [row["value"] for row in eligible]
                 else:
-                    values = [row.get(binding["field"]) for row in eligible
-                              if type(row.get(binding["field"])) in (int, float) and math.isfinite(row.get(binding["field"]))]
+                    eligible = [row for row in eligible if type(row.get(binding["field"])) in (int, float)
+                                and math.isfinite(row[binding["field"]])]
+                    values = [row[binding["field"]] for row in eligible]
+                # A different metric, method or condition must not supply a missing seed.
+                if values and coverage.get("seeds", "all_planned") == "all_planned":
+                    by_cell = {}
+                    for item in eligible:
+                        by_cell.setdefault(_cell_values(item), set()).add(item["seed"])
+                    missing = sorted(set(seeds) - set.intersection(*by_cell.values()))
+                    if missing:
+                        filled[column_key] = "xxx"
+                        answerability_pending.append({"rq_id": table["rq_id"], "column": column_key,
+                            "dimension_values": dict(zip(row_key, key)), "reason": "missing_column_seeds",
+                            "expected_seeds": list(seeds), "missing_seeds": missing})
+                        continue
                 if not values or (binding["aggregation"] == "value" and len(set(values)) > 1):
                     filled[column_key] = "xxx"
                     answerability_pending.append({"rq_id": table["rq_id"], "column": column_key,

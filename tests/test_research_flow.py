@@ -10,7 +10,8 @@ from unittest import mock
 
 from research_agent.canonical import canonical_sha256
 from research_agent.models import GatewayStore, ModelGateway, ModelRequiredError, ModelTurnPending, SessionKeyStore
-from research_agent.research_flow import ResearchFlowConflict, ResearchFlowError, ResearchFlowService, _quote_spans, _source_context, _review_design
+from research_agent.research_flow import ResearchFlowConflict, ResearchFlowError, ResearchFlowService, _quote_spans, _source_context
+from research_agent.research_flow_writing import _review_design
 from research_agent.research_flow_execution import execute_prepared
 from research_agent.research_flow_reading import model_input_budget
 from research_agent.storage import sha256_file, write_json_atomic
@@ -370,7 +371,7 @@ for cell in plan['cells']:
         internal = self.service._load(state["session_id"])
         stored = self.service._artifact(internal, "experiment")
         selected = artifact["matrix"]["default_selected_ids"]
-        design_hash = canonical_sha256([{"rq_id": row["id"], "design": _review_design(row["design"])}
+        design_hash = canonical_sha256([{"rq_id": row["id"], "design": _review_design(dict(row["design"], splits=["default"]), [1, 2])}
                                         for row in artifact["matrix"]["dimensions"] if row["id"] in selected])
         stored["rq_lab"]["set_review"].update({"coherent": False, "affects_main_claim": True,
             "allowed_scope": "none", "missing_comparison": "The matched simple-baseline control is missing.",
@@ -388,7 +389,7 @@ for cell in plan['cells']:
         state = self.through_rqs()
         artifact = self.artifact(state, "experiment")
         selected = artifact["matrix"]["default_selected_ids"]
-        design_hash = canonical_sha256([{"rq_id": row["id"], "design": _review_design(row["design"])}
+        design_hash = canonical_sha256([{"rq_id": row["id"], "design": _review_design(dict(row["design"], splits=["default"]), [1, 2])}
                                         for row in artifact["matrix"]["dimensions"] if row["id"] in selected])
         internal = self.service._load(state["session_id"])
         stored = self.service._artifact(internal, "experiment")
@@ -427,6 +428,12 @@ for cell in plan['cells']:
             state = self.act(state, "confirm_rqs", {"selected_ids": selected, "config": config})
         self.assertEqual(state["stages"][3]["status"], "needs_input")
         self.assertIn("matched history-only control", state["stages"][3]["error"])
+        revised = self.act(state, "revise", {"from_stage": "method"})
+        plan = self.artifact(revised, "method")["execution_plan"]
+        task = json.loads((self.project / plan["paths"]["task"]).read_text(encoding="utf-8"))
+        self.assertIn("matched history-only control", task["method_revision_request"]["missing_comparison"])
+        self.assertNotIn("rq_set_review", revised["config"])
+        self.assertEqual(task["method_revision_request"]["matrix_sha256"], artifact["matrix"]["matrix_sha256"])
 
     def test_h4_rejects_invalid_final_inputs_before_model_review(self):
         state = self.through_rqs()
@@ -1219,6 +1226,19 @@ for cell in plan['cells']:
         self.assertNotIn("display_tables", paper)
         self.assertTrue(paper["tables"])
         self.assertTrue(paper["audit"]["ok"])
+
+    def test_research_context_survives_method_and_final_review(self):
+        state = self.through_paper()
+        plan = self.artifact(state, "method")["execution_plan"]
+        task = json.loads((self.project / plan["paths"]["task"]).read_text(encoding="utf-8"))
+        self.assertTrue(task["problem"]["research_judgment"])
+        self.assertTrue(task["problem"]["main_rq_draft"])
+        self.assertTrue(task["solution"]["scope_contract"])
+        final = [row for row in self.model.tasks if row.get("task") == "rq_set_review"][-1]
+        self.assertEqual(final["problem"]["research_judgment"], task["problem"]["research_judgment"])
+        self.assertTrue(final["solution"]["contrast_contract"])
+        self.assertTrue(final["selected_rqs"][0]["h1_link"])
+        self.assertEqual(final["selected_rqs"][0]["design"]["seeds"], [1, 2])
 
     def test_m5_audit_receives_upstream_research_contracts(self):
         state = self.through_paper()

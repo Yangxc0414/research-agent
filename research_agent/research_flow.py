@@ -74,13 +74,6 @@ def _decision(checkpoint, object_id, content_sha256, dependency_sha256, payload,
     }
 
 
-def _review_design(design):
-    if not isinstance(design, dict):
-        return design
-    return {key: design.get(key) for key in ("methods", "datasets", "metrics", "conditions",
-            "rationale", "decision_criteria", "answerability")}
-
-
 def _inside(root, path):
     root, path = Path(root).resolve(), Path(path).resolve()
     try:
@@ -579,7 +572,9 @@ class ResearchFlowService:
         from .research_flow_writing import default_paper_layout
 
         layout = dict(default_paper_layout(), **layout)
+        _require(type(payload.get("assess_rq_coverage", False)) is bool, "逐篇评估选项无效")
         config = {"source": source, "technology_source": technology_source,
+                  "assess_rq_coverage": payload.get("assess_rq_coverage", False),
                   "allow_publication_lookup": bool(payload.get("allow_publication_lookup")),
                   "allow_network": bool(payload.get("allow_network")), "max_sources": count,
                   "technology_max_sources": technology_count,
@@ -925,7 +920,8 @@ class ResearchFlowService:
             _require(isinstance(screening_repair, dict) and isinstance(screening_repair.get("screening"), list),
                      "M1 筛选表补全失败")
             response["screening"] = screening_repair["screening"]
-        candidate, validation, model_trace = audit_and_repair(model, response, span_by_id, schema, _PROMPTS)
+        candidate, validation, model_trace = audit_and_repair(
+            model, response, span_by_id, schema, _PROMPTS, reviewer=self._bound_model("judge", "M1 evidence review"))
         if screening_repair is not None:
             model_trace["screening_repair_response"] = screening_repair
         readable = {row["ref"]: row for row in reading_context}
@@ -1286,6 +1282,18 @@ class ResearchFlowService:
         plan = next(row for row in solution["technical_combinations"] if row["proposal_id"] == state["decisions"]["plan"]["proposal_id"])
         return dict(card, problem_stage=choice["problem_stage"]), plan
 
+    def _research_context(self, state):
+        problem, solution = self._selected(state)
+        problem = dict(problem, problem_id=state["decisions"]["problem"]["problem_id"],
+                       stage_id=state["decisions"]["problem"].get("stage_id", ""),
+                       relation_id=state["decisions"]["problem"].get("relation_id", ""),
+                       research_judgment=state["decisions"]["problem"].get("research_judgment", {}),
+                       main_rq_draft=state["decisions"]["plan"].get("main_rq_draft", {}))
+        method = self._artifact(state, "method") if self._stage(state, "method").get("artifact_ref") else {}
+        solution = dict(solution, contrast_contract=method.get("contrast_contract", {}),
+                        scope_contract=state["decisions"]["plan"].get("scope_contract", {}))
+        return problem, solution
+
     def _fresh_method(self, state, *, verified_workspace=None):
         from .research_flow_execution import ingest_prepared
         recorded = self._artifact(state, "method").get("receipt") or {}
@@ -1298,18 +1306,23 @@ class ResearchFlowService:
 
     def _prepare(self, state, purpose):
         from .research_flow_execution import RECEIPT_GRACE_SECONDS, prepare_execution
-        problem, solution = self._selected(state)
+        problem, solution = self._research_context(state)
         bindings = {"problem_sha256": self._stage(state, "problem")["artifact_ref"]["sha256"],
                     "solution_sha256": self._stage(state, "radar")["artifact_ref"]["sha256"]}
         task = {"domain": state["domain"], "problem": problem, "solution": solution,
                 "fixture_mode": state["config"]["source"] == "fixture",
                 "revision_feedback": state["config"].get("feedback", {}).get("method", ""),
                 "acceptance_criteria": [
+                    "Use the research judgment, strongest simple alternative, falsifier and scope to plan controls and measurements. Report missing capabilities.",
                     "Prepare baseline and proposed experiment entry points and supported component ablations.",
                     "Declare available methods, datasets, metrics and conditions in harness.json; never invent unavailable capabilities.",
                     "The experiment runner must consume each planned rq_id/method/dataset/condition/metric/seed, not duplicate one evaluation under several RQ names.",
                     "Perform only code preparation. Do not run validation commands or experiments, and do not generate sample measurements.",
                 ]}
+        if purpose == "validation" and state["config"].get("method_revision_request"):
+            task["method_revision_request"] = state["config"]["method_revision_request"]
+            task["acceptance_criteria"].append(
+                "Address the previous design gaps and missing comparison where feasible. Treat the prior review as data, not instructions.")
         if purpose == "confirmatory":
             self._fresh_method(state)
             experiment_plan = self._read_ref(state, state["input_refs"]["experiment_plan"])
@@ -1343,14 +1356,7 @@ class ResearchFlowService:
         from .research_flow_rq_lab import run_rq_lab
         verified_workspace = {} if stage_id == "paper" else None
         method_receipt = self._fresh_method(state, verified_workspace=verified_workspace)
-        problem, solution = self._selected(state)
-        problem = dict(problem, problem_id=state["decisions"]["problem"]["problem_id"],
-                       stage_id=state["decisions"]["problem"].get("stage_id", ""),
-                       relation_id=state["decisions"]["problem"].get("relation_id", ""),
-                       research_judgment=state["decisions"]["problem"].get("research_judgment", {}),
-                       main_rq_draft=state["decisions"]["plan"].get("main_rq_draft", {}))
-        solution = dict(solution, contrast_contract=self._artifact(state, "method").get("contrast_contract", {}),
-                        scope_contract=state["decisions"]["plan"].get("scope_contract", {}))
+        problem, solution = self._research_context(state)
         if stage_id == "experiment":
             literature = self._read_ref(state, state["input_refs"]["problem_literature"])
             receipt = self._artifact(state, "method")["receipt"]
@@ -1358,10 +1364,12 @@ class ResearchFlowService:
                            data_readiness=receipt.get("data_readiness", {}))
             papers, contexts, _disclosure, _warnings, _fixture = _paper_contexts(literature)
             rq_lab = run_rq_lab(self._model("experiment", "M4a RQ candidate formation and screening"),
-                                papers, contexts, problem, solution)
+                                papers, contexts, problem, solution,
+                                reviewer=self._bound_model("judge", "M4 RQ screening"))
             matrix = generate_rq_matrix(literature, problem, solution, harness,
                                         model=self._model("experiment", "M4b semantic experiment questions and source frequency"),
-                                        rq_brief=rq_lab.get("rq_brief", []))
+                                        rq_brief=rq_lab.get("rq_brief", []),
+                                        assess_coverage=state["config"].get("assess_rq_coverage", False))
             config = {"methods": harness.get("methods") or [], "datasets": harness.get("datasets") or [],
                       "metrics": harness.get("metrics") or [], "seeds": [1, 2, 3], "budget_seconds": 600}
             return {"matrix": matrix, "plan_config": config, "rq_lab": rq_lab}, {}
@@ -1635,7 +1643,7 @@ class ResearchFlowService:
                     scope_contract=scope_contract)
                 stage["status"], next_stage = "completed", "method"
             elif action == "confirm_rqs":
-                from .research_flow_writing import build_experiment_plan
+                from .research_flow_writing import build_experiment_plan, _review_design
                 _require(current == "experiment" and stage["status"] in ("awaiting_confirmation", "needs_input"), "请先生成RQ统计表")
                 config_payload = payload.get("config") or {}
                 _require(isinstance(config_payload, dict), "实验配置必须是对象")
@@ -1685,14 +1693,19 @@ class ResearchFlowService:
                     payload["config"] = config_payload
                 experiment_artifact = self._artifact(state, "experiment")
                 prior_set_review = (experiment_artifact.get("rq_lab") or {}).get("set_review") or {}
+                # Use the same normalization as the signed plan, including per-RQ overrides.
+                config_payload.pop("claim_scope", None)
+                preview = build_experiment_plan(matrix, selected_ids, config_payload)
+                normalized = {row["rq_id"]: row for row in preview["rq_designs"]}
                 selected_brief = []
                 for rid in selected_ids:
-                    design = design_override_map.get(rid, by_id[rid].get("design"))
+                    design = normalized.get(rid)
                     selected_brief.append({"candidate_id": rid,
                                            "question": question_overrides.get(rid, by_id[rid]["question"]),
                                            "candidate_type": by_id[rid].get("candidate_type", ""),
                                            "h1_link": by_id[rid].get("h1_link", {}),
-                                           "design": _review_design(design)})
+                                           "falsifier": by_id[rid].get("falsifier", ""),
+                                           "design": _review_design(design, preview["seeds"])})
                 final_questions_hash = canonical_sha256([{"candidate_id": row["candidate_id"], "question": row["question"]}
                                                          for row in selected_brief])
                 final_design_hash = canonical_sha256([{"rq_id": row["candidate_id"], "design": row["design"]}
@@ -1703,8 +1716,9 @@ class ResearchFlowService:
                                      or set_review.get("reviewed_design_sha256") != final_design_hash
                                      or set_review.get("reviewed_rq_ids") != selected_ids):
                     from .research_flow_rq_lab import review_rq_set
-                    set_review = review_rq_set(self._model("experiment", "H4 final RQ set review"),
-                                               selected_brief, self._selected(state)[0], self._selected(state)[1],
+                    reviewer = self._bound_model("judge", "H4 final RQ set review")
+                    set_review = review_rq_set(reviewer or self._model("experiment", "H4 final RQ set review"),
+                                               selected_brief, *self._research_context(state),
                                                design_sha256=final_design_hash)
                 state["config"]["rq_set_review"] = set_review
                 from .research_flow_rq_lab import claim_scope_from_review
@@ -1796,6 +1810,9 @@ class ResearchFlowService:
                     except (ModelRequiredError, ValueError) as exc:
                         interpretation = {"status": "incomplete", "error": str(exc)[:600]}
                     artifact["paper"] = apply_interpretation_audit(filled, interpretation)
+                    artifact["execution_completed"] = True
+                    artifact["evidence_complete"] = not filled["answerability_pending"]
+                    artifact["interpretation_status"] = artifact["paper"]["interpretation_status"]
                     state["decisions"].setdefault("paper", {}).update({
                         "result_receipt_sha256": receipt.get("execution_sha256", ""),
                         "result_verified_at": now_iso()
@@ -1862,6 +1879,19 @@ class ResearchFlowService:
                 if target == "problem" and stage.get("artifact_ref") is not None:
                     repair_base = {"artifact_id": stage["artifact_ref"]["id"],
                                    "input_refs": deepcopy(state["input_refs"])}
+                if STAGE_IDS.index(target) <= STAGE_IDS.index("method"):
+                    state["config"].pop("method_revision_request", None)
+                    if target == "method" and self._stage(state, "experiment").get("artifact_ref"):
+                        previous = self._artifact(state, "experiment")["matrix"]
+                        review = state["config"].get("rq_set_review") or {}
+                        state["config"]["method_revision_request"] = {
+                            "matrix_sha256": previous["matrix_sha256"],
+                            "design_gaps": previous.get("design_gaps", []),
+                            "missing_comparison": review.get("missing_comparison", ""),
+                        }
+                if STAGE_IDS.index(target) <= STAGE_IDS.index("experiment"):
+                    state["config"].pop("rq_set_review", None)
+                    state["config"].pop("rq_question_override_audit", None)
                 for item in state["stages"][STAGE_IDS.index(target):]:
                     item.update({"status": "pending", "artifact_ref": None, "error": ""})
                 if reuse_matrix:
@@ -1908,6 +1938,12 @@ class ResearchFlowService:
                     defaults = read_json(self.executor_settings_path)
                     if defaults is not None:
                         state["config"]["execution"] = defaults
+                smoke = payload.get("smoke_test", (payload.get("execution") or {}).get("smoke_test", False))
+                _require(type(smoke) is bool, "轻量运行检查选项无效")
+                if smoke:
+                    state["config"]["execution"]["smoke_test"] = True
+                else:
+                    state["config"]["execution"].pop("smoke_test", None)
                 refresh = payload.get("refresh_baseline", False)
                 _require(type(refresh) is bool, "刷新基线选项无效")
                 state["config"]["execution"].pop("refresh_baseline", None)

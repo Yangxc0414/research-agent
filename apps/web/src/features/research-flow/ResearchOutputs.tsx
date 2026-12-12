@@ -120,7 +120,14 @@ export function ExperimentStep({ artifact, sessionId, disabled, reviewOnly, act,
       {matrix.dimensions.map((row) => <tr key={row.id} className={!reviewOnly && selected.includes(row.id) ? "is-selected" : ""}>
         <td>{reviewOnly ? <b>{row.question}</b> : <label className="rf-check"><input type="checkbox" checked={selected.includes(row.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} />{row.question}</label>}<small>{row.reason}</small></td>
         <td>{kindLabels[row.kind]}</td><td>{row.candidate_evidence_count ?? row.count} / {row.denominator}{row.unassessed_count ? ` · 未判定 ${row.unassessed_count}` : ""}</td><td>{row.frequency_scope === "candidate_evidence_only" ? `支持论文 ${row.candidate_evidence_count ?? row.count} 篇${row.unassessed_count ? `，另有 ${row.unassessed_count} 篇未判定` : ""}` : `${(row.domain_frequency ?? row.frequency) * 100}%`}</td>
-        <td><details><summary>{row.paper_ids.length} 篇论文</summary>{row.paper_ids.join(" · ")}<small>{row.evidence_refs.join(" · ")}</small></details></td>
+        <td>{row.experiment_coverage && <details>
+          <summary>做过相应实验 {row.experiment_coverage.present} / {row.experiment_coverage.assessed} 篇
+            {row.experiment_coverage.frequency === null ? "（暂无可判定论文）" : `（${(row.experiment_coverage.frequency * 100).toFixed(1)}%）`}
+          </summary>
+          <small>另有 {row.experiment_coverage.unknown} 篇未判定，未计入分母</small>
+          {row.experiment_coverage.papers.map(item => <small key={item.paper_id}>{item.paper_id} · {item.status} · {item.evidence_refs.join(" · ")}</small>)}
+        </details>}
+        <details><summary>{row.paper_ids.length} 篇论文</summary>{row.paper_ids.join(" · ")}<small>{row.evidence_refs.join(" · ")}</small></details></td>
         <td>{row.design && <details><summary>查看对照与测量</summary>
           <small>方法：{row.design.methods.join("、")}</small><small>数据集：{row.design.datasets.join("、")}</small>
           <small>条件：{row.design.conditions.join("、")}</small>
