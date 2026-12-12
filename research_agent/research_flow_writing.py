@@ -1568,6 +1568,10 @@ def _display_table_blocks(paper):
     return blocks
 
 
+def _answerability_needs_separate_table(table):
+    return any(key not in CELL_FIELDS and key != "seed" for key in (table.get("row_key") or []))
+
+
 def _render(paper):
     lines = ["# " + _md(paper.get("title", "Research working draft")), "", "Unpublished; not approved for submission.", ""]
     if paper.get("fixture_mode"):
@@ -1609,19 +1613,35 @@ def _render(paper):
                 lines.append("")
             rq_details = paper.get("rq_details", {})
             styled_blocks = _display_table_blocks(paper)
+            float_layout = (paper.get("asset_rendering") or {}).get("float_layout") == "v1"
+            answerability_by_rq = {}
+            for answerability in paper.get("answerability_tables", []):
+                answerability_by_rq.setdefault(answerability["rq_id"], []).append(answerability)
+            slots_by_cell = {slot["cell_id"]: slot for slot in paper.get("slots", [])}
             for table in paper["tables"]:
                 rq_id = table["rq_id"]
                 if rq_id in rq_details:
                     lines.extend(["### " + _md(rq_id + " " + rq_details[rq_id]["question"]), "",
                                   _md(rq_details[rq_id]["rationale"]), ""])
+                answerability = answerability_by_rq.get(rq_id, []) if float_layout else []
                 if rq_id in styled_blocks:
                     lines.extend(block + "\n" for block in styled_blocks[rq_id])
+                    for item in answerability:
+                        if _answerability_needs_separate_table(item):
+                            lines.extend(["### " + _md(item["caption"]), "", item["markdown"], ""])
+                elif answerability:
+                    for item in answerability:
+                        lines.extend(["### " + _md(item["caption"]), "", item["markdown"], ""])
+                    lines.extend("<!-- %s -->" % slots_by_cell[cell_id]["token"] for cell_id in table["cell_ids"]
+                                 if slots_by_cell[cell_id].get("status") != "filled")
+                    lines.append("")
                 else:
                     lines.extend([table["markdown"], ""])
                 if rq_id in paper.get("result_notes", {}):
                     lines.extend([_md(paper["result_notes"][rq_id]), ""])
-            for table in paper.get("answerability_tables", []):
-                lines.extend(["### " + _md(table["caption"]), "", table["markdown"], ""])
+            if not float_layout:
+                for table in paper.get("answerability_tables", []):
+                    lines.extend(["### " + _md(table["caption"]), "", table["markdown"], ""])
             for figure in paper["figures"]:
                 if figure["kind"] == "result_placeholder":
                     lines.extend(["Result figure for " + _md(figure["rq_id"]) + ": pending verified cell data (" + ", ".join(figure["cell_ids"]) + ").", ""])
@@ -1721,6 +1741,22 @@ def apply_table_design(paper, table_design, display_tables, *, asset_revision=No
     result["asset_rendering"] = rendering
     result.setdefault("audit", {}).setdefault("checks", {})["styled_tables_v1"] = True
     return _finish_asset_merge(result, paper, asset_revision or {})
+
+
+def relayout_paper(paper):
+    """Enable design/198 presentation without changing research content, assets or slot bindings."""
+    result = copy.deepcopy(paper)
+    rendering = dict(result.get("asset_rendering") or {})
+    rendering["float_layout"] = "v1"
+    result["asset_rendering"] = rendering
+    result.setdefault("audit", {})["relayout"] = True
+    for field in _ASSET_UNCHANGED_FIELDS:
+        if copy.deepcopy(result.get(field)) != copy.deepcopy(paper.get(field)):
+            raise ValueError("paper relayout touched protected field: %s" % field)
+    result["markdown"] = _render(result)
+    result["latex"] = render_working_latex(result)
+    _check_tokens(result["markdown"], result["slots"])
+    return _seal(result, "paper_sha256")
 
 
 def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_plan, *,
@@ -2295,6 +2331,10 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
                                        + ([] if review_supply["independent"] else ["semantic review shares the writing model supply; it is not an independent review"])},
               "experiment_plan_sha256": plan_hash, "fixture_mode": bool(matrix["fixture_mode"]),
               "submission_ready": False, "warnings": list(matrix["warnings"]) + writing_warnings}
+    if previous_paper is None:
+        result["asset_rendering"] = {"float_layout": "v1"}
+    elif inherited_asset_rendering is not None:
+        result["asset_rendering"] = inherited_asset_rendering
     if experiment_plan.get("code_sha256"):
         result["code_sha256"] = experiment_plan["code_sha256"]
     if table_builder is not None and previous_paper is None:
@@ -2305,8 +2345,6 @@ def generate_preexperiment_paper(domain, problem, solution, matrix, experiment_p
     if visual_material or display_tables:
         result["table_design"] = table_design
         result["display_tables"] = display_tables
-        if inherited_asset_rendering is not None:
-            result["asset_rendering"] = inherited_asset_rendering
         if schematic.get("drawing_status") == "needs_review":
             result["audit"]["editorial_suggestions"].extend(schematic["drawing_issues"])
     if previous_paper is not None:

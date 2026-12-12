@@ -279,7 +279,7 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
         {paper.result_notes?.[rq] && <p>{paper.result_notes[rq]}</p>}
       </details>;
     })}
-    {paper.answerability_tables?.map((table) => <details key={table.table_id} open>
+    {paper.answerability_tables?.map((table) => <details key={table.table_id} open={!styledByRq.has(table.rq_id)}>
       <summary>{table.caption}</summary>
       <p className="rf-muted">行唯一键：{(table.row_key ?? table.columns.filter((column) => column.role === "dimension").map((column) => column.key)).join("、")}</p>
       {table.expected_coverage && <p className="rf-muted">预期覆盖：种子 {table.expected_coverage.seeds}；{table.expected_coverage.groups.length ? `预期组 ${table.expected_coverage.groups.join("、")}` : "组由数据产生"}</p>}

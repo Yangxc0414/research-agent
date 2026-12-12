@@ -142,7 +142,7 @@ export interface WorkingPaper {
   tables: Array<Record<string, unknown>>;
   display_tables?: DisplayTable[];
   table_design?: { references?: Array<{ id: string; borrow?: string; source?: string; note?: string }>; [key: string]: unknown };
-  asset_rendering?: { styled_tables?: string; [key: string]: unknown };
+  asset_rendering?: { styled_tables?: string; float_layout?: string; [key: string]: unknown };
   asset_revision?: PaperAssetRevision;
   artifact_plan?: Array<{ artifact: string; section: string; width: string; purpose?: string }>;
   answerability_tables?: Array<{
@@ -262,7 +262,7 @@ export interface CreateFlow {
   human_reason?: string; allow_publication_lookup?: boolean;
 }
 export type FlowAction = "select_problem" | "select_plan" | "ingest_execution" | "confirm_rqs" | "confirm_paper" | "retry" | "revise"
-  | "optimize_paper_figure" | "optimize_paper_tables" | "insert_paper_figure";
+  | "optimize_paper_figure" | "optimize_paper_tables" | "insert_paper_figure" | "relayout_paper";
 const root = "/api/research/flows";
 const sessionPath = (id: string) => `${root}/${encodeURIComponent(id)}`;
 export const researchFlowApi = {

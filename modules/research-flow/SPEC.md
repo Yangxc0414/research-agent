@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.43.1
+version: 0.44.0
 status: pilot
 owner: research-agent
 inputs:
@@ -153,11 +153,15 @@ M4 优先使用 M1 保存的正文页段，证据引用保留正文页码。阅�
 
 输入：确认后的RQ、实验计划、代码事实、来源和layout。M5 从当前选定方案取得已核验的跨域引文，与领域论文共同构成引用池；从静态回执定位已验收工作副本。DeepSeek 用已知材料拟定分章提纲并请求必要的代码范围，同一次写稿的工作副本只全量核验一次，写作目录复用该文件快照；读取时逐文件复核与快照一致。代码摘录发给相关章节和审阅任务，稿件保存引用、文件与行号、哈希以及上游版本作为写作索引。
 
-输出 `pre-experiment-paper`：`phase=pre_experiment/sections/section_budgets/tables/answerability_tables/slots/figures/markdown/latex/audit`。
+输出 `pre-experiment-paper`：`phase=pre_experiment/sections/section_budgets/tables/answerability_tables/slots/figures/markdown/latex/asset_rendering/audit`。
 
 M5 拟定大纲、分节写稿并完成语义审查，然后装配图表。大纲单独读取[范文结构库](REFERENCE-PAPERS.md)，借鉴章节职责、篇幅比例和图表位置；空库沿用现有篇幅配置，范文不进入引用池。用户指定的章节预算不被覆盖。
 
 新稿不再自动调用表格 DSH：首稿始终装配默认结果表，供完整审阅与确认。H5 前用户可在工作台分别点击「优化方法图并插入」「优化表格并插入」（动作 `optimize_paper_figure` / `optimize_paper_tables`，复用统一 actions 端点，payload 携带当前 `paper_sha256`）。图表素材库随仓库位于 `assets/paper-artwork`，默认索引及其本地预览可直接读取，不要求成员另建仓库外素材目录。表格优化按 `RESEARCH_M5_DSH_PATCH` 指定的本地补丁（或工作区 `产出/dsh-credentials.patch.yml`）运行 DSH：根据 RQ 和实验表的比较结构从论文图表素材库选一张范表并读取预览，再给出标题、标签和版式；平台在 `table_design.references` 记录素材 ID 和借鉴点，用 `build_tables` 确定性核对 cell/slot 覆盖后只替换 `table_design` 与 `display_tables`，默认规范表 `tables` 与 `answerability_tables` 不变。优化成功设置 `asset_rendering.styled_tables=v1`，Markdown 按该显式标记改用优化表渲染并替换同 RQ 的默认表（每个结果槽 token 在全文恰好出现一次）；无标记的旧稿沿用旧渲染字节，LaTeX 的 `styled` 分支不受该标记影响。M6 仍按原 `cell_id` 和 `slot_id` 回填并复用同一版式。
+
+新首稿默认写入 `asset_rendering.float_layout=v1`，previous_paper 继承已有标记；无标记旧稿保持原 Markdown/LaTeX 字节输出。该版本把 answerability 表作为对应 RQ 的默认结果表并在结果说明前呈现：无优化表时只印 answerability 表，有优化表时由优化表替换，RQ 无 answerability 定义时才沿用默认槽位表；若 row_key 含 group_name/stratum 等 cell 以外维度，则优化表之外仍保留 answerability 表，避免分组结果丢失。默认槽位表的数据结构与 M6 校验不变，未印表时 Markdown 用 HTML 注释保持每个待填 slot token 恰好一次，回填完成后不再输出 token。`twocol-review` 下 1 个标签列、至多 4 列且各列最长文本合计不超过 64 字符的短表使用单栏 `table`/`\columnwidth`，其余使用 `table*`；answerability 表复用同一判定。Experiments 与 Discussion 前不再强制清空浮动体，只在参考文献前保留 `\FloatBarrier`，并收紧双栏顶部浮动数量与比例，避免纯表格浮动页和大块空白。
+
+旧稿可在资产优化面板执行同步动作 `relayout_paper`（payload 携带当前 `paper_sha256`）：哈希不一致返回 409，任一图/表资产任务活动时拒绝；成功只设置 `float_layout=v1`、记录 `audit.relayout=true` 并重算 Markdown/LaTeX/PDF，attempt+1，正文、RQ、slots、tables、answerability_tables、已插入图表与资产任务状态不变。前端仅对无该标记的待确认稿显示「按新版式重排」，有优化表的 RQ 默认折叠 answerability 数据详情。
 
 图表优化是可选的异步子任务：会话记录 `paper_asset_jobs`，按 `figure`/`table` 分槽、同类串行、两类可并行（读写字段不相交）。任务产物写入 `stages/paper/jobs/<job_id>/`，输入快照保存在 `inputs.json`；进度写 `progress.json` 且只并入公开状态，不增加 revision。方法图任务以当前稿方法节全文为唯一基线调用 `figure_dsh.compose`（绘制 + 最多两轮修订 + 独立看图审阅；每步 DSH 预算默认 1800 秒，可用 `RESEARCH_M5_FIGURE_TIMEOUT` 覆盖），ready 候选经 SVG/manifest 哈希复核后只替换 `FIG-METHOD` 的资产字段（`publication_asset=true`、`drawing_status=ready` 及 manifest/素材/审阅来源记录），LaTeX 改走矢量 `\includegraphics` 路径；needs_review 保留原图、展示候选与审阅问题，不阻断 H5。成功装回在会话锁内提交：当前稿哈希等于任务基线时直接合并，否则沿 `asset_revision` 链回溯——链上每一环都是另一类资产替换且本任务读取字段深度相等才可叠加到当前稿，否则标 `stale` 保留审计产物。每次成功提交 `attempt+1` 形成不可覆盖的新版本并重渲染 Markdown/LaTeX/PDF、重算阶段状态，A1–A3 计数不变。任务运行期间拒绝整稿确认、篇幅调整、revise/retry 与整稿启动，另一类优化与只读请求不受影响；服务重启后任务显示中断，可 `resume=true` 沿用原 job 目录续跑或新建任务并将旧任务标 abandoned，确认 H5/调整篇幅即视为放弃中断任务；失败的方法图任务同样可用 `resume=true` 续用原目录——超时被杀但已写出完整 scene 时，续跑跳过绘制直接进入预览与审阅，无可续产物则自动清空重画。失败信息按相对路径脱敏。needs_review 候选与任何历史任务的已导出方法图可经 `insert_paper_figure`（payload 含 `job_id` 与当前 `paper_sha256`）人工插入当前稿：平台复核该任务目录的 manifest/SVG 哈希与 `inputs.json` 输入快照（方法节、组件、版式、语言须与当前稿一致）后，按真实审阅结论（`review_passed`、问题清单）装回并记 `asset_revision.manual_insert=true`，成功即 `attempt+1`，同类任务运行期间拒绝插入；人工插入按内容一致校验而非 §5.4 链式规则，允许同类候选互换。前端 needs_review 行内提供插入按钮，「历史方法图候选」按产物库登记的 final SVG 分组列出历史任务供选择插入；`inputs.json` 起记录基线稿哈希。
 
@@ -165,7 +169,7 @@ M5 拟定大纲、分节写稿并完成语义审查，然后装配图表。大�
 
 - 全文至少覆盖摘要、引言/相关工作、方法、实验、讨论/结论；每节有字数预算，方法和实验占主要篇幅。
 - 新会话默认使用可编辑八页档案，保留六页会议档案供切换。八页规划合计包含摘要与引言约1.5页、相关工作与动机约1页、方法约2页、实验约2页、讨论与结论约0.5页、参考文献约1页。按实际图表数量保留空间后再按档案权重分配正文。既有会话沿用已保存的版面设置。
-- 实验设计节显示已确认的逐 RQ 设置表，列出方法、数据、切分、条件和指标，另列随机种子与运行预算。结果表逐格显示 xxx，直到有核验结果。每张 RQ 结果表带基于 RQ 类型的角色说明（总体比较、单方法诊断、消融/配置对照），避免相似指标被误读为重复研究问题。相关工作对比表和引言贡献列表在通用层都是可选呈现；正文可以完整表达论证，不因模型未返回这些结构化数组而阻断整稿。`meeting_8p`档案通过delivery_preferences明确偏好“引言列贡献”和“相关工作表含This work”，模型一次漏返时局部修复，仍缺失则阻止该档案确认，并在audit.checks中直接显示。相关工作暂缺行内引用时不立即失败，先由统一引用覆盖修复补引；仍缺则记录警告并由语义审阅判断。若RQ声明answerability.result_table，M5用同一列定义生成专用占位表，例如群体、良性请求数、误报数和误报率；分组未知时显示待定行，不伪造群体。
+- 实验设计节显示已确认的逐 RQ 设置表，列出方法、数据、切分、条件和指标，另列随机种子与运行预算。结果表逐格显示 xxx，直到有核验结果。每张 RQ 结果表带基于 RQ 类型的角色说明（总体比较、单方法诊断、消融/配置对照），避免相似指标被误读为重复研究问题。相关工作对比表和引言贡献列表在通用层都是可选呈现；正文可以完整表达论证，不因模型未返回这些结构化数组而阻断整稿。`meeting_8p`档案通过delivery_preferences明确偏好“引言列贡献”和“相关工作表含This work”，模型一次漏返时局部修复，仍缺失则阻止该档案确认，并在audit.checks中直接显示。相关工作暂缺行内引用时不立即失败，先由统一引用覆盖修复补引；仍缺则记录警告并由语义审阅判断。若RQ声明answerability.result_table，M5用同一列定义生成专用占位表，例如群体、良性请求数、误报数和误报率；分组未知时显示待定行，不伪造群体。该表是M4/M6数据契约及M5默认结果表，是否进入正文按 `float_layout=v1` 的逐RQ选表规则决定，不因隐藏重复呈现而删除数据。
 - 每个结果单元格为稳定 `slot_id`，绑定 rq_id/method/dataset/condition/metric/unit/statistic；槽位token只能来自登记清单。
 - 方法图由已确认方法生成可渲染SVG/scene，结果图仅保留待数据槽位；不使用图像模型编造实验图。
 - 生成正文和审阅使用同一份篇幅目标。章节超出目标区间时只对该章节定点修订一次；仍有偏差时记录实际篇幅和计划区间，继续编译供审阅。
@@ -192,7 +196,7 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 - 执行单独confirmatory attempt，检查计划hash与代码/data不变；原始结果、stdout/stderr与产物hash持久化。Harness声明data_contracts时，程序在启动实验前核对数据文件、required_fields、split_field与required_splits；不通过则不执行confirmatory命令。
 - 结果文件采用rows：每条含 `rq_id/method/dataset/condition/split_id/metric/unit/seed/value`；`split_id` 缺省为 `default`，value必须为有限数。实际支持的种子/统计由协议决定，不以点估计代替区间。种子必须具有明确协议角色：固定记录上的无变化重复只是确定性回放，不能表述为独立随机重复；若使用 bootstrap，须明确校准记录固定、评估记录有放回重采样及其解释边界。
 - 只接受成功且完整、hash复核通过的receipt，按完整键匹配所有必需cell，不按数字白名单或字符串猜测。缺值、错单位、错条件、重复记录和代码漂移拒绝回填。
-- `answerability_tables`使用M4/M5同一列定义回填：dimension列对结果行分组；每个非维度列按binding过滤metric/unit/conditions或field，再按aggregation计算mean/std/sum/max/min/value/median/count。基础槽仍要求每个cell×seed有一条overall行；声明额外row_key维度的专用表可额外接收A/B等分组行，分组行不参与overall槽聚合，按cell×seed×row_key维度去重。分组观测按rq_id隔离，每张表只检查并使用自己的row_key，不要求其他RQ的维度，也不受表顺序影响。expected_coverage.seeds=all_planned时，M6核对每个组实际收到的种子；缺少任一种子则整组结果保留xxx并记录expected/received/missing_seeds，不能用部分种子聚合。observed模式允许组自然缺席；expected_coverage.groups列出的组若完全缺失，按allow_empty_groups显示no sample或记录missing_expected_group。缺少绑定值或value聚合不一致时保留xxx并记录answerability_pending，不伪造组名、分母或计数，也不跨指标、跨单位平均；dimension列在结果行中缺失时整张专用表保持待定，不能把全部记录归入pending组聚合。数值组编号0是合法维度值，不按缺失处理。
+- `answerability_tables`使用M4/M5同一列定义回填：dimension列对结果行分组；每个非维度列按binding过滤metric/unit/conditions或field，再按aggregation计算mean/std/sum/max/min/value/median/count。基础槽仍要求每个cell×seed有一条overall行；声明额外row_key维度的专用表可额外接收A/B等分组行，分组行不参与overall槽聚合，按cell×seed×row_key维度去重。分组观测按rq_id隔离，每张表只检查并使用自己的row_key，不要求其他RQ的维度，也不受表顺序影响。expected_coverage.seeds=all_planned时，M6核对每个组实际收到的种子；缺少任一种子则整组结果保留xxx并记录expected/received/missing_seeds，不能用部分种子聚合。observed模式允许组自然缺席；expected_coverage.groups列出的组若完全缺失，按allow_empty_groups显示no sample或记录missing_expected_group。缺少绑定值或value聚合不一致时保留xxx并记录answerability_pending，不伪造组名、分母或计数，也不跨指标、跨单位平均；dimension列在结果行中缺失时整张专用表保持待定，不能把全部记录归入pending组聚合。数值组编号0是合法维度值，不按缺失处理。`float_layout=v1` 只选择呈现哪张表，不改变上述回填、覆盖校验或绑定；无优化表时回填后的 answerability 表直接作为该RQ真实结果表，有额外分组维度时与优化表同时保留。
 - 均值/标准差等由代码计算；负结果同样填表；结果图从 verified receipt 的绑定单元格确定性生成 SVG（`kind=data_result_plot`、`schematic=false`），不使用图像模型，也不复用方法示意图。
 - 摘要、引言和结论中的代表性读数使用预先排序的整体效果 RQ；每条 RQ 的表后回答使用同一数据集、条件、切分、指标和单位下的观测。专业解释只覆盖已测试场景，实践或因果效果需要对应实验证据。
 - 输出 `phase=observational_working_draft/status=filled_unpublished/submission_ready=false` 的数据工作稿及单元格绑定清单。该阶段完成不代表科学主张签名或正式发布通过；原正式写作审计/Claim/closure保持不变。
@@ -242,6 +246,8 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 4. 重导出workspace；CLI新增命令时重导出plugin；同步site/release并运行docs_audit/repo_hygiene。
 
 ## Changelog
+
+- 2026-12-12 · v0.44.0 · status=pilot · 按 [design/198](../../../design/198-M5双栏稿表格去重与浮动体排版.md) 修复双栏成稿大块空白：answerability 表改为每 RQ 默认结果表，优化表成功后替换重复呈现（额外分组维度仍保留）；短表按估算文本宽度使用单栏，调整双栏浮动参数并只在参考文献前清空浮动体；新稿写 `asset_rendering.float_layout=v1`，无标记旧稿字节兼容。新增同步 `relayout_paper` 动作与前端「按新版式重排」入口，SHA 过期或任一资产任务活动返回 409，成功 attempt+1 且正文、slots、M4/M6 数据契约不变。
 
 - 2026-12-11 · v0.43.1 · 随仓库收录 M5 图表素材库，图表优化默认读取 `assets/paper-artwork/catalog.json`，克隆后无需额外复制仓库外素材目录。
 

@@ -380,6 +380,23 @@ for cell in plan['cells']:
         self.assertEqual(state["current_stage"], "paper")
         return state
 
+    def legacy_paper_state(self):
+        from research_agent import research_flow_writing as writing
+        from research_agent.research_flow_latex import render_working_latex
+
+        state = self.through_paper()
+        loaded = self.service._load(state["session_id"])
+        paper = self.service._artifact(loaded, "paper")
+        paper["asset_rendering"].pop("float_layout", None)
+        if not paper["asset_rendering"]:
+            paper.pop("asset_rendering")
+        paper["markdown"] = writing._render(paper)
+        paper["latex"] = render_working_latex(paper)
+        paper = writing._seal(paper, "paper_sha256")
+        self.service._save_stage(loaded, "paper", paper)
+        self.service._commit(loaded, "test.legacy_paper")
+        return self.service.get(state["session_id"])
+
     def test_paper_uses_reference_cards_only_in_outline_and_delivers_without_artwork_calls(self):
         with mock.patch("research_agent.figure_dsh.compose") as draw, \
              mock.patch("research_agent.paper_tables.request_tables") as table:
@@ -798,6 +815,45 @@ for cell in plan['cells']:
                 self.assertEqual(resumed["stages"][4]["artifact"]["figures"][0]["drawing_status"], "ready")
             finally:
                 service.shutdown()
+
+    def test_relayout_paper_upgrades_legacy_draft_without_touching_research_fields(self):
+        state = self.legacy_paper_state()
+        paper = self.artifact(state, "paper")
+        old_hash = paper["paper_sha256"]
+        old_jobs = copy.deepcopy(state["paper_asset_jobs"])
+        state = self.act(state, "relayout_paper", {"paper_sha256": old_hash})
+        merged = self.artifact(state, "paper")
+        self.assertEqual(merged["asset_rendering"]["float_layout"], "v1")
+        self.assertTrue(merged["audit"]["relayout"])
+        self.assertNotEqual(merged["paper_sha256"], old_hash)
+        self.assertEqual(state["stages"][4]["attempt"], 2)
+        self.assertEqual(state["paper_asset_jobs"], old_jobs)
+        for field in ("sections", "slots", "tables", "answerability_tables", "display_tables",
+                      "figures", "layout", "experiment_settings", "rq_details"):
+            self.assertEqual(merged.get(field), paper.get(field), field)
+        self.assertEqual(merged["markdown"].count("{{RESULT:"), len(merged["slots"]))
+        root = self.service._root(state["session_id"])
+        for name in ("pre-experiment-paper.md", "pre-experiment-paper.tex", "pre-experiment-paper.pdf"):
+            self.assertTrue((root / "stages" / "paper" / "2" / name).is_file(), name)
+
+    def test_relayout_paper_rejects_stale_hash_and_any_active_asset_job(self):
+        state = self.legacy_paper_state()
+        paper = self.artifact(state, "paper")
+        with self.assertRaises(ResearchFlowConflict):
+            self.act(state, "relayout_paper", {"paper_sha256": "0" * 64})
+        session_id = state["session_id"]
+        for kind in ("figure", "table"):
+            with self.subTest(kind=kind):
+                future = Future()
+                self.service._asset_futures[(session_id, kind)] = future
+                try:
+                    with self.assertRaises(ResearchFlowConflict):
+                        self.act(state, "relayout_paper", {"paper_sha256": paper["paper_sha256"]})
+                finally:
+                    future.cancel()
+                    self.service._asset_futures.pop((session_id, kind), None)
+        self.assertEqual(self.service.get(session_id)["stages"][4]["artifact"]["paper_sha256"],
+                         paper["paper_sha256"])
 
     def test_resolve_asset_target_rejects_same_kind_links_and_drifted_reads(self):
         from research_agent import research_flow_writing as writing

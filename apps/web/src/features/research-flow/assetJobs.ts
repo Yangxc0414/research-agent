@@ -3,7 +3,7 @@ import type { FlowArtifact, PaperAssetJob, WorkingPaper } from "../../adapters/r
 export const ASSET_KIND_LABELS: Record<PaperAssetJob["kind"], string> = { figure: "方法图", table: "结果表" };
 
 /** Manual insertion reuses an already exported candidate instead of running a new DSH round. */
-export type AssetAction = "optimize_paper_figure" | "optimize_paper_tables" | "insert_paper_figure";
+export type AssetAction = "optimize_paper_figure" | "optimize_paper_tables" | "insert_paper_figure" | "relayout_paper";
 
 /** Human label for a job-directory progress phase (design/197 §3.3). */
 export function assetPhaseLabel(progress: string): string {

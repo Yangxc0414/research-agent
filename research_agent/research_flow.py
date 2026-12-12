@@ -1415,6 +1415,13 @@ class ResearchFlowService:
             with self._mutex:
                 self._asset_futures[(session_id, kind)] = self.asset_executor.submit(self._asset_work, snapshot, kind)
             return self.get(session_id)
+        if action == "relayout_paper":
+            # Synchronous, content-preserving upgrade for drafts created before design/198.
+            with self._mutex, self._lock(session_id):
+                state = self._load(session_id)
+                self._validate_revision(state, revision)
+                self._relayout_paper(state, session_id, payload)
+            return self.get(session_id)
         if action in INSERT_ACTIONS:
             # Manual candidate insertion is synchronous: it reads an already exported job
             # directory and commits the merged draft in one locked step (design/197 v3).
@@ -1993,6 +2000,35 @@ class ResearchFlowService:
         if not others_active and not any(item.get("status") == "running" for item in state["stages"]):
             state["status"] = "waiting"
         self._commit(state, "research.paper_asset_finished")
+
+    def _relayout_paper(self, state, session_id, payload):
+        from .research_flow_writing import relayout_paper
+
+        current = state["current_stage"]
+        stage = self._stage(state)
+        _require(current == "paper" and stage["status"] == "awaiting_confirmation",
+                 "只有当前论文阶段已生成且待确认时才能按新版式重排")
+        paper = self._artifact(state, "paper")
+        _require((paper.get("audit") or {}).get("ok") is True,
+                 "论文未通过硬性审计，请先处理阻断项；不能借重排推进")
+        if self._active_asset_kinds(session_id):
+            raise ResearchFlowConflict("图表优化任务正在运行，请等待任务完成后再按新版式重排")
+        provided = str(payload.get("paper_sha256") or "")
+        if provided != paper.get("paper_sha256"):
+            raise ResearchFlowConflict("页面稿件不是最新版本，请刷新后再按新版式重排")
+        _require((paper.get("asset_rendering") or {}).get("float_layout") != "v1",
+                 "当前稿件已经使用新版式，无需重复重排")
+        merged = relayout_paper(paper)
+        stage["attempt"] = stage["attempt"] + 1
+        self._save_stage(state, "paper", merged)
+        if (merged.get("audit") or {}).get("ok") is True:
+            stage.update({"status": "awaiting_confirmation", "error": ""})
+        else:
+            stage.update({"status": "needs_input",
+                          "error": "新版式重排后未通过整稿审计；草稿已保留，请查看审计阻断项。"})
+        if not any(item.get("status") == "running" for item in state["stages"]):
+            state["status"] = "waiting"
+        self._commit(state, "research.relayout_paper")
 
     def _insert_paper_figure(self, state, session_id, kind, payload):
         """Install an already exported figure-job candidate into the current draft (design/197 v3).

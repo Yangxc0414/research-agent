@@ -97,6 +97,33 @@ def _metric_groups(options, metrics):
     return labels
 
 
+def _single_column_width(headers, rows, label_columns):
+    """Estimate whether a short table fits one review column without forcing a page-wide float."""
+    if label_columns != 1 or len(headers) > 4:
+        return False
+
+    def width(value):
+        text = "" if value is None else str(value)
+        # Direction arrows are symbols rather than header text and do not consume a word slot.
+        text = text.replace("↑", "").replace("↓", "").rstrip()
+        return max((len(line) for line in text.splitlines()), default=0)
+
+    widths = [width(header) for header in headers]
+    for row in rows:
+        for index, value in enumerate(row["values"]):
+            widths[index] = max(widths[index], width(value))
+    return sum(widths) <= 64
+
+
+def table_single_column(table, float_layout=None):
+    """Resolve new width-based layout, legacy layout, or a standalone table's stored choice."""
+    if float_layout is None:
+        return bool(table["single_column"])
+    if not float_layout:
+        return table["label_columns"] == 1 and len(table["headers"]) <= 3
+    return _single_column_width(table["headers"], table["rows"], table["label_columns"])
+
+
 def build_tables(plan, slots, design, language):
     """Pivot the registered cells, keeping each slot address in the layout."""
     cells = plan["cells"]
@@ -201,8 +228,10 @@ def build_tables(plan, slots, design, language):
                 rows.sort(key=lambda item: tuple(value_order[f].index(k) for f, k in zip(sort_fields, item[0])))
             displayed_groups = [group_labels.get(metric, "") for metric, _ in columns]
             spans = [(label, len(list(group))) for label, group in itertools.groupby(displayed_groups)]
-            widest = len(visible) + len(columns)
-            single_column = widest <= 3 and len(visible) == 1
+            headers = [field_titles[k] for k in visible] + [
+                "%s (%s)%s" % (labels.get(metric, metric), unit,
+                               {"lower": " ↓", "higher": " ↑"}.get(directions.get(metric), ""))
+                for metric, unit in columns]
             for r_start in range(0, len(rows), 12):
                 table_rows = []
                 for keys, ids in rows[r_start:r_start + 12]:
@@ -218,11 +247,8 @@ def build_tables(plan, slots, design, language):
                     caption += "（续）" if zh else " (continued)"
                 tables.append({
                     "id": "rq-%d%s" % (index, suffix), "rq_id": rq, "caption": caption, "note": note,
-                    "headers": [field_titles[k] for k in visible] +
-                    ["%s (%s)%s" % (labels.get(metric, metric), unit,
-                                     {"lower": " ↓", "higher": " ↑"}.get(directions.get(metric), ""))
-                     for metric, unit in columns],
-                    "label_columns": len(visible), "rows": table_rows, "single_column": single_column,
+                    "headers": headers, "label_columns": len(visible), "rows": table_rows,
+                    "single_column": _single_column_width(headers, table_rows, len(visible)),
                     "metric_groups": spans if group_labels else [],
                     "primary_columns": [i for i, (metric, _) in enumerate(columns, len(visible))
                                         if metric in primary],
@@ -267,11 +293,12 @@ def render_table_markdown(table, slots):
     return "\n".join(lines)
 
 
-def render_table_latex(table):
+def render_table_latex(table, float_layout=None):
     labels = table["label_columns"]
     count = len(table["headers"])
-    environment = "table" if table["single_column"] else "table*"
-    width = r"\columnwidth" if table["single_column"] else r"\textwidth"
+    single_column = table_single_column(table, float_layout)
+    environment = "table" if single_column else "table*"
+    width = r"\columnwidth" if single_column else r"\textwidth"
     colspec = "@{}" + (r">{\raggedright\arraybackslash}X" * labels
                        + r">{\raggedleft\arraybackslash}X" * (count - labels)) + "@{}"
     lines = [

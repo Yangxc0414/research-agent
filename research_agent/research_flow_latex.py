@@ -12,6 +12,15 @@ from .paths import REPO_ROOT
 _TEMPLATES = REPO_ROOT / "modules" / "research-flow" / "templates"
 _CJK = r"""\usepackage{xeCJK}
 \setCJKmainfont[BoldFont=FandolSong-Bold.otf]{FandolSong-Regular.otf}"""
+_FLOAT_LAYOUT_MARKER = "% research-flow float-layout v1"
+_FLOAT_LAYOUT = _FLOAT_LAYOUT_MARKER + r"""
+\renewcommand{\topfraction}{0.8}
+\renewcommand{\dbltopfraction}{0.85}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.75}
+\renewcommand{\dblfloatpagefraction}{0.75}
+\setcounter{topnumber}{1}\setcounter{dbltopnumber}{2}"""
+_ANSWERABILITY_CELL_FIELDS = {"rq_id", "method", "dataset", "condition", "metric", "unit", "split_id", "seed"}
 
 _ESCAPES = {
     "\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "#": r"\#",
@@ -125,16 +134,23 @@ def load_working_latex_template(template_id):
     return template
 
 
-def _table(caption, headers, rows, columns, acm=False):
+def _table(caption, headers, rows, columns, acm=False, single_column=False):
     head = [r"\toprule", _row([_text(cell) for cell in headers]), r"\midrule"]
     if acm:
         tables = []
+        environment = "table" if single_column else "table*"
         for offset in range(0, max(len(rows), 1), 12):
             chunk_caption = caption if not offset else caption + " (continued)"
-            tables.extend([r"\begin{table*}[t]", r"\centering", r"\small",
-                           r"\caption{%s}" % _text(chunk_caption), r"\begin{tabular}{%s}" % columns])
+            tables.extend([r"\begin{%s}[t]" % environment, r"\centering", r"\small",
+                           r"\caption{%s}" % _text(chunk_caption)])
+            if single_column:
+                colspec = "@{}" + r">{\raggedright\arraybackslash}X" * len(headers) + "@{}"
+                tables.append(r"\begin{tabularx}{\columnwidth}{%s}" % colspec)
+            else:
+                tables.append(r"\begin{tabular}{%s}" % columns)
             tables.extend(head + [_row(cells) for cells in rows[offset:offset + 12]])
-            tables.extend([r"\bottomrule", r"\end{tabular}", r"\end{table*}"])
+            tables.extend([r"\bottomrule", r"\end{tabularx}" if single_column else r"\end{tabular}",
+                           r"\end{%s}" % environment])
         return tables
     return ([r"\begin{longtable}{%s}" % columns, r"\caption{%s}\\" % _text(caption)]
             + head + [r"\endfirsthead"] + head + [r"\endhead"]
@@ -175,6 +191,32 @@ def _result_figure(rq_id, rows, zh, acm=False):
     return lines + [r"\end{tikzpicture}", r"\caption{%s}" % _text(caption), r"\end{figure}"]
 
 
+def _answerability_needs_separate_table(table):
+    """Grouped answerability rows carry evidence that a cell-only optimized table cannot express."""
+    return any(key not in _ANSWERABILITY_CELL_FIELDS for key in (table.get("row_key") or []))
+
+
+def _answerability_table(table, acm, single_column_layout=False):
+    headers = tuple(_text(column["label"]) for column in table["columns"])
+    rows = [[_text(row[column["key"]]) for column in table["columns"]] for row in table["rows"]]
+    width = 0.92 / max(1, len(table["columns"]))
+    columns = "".join("p{%.3f\\linewidth}" % width for _ in table["columns"])
+    single_column = False
+    if single_column_layout:
+        from .paper_tables import _single_column_width
+        single_column = _single_column_width(
+            [column["label"] for column in table["columns"]],
+            [{"values": [row[column["key"]] for column in table["columns"]]} for row in table["rows"]],
+            sum(column["role"] == "dimension" for column in table["columns"]))
+    return _table(table["caption"], headers, rows, columns, acm=acm, single_column=single_column)
+
+
+def _with_float_layout(template):
+    if _FLOAT_LAYOUT_MARKER in template:
+        return template
+    return template.replace(r"\begin{document}", _FLOAT_LAYOUT + "\n" + r"\begin{document}", 1)
+
+
 def render_working_latex(paper):
     zh = paper["layout"]["language"] == "zh"
     refs = {item["reference_id"] for item in paper["references"]}
@@ -183,7 +225,12 @@ def render_working_latex(paper):
     title = paper.get("title", "Research working draft")
     template_id = paper.get("latex_template")
     acm = bool(template_id)
+    float_layout = (paper.get("asset_rendering") or {}).get("float_layout") == "v1"
+    twocol_float_layout = float_layout and template_id == "twocol-review"
     display_tables = paper.get("display_tables", [])
+    answerability_by_rq = {}
+    for answerability in paper.get("answerability_tables", []):
+        answerability_by_rq.setdefault(answerability["rq_id"], []).append(answerability)
     if display_tables:
         from .paper_tables import render_table_latex
     artifact_labels = {"TABLE-" + table["id"]: "tab:" + table["id"] for table in display_tables}
@@ -193,16 +240,19 @@ def render_working_latex(paper):
         notice.append(r"\noindent\textit{%s}\par" % ("测试资料" if zh else "Fixture material for testing"))
     if acm:
         template = paper.get("latex_template_source") or load_working_latex_template(template_id)
+        if twocol_float_layout:
+            template = _with_float_layout(template)
         lines = template.replace("@@TITLE@@", r"\title{%s}" % _text(title)).splitlines()
     else:
         lines = [r"\documentclass[UTF8,a4paper,11pt]{ctexart}" if zh else r"\documentclass[a4paper,11pt]{article}",
                  r"\usepackage[margin=2.2cm]{geometry}", r"\usepackage{booktabs,longtable,tikz}",
                  r"\title{%s}" % _text(title), r"\author{}", r"\date{}", r"\begin{document}", r"\maketitle"] + notice
-    if display_tables or any(figure.get("publication_asset") for figure in paper["figures"]):
+    if (display_tables or any(figure.get("publication_asset") for figure in paper["figures"])
+            or (twocol_float_layout and paper.get("answerability_tables"))):
         lines.insert(lines.index(r"\begin{document}"), r"\usepackage{graphicx,tabularx,array}")
     for section in paper["sections"]:
         sid = section["id"]
-        if acm and sid in ("experiments", "discussion"):
+        if acm and sid in ("experiments", "discussion") and not twocol_float_layout:
             lines.append(r"\FloatBarrier")
         lines.append(r"\begin{abstract}" if sid == "abstract" else r"\section{%s}" % _text(section["title"]))
         if sid == "related_work" and paper.get("comparison_rows"):
@@ -269,8 +319,15 @@ def render_working_latex(paper):
                                  _text(slot["method"]), _text(slot["metric"] + " (" + slot["unit"] + ")"),
                                  _text(slot.get("display", placeholder))])
                 styled = [item for item in display_tables if item["rq_id"] == rq]
+                answerability = answerability_by_rq.get(rq, []) if float_layout else []
                 if styled:
-                    lines.extend(render_table_latex(item) for item in styled)
+                    lines.extend(render_table_latex(item, float_layout=float_layout) for item in styled)
+                    for item in answerability:
+                        if _answerability_needs_separate_table(item):
+                            lines.extend(_answerability_table(item, acm, twocol_float_layout))
+                elif answerability:
+                    for item in answerability:
+                        lines.extend(_answerability_table(item, acm, twocol_float_layout))
                 else:
                     lines.extend(_table(table.get("caption") or rq, ("数据 / 条件 / 切分", "方法", "指标", "均值与标准差") if zh
                                         else ("Dataset / condition / split", "Method", "Metric", "Mean and SD"),
@@ -280,13 +337,12 @@ def render_working_latex(paper):
                 lines.extend(_result_figure(rq, paper.get("latex_plot_groups", {}).get(rq), zh, acm=acm))
                 if any(figure.get("rq_id") == rq and figure["kind"] == "result_placeholder" for figure in paper["figures"]):
                     lines.append(r"\noindent\fbox{%s}\par" % _text(rq + (" 结果图占位" if zh else " result-figure placeholder")))
-            for table in paper.get("answerability_tables", []):
-                headers = tuple(_text(column["label"]) for column in table["columns"])
-                rows = [[_text(row[column["key"]]) for column in table["columns"]] for row in table["rows"]]
-                width = 0.92 / max(1, len(table["columns"]))
-                columns = "".join("p{%.3f\\linewidth}" % width for _ in table["columns"])
-                lines.extend(_table(table["caption"], headers, rows, columns, acm=acm))
+            if not float_layout:
+                for table in paper.get("answerability_tables", []):
+                    lines.extend(_answerability_table(table, acm))
     if paper["references"]:
+        if twocol_float_layout:
+            lines.append(r"\FloatBarrier")
         lines.append(r"\begin{thebibliography}{99}")
         for item in paper["references"]:
             lines.append(r"\bibitem{%s} %s. %s." % (item["reference_id"], _text(item["title"]), _text(item["paper_id"])))

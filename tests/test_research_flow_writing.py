@@ -11,13 +11,17 @@ from research_agent.research_flow_writing import (
     SECTIONS,
     DEFAULT_OUTPUT_COLUMNS,
     _answerability_tables,
+    _answerability_markdown,
     _check_prose,
     _normalize_number,
+    _render,
     _trim_to_budget,
+    apply_table_design,
     build_experiment_plan,
     fill_working_draft,
     generate_preexperiment_paper,
     generate_rq_matrix,
+    relayout_paper,
 )
 
 
@@ -807,7 +811,7 @@ class ResearchFlowPaperTest(unittest.TestCase):
         self.assertEqual(paper["experiment_settings"]["seeds"], plan["seeds"])
         self.assertEqual(paper["experiment_settings"]["rq_designs"], plan["rq_designs"])
         self.assertGreaterEqual(paper["latex"].count(" & xxx"), len(plan["cells"]))
-        self.assertEqual(paper["markdown"].count("xxx <!--"), len(plan["cells"]))
+        self.assertEqual(paper["markdown"].count("{{RESULT:"), len(plan["cells"]))
         self.assertIn("| RQ | Dataset | Method |", paper["markdown"])
         for slot in paper["slots"]:
             self.assertEqual(paper["markdown"].count(slot["token"]), 1)
@@ -841,6 +845,90 @@ class ResearchFlowPaperTest(unittest.TestCase):
         self.assertIn("| Method | Metric | Mean | Sample SD |", paper["markdown"])
         self.assertIn("answerability table", paper["latex"])
         self.assertTrue(all(row["mean"] == "xxx" for row in table["rows"]))
+
+    def test_float_layout_uses_answerability_as_default_without_duplicate_slot_table(self):
+        _, plan, paper = artifacts()
+        self.assertEqual(paper["asset_rendering"]["float_layout"], "v1")
+        self.assertNotIn("RQ1: Overall comparison", paper["markdown"])
+        self.assertNotIn("RQ1: Overall comparison", paper["latex"])
+        self.assertLess(paper["markdown"].index("RQ1 answerability table"),
+                        paper["markdown"].index("RQ2: Within-method diagnostic"))
+        self.assertEqual(paper["markdown"].count("{{RESULT:"), len(plan["cells"]))
+        self.assertEqual(paper["markdown"].count("\n<!-- {{RESULT:"), len(paper["tables"][0]["cell_ids"]))
+
+    def test_float_layout_replaces_answerability_with_optimized_table_except_extra_groups(self):
+        from research_agent.paper_tables import build_tables
+
+        _, plan, paper = artifacts()
+        design = {"labels": {}, "captions": {}, "layouts": {}}
+        tables = build_tables(plan, paper["slots"], design, paper["layout"]["language"])
+        optimized = apply_table_design(paper, design, tables)
+        self.assertNotIn("RQ1 answerability table", optimized["markdown"])
+        self.assertNotIn("RQ1 answerability table", optimized["latex"])
+        self.assertEqual(optimized["markdown"].count("{{RESULT:"), len(plan["cells"]))
+
+        grouped = copy.deepcopy(paper)
+        answerability = grouped["answerability_tables"][0]
+        answerability["row_key"].append("group_name")
+        answerability["columns"].append({"key": "group_name", "label": "Group", "role": "dimension"})
+        for row in answerability["rows"]:
+            row["group_name"] = "pending"
+        answerability["markdown"] = _answerability_markdown(answerability)
+        optimized_grouped = apply_table_design(grouped, design, tables)
+        self.assertEqual(optimized_grouped["markdown"].count("RQ1 answerability table"), 1)
+        self.assertEqual(optimized_grouped["latex"].count("RQ1 answerability table"), 1)
+
+    def test_float_layout_legacy_render_and_m6_fill_stay_compatible(self):
+        from research_agent.research_flow_latex import render_working_latex
+
+        _, plan, paper = artifacts()
+        legacy = copy.deepcopy(paper)
+        legacy["asset_rendering"].pop("float_layout")
+        if not legacy["asset_rendering"]:
+            legacy.pop("asset_rendering")
+        legacy["markdown"] = _render(legacy)
+        legacy["latex"] = render_working_latex(legacy)
+        legacy.pop("paper_sha256")
+        seal(legacy, "paper_sha256")
+        self.assertEqual(_render(legacy), legacy["markdown"])
+        self.assertEqual(render_working_latex(legacy), legacy["latex"])
+        self.assertIn("RQ1: Overall comparison", legacy["markdown"])
+        self.assertIn("RQ1 answerability table", legacy["markdown"])
+
+        relaid_out = relayout_paper(legacy)
+        self.assertEqual(relaid_out["asset_rendering"]["float_layout"], "v1")
+        self.assertTrue(relaid_out["audit"]["relayout"])
+        self.assertNotIn("RQ1: Overall comparison", relaid_out["markdown"])
+        for field in ("sections", "slots", "tables", "answerability_tables", "figures", "layout"):
+            self.assertEqual(relaid_out[field], legacy[field], field)
+        filled = fill_working_draft(legacy, plan, receipt_for(plan, legacy))
+        self.assertEqual(filled["status"], "filled_unpublished")
+        self.assertNotIn("{{RESULT:", filled["markdown"])
+
+    def test_single_column_layout_uses_content_width_and_legacy_rule(self):
+        from research_agent.paper_tables import render_table_latex, table_single_column
+
+        table = {"id": "short", "caption": "Short table", "note": "note", "pending": "Pending",
+                 "headers": ["Method", "A", "B", "C"], "label_columns": 1, "metric_groups": [],
+                 "primary_columns": [], "rows": [{"values": ["short", "1", "2", "3"]}], "single_column": False}
+        self.assertTrue(table_single_column(table, True))
+        self.assertFalse(table_single_column(table, False))
+        rendered = render_table_latex(table, float_layout=True)
+        self.assertIn(r"\begin{table}[t]", rendered)
+        self.assertIn(r"\begin{tabularx}{\columnwidth}", rendered)
+        self.assertNotIn(r"\begin{table*}", rendered)
+        self.assertFalse(table_single_column(dict(table, headers=["Method", "A", "B", "C", "D"]), True))
+        self.assertTrue(table_single_column(dict(table, rows=[{"values": ["x" * 61, "1", "2", "3"]}]), True))
+        self.assertFalse(table_single_column(dict(table, rows=[{"values": ["x" * 62, "1", "2", "3"]}]), True))
+
+    def test_twocol_float_layout_tunes_floats_and_barriers_only_before_references(self):
+        _, _, paper = artifacts(layout={"profile_id": "icml_10p_en", "language": "en", "target_pages": 10})
+        latex = paper["latex"]
+        self.assertIn(r"\renewcommand{\topfraction}{0.8}", latex)
+        self.assertIn(r"\setcounter{topnumber}{1}", latex)
+        self.assertEqual(latex.count(r"\FloatBarrier"), 1)
+        self.assertGreater(latex.index(r"\FloatBarrier"), latex.index(r"\section{Discussion}"))
+        self.assertLess(latex.index(r"\FloatBarrier"), latex.index(r"\begin{thebibliography}"))
 
     def test_targeted_rewrite_reuses_other_sections(self):
         rq = matrix()

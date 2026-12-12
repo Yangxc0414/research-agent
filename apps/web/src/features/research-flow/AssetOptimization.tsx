@@ -6,7 +6,7 @@ import { runtimeUrl } from "../../adapters/runtimeApi";
 import { authHeaders } from "../../adapters/runtimeAuth";
 import { requireRuntime } from "../../domain/capabilities";
 import { assetElapsedLabel, assetJobActive, assetPhaseLabel, assetRowState, ASSET_KIND_LABELS,
-         figureCandidateGroups } from "./assetJobs";
+         anyAssetJobActive, figureCandidateGroups } from "./assetJobs";
 import type { AssetAction } from "./assetJobs";
 
 const ACTION_BY_KIND: Record<PaperAssetJob["kind"], "optimize_paper_figure" | "optimize_paper_tables"> = {
@@ -148,6 +148,17 @@ export function PaperAssetJobsPanel({ session, paper, disabled, act }: {
         <AssetJobRow key={kind} session={session} paper={paper} job={jobs[kind]} kind={kind}
                      locked={disabled} act={trigger} />)}
     </div>
+    {paper.asset_rendering?.float_layout !== "v1" && <div className="rf-asset-row" data-kind="layout">
+      <div className="rf-asset-main">
+        <b>双栏版式</b>
+        <span className="rf-asset-state">合并重复结果表，短表改用单栏，并减少表格浮动页空白</span>
+      </div>
+      <div className="rf-asset-actions">
+        <button type="button" className="rf-primary" disabled={disabled || anyAssetJobActive(jobs)}
+                onClick={() => trigger("relayout_paper", { paper_sha256: paper.paper_sha256 })}>按新版式重排</button>
+      </div>
+      <p className="rf-muted">只重算 Markdown、LaTeX 与 PDF；正文、研究问题、结果槽位和已插入图表不变。</p>
+    </div>}
     <FigureCandidateHistory session={session} paper={paper} currentJobId={jobs.figure?.job_id ?? ""}
                             figureActive={assetJobActive(jobs.figure)} disabled={disabled} act={trigger} />
   </section>;
