@@ -178,6 +178,29 @@
 .lp-foot{border-top:1px solid #e5e9f0;padding:22px;text-align:center;color:#5f6d80;font-size:12px}
 @media (max-width:760px){.lp-hero{padding:44px 16px 32px}.lp-hero h1{font-size:30px}.lp-nav{padding:10px 14px}.lp-menu{display:none}.lp-section{padding:30px 14px}}
 </style>
+
+<style>
+.six-stage-chain{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:9px;margin:18px 0;color:#334155;font-size:13px;font-weight:650}
+.six-stage-chain span:nth-child(odd){padding:7px 11px;background:#f1f5f9;border-radius:7px;border:1px solid #dbe4f0}
+.six-stage-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+.six-stage-card{min-width:0;border:1px solid #dbe4f0;border-radius:12px;background:#fff;color:#1f2937;overflow:hidden}
+.six-stage-card summary{display:flex;align-items:center;gap:10px;cursor:pointer;padding:15px;list-style:none}
+.six-stage-card summary::-webkit-details-marker{display:none}
+.six-stage-card summary::after{content:"+";margin-left:auto;color:#2563eb;font-size:18px}
+.six-stage-card[open] summary::after{content:"−"}
+.six-stage-card summary:focus-visible{outline:3px solid #2563eb;outline-offset:-4px}
+.six-stage-card summary strong,.six-stage-card summary small{display:block}
+.six-stage-card summary small{font-size:12px;color:#475569;margin-top:4px}
+.six-stage-id{color:#1d4ed8;background:#eff6ff;border-radius:8px;padding:8px;font-weight:750;flex:none}
+.six-stage-card dl{margin:0;padding:0 15px 15px;border-top:1px solid #e5e9f0;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.six-stage-card dt{font-weight:700;color:#334155;margin-top:12px}
+.six-stage-card dd{margin:3px 0 0;color:#475569}
+.six-stage-boundary{margin-top:16px;border-top:1px solid #dbe4f0;padding:16px 0;color:#475569;font-size:14px;line-height:1.8}
+.six-stage-boundary p{margin:8px 0}
+.six-stage-boundary a{color:#1d4ed8;text-decoration:underline}
+@media(max-width:900px){.six-stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.six-stage-grid{grid-template-columns:1fr}.six-stage-chain{justify-content:flex-start}}
+</style>
 </head>
 <body class="lp" data-dl-page="home">
 <a class="skip-link" href="#main">跳到内容</a>
@@ -188,6 +211,7 @@
     <a href="#vision">愿景</a>
     <a href="#metrics">指标</a>
     <a href="#design">系统设计</a>
+    <a href="#six-stage-flow">六阶段主线</a>
     <a href="#demos">演示与接入</a>
     <a href="#scope">平台分工</a>
     <a href="#boundary">边界</a>
@@ -201,7 +225,8 @@
     <h1>让每个结论有出处，<br>让<span>每次失败改方法</span>。</h1>
     <p class="lp-lede"><b>内层（已实现）：证据闭合</b>——文献检索、独立复现、科研写作与核验接成闭环，claim 只能由证据创建、由人签核。<b>研究执行（已跑通，探索性）</b>——把这条流水线用于 ESE：SE 文献→候选→方法协议→repository-mining 执行→反思，结果可封成 run-capsule/EA，等人签。<b>外层（roadmap）：方法演化</b>——把 durable 失败、复现结果与成本沉淀成方法/配方改动，用 held-out 研究任务验证，再经人采纳与回滚。本页是 <b>早期 demo / 静态展示镜像</b>（无真实执行），产品本体是 <a href="https://github.com/Yangxc0414/Wellspring-Agent">Wellspring-Agent</a>，真实执行只在本地 runtime / CLI。</p>
     <div class="lp-cta">
-      <a class="lp-btn primary" href="./app/">进入工作台 →</a>
+      <a class="lp-btn primary" href="#six-stage-flow">查看六阶段科研主线 →</a>
+      <a class="lp-btn ghost" href="./app/">旧版工作台预览</a>
       <a class="lp-btn ghost" href="./innovation/">看 105 秒创新演示</a>
       <a class="lp-btn ghost" href="./demo/">真实运行回放</a>
     </div>
@@ -228,14 +253,57 @@
     </details>
   </section>
 
+  <section class="lp-section" id="six-stage-flow" aria-labelledby="six-stage-title">
+    <div class="lp-sechead">
+      <p class="index">CURRENT RESEARCH FLOW / 六阶段主线 · PILOT</p>
+      <h2 id="six-stage-title">从研究问题到可核验的论文工作稿。</h2>
+      <p>以下是研究分支的流程契约预览，不是实时运行记录。点击阶段查看输入、输出、阻断条件及下一步；旧版 S0–S16 回放仍保留为历史证据。</p>
+    </div>
+    <div class="six-stage-chain" aria-label="研究流程顺序">
+      <span>领域确认 H0</span><span aria-hidden="true">→</span><span>问题与技术 M1–M2</span><span aria-hidden="true">→</span><span>方法与设计 M3–M4</span><span aria-hidden="true">→</span><span>占位稿与回填 M5–M6</span>
+    </div>
+    <div class="six-stage-grid">
+      <details class="six-stage-card" data-stage="M1">
+        <summary><span class="six-stage-id">M1</span><span><strong>问题空间</strong><small>H1 · 确认问题与介入阶段</small></span></summary>
+        <dl><dt>输入</dt><dd>已确认领域、领域全文、可选观察及仓库线索</dd><dt>输出</dt><dd>问题地图、原文 span、阅读笔记、Research Judgment</dd><dt>阻断与边界</dt><dd>模型推断与作者报告分开；validation error 阻断 H1；无全文或模型时等待。</dd><dt>阶段交接</dt><dd>H1 绑定 problem_id、stage_id 与地图哈希；Research Judgment 进入 M2。</dd></dl>
+      </details>
+      <details class="six-stage-card" data-stage="M2">
+        <summary><span class="six-stage-id">M2</span><span><strong>跨域技术雷达</strong><small>H2 · 方案选择</small></span></summary>
+        <dl><dt>输入</dt><dd>H1 主问题、阶段功能及独立技术来源</dd><dt>输出</dt><dd>技术索引、迁移方案、Main RQ Draft、Scope Contract</dd><dt>阻断与边界</dt><dd>原文结论不等于迁移成功；标记 direct / proxy / deferred，缺证据不放行。</dd><dt>阶段交接</dt><dd>H2 将机制假设、简单替代方案及研究范围绑定给 M3/M4。</dd></dl>
+      </details>
+      <details class="six-stage-card" data-stage="M3">
+        <summary><span class="six-stage-id">M3</span><span><strong>方法准备与验证</strong><small>独立执行授权 · 静态验收</small></span></summary>
+        <dl><dt>输入</dt><dd>选定方案、baseline 仓库、执行器</dd><dt>输出</dt><dd>工作副本、代码指纹、Harness、验收回执、Contrast Contract</dd><dt>阻断与边界</dt><dd>只修改工作副本；静态验收不是正式实验；对照契约缺失时不能确认 ready 计划。</dd><dt>阶段交接</dt><dd>固定实际代码、可执行能力、对照差异和观测范围，交给 M4。</dd></dl>
+      </details>
+      <details class="six-stage-card" data-stage="M4">
+        <summary><span class="six-stage-id">M4</span><span><strong>RQ 与实验设计</strong><small>H4 · 确认 ready 计划</small></span></summary>
+        <dl><dt>输入</dt><dd>H1/H2 研究判断及范围、M3 对照契约、文献与 Harness</dd><dt>输出</dt><dd>RQ 候选及评审、频次矩阵、Experiment Plan、claim_scope</dd><dt>阻断与边界</dt><dd>区分 present / absent / unknown；候选证据不是领域频率；0 条合格 RQ 或设计缺口则停住。</dd><dt>阶段交接</dt><dd>固定 RQ、方法、数据、指标、条件、种子、表列绑定及主张范围，交给 M5。</dd></dl>
+      </details>
+      <details class="six-stage-card" data-stage="M5">
+        <summary><span class="six-stage-id">M5</span><span><strong>全篇预实验稿</strong><small>H5 · 确认占位稿</small></span></summary>
+        <dl><dt>输入</dt><dd>H4 已确认计划、验收代码、来源与篇幅预算</dd><dt>输出</dt><dd>全篇 Markdown / LaTeX、图表、结果槽位、写作审计</dd><dt>阻断与边界</dt><dd>结果保持 xxx；图表优化不得改变规范单元格；不预写实验效果。</dd><dt>阶段交接</dt><dd>占位稿与计划、代码、claim_scope 哈希绑定，成为 M6 预检输入。</dd></dl>
+      </details>
+      <details class="six-stage-card" data-stage="M6">
+        <summary><span class="six-stage-id">M6</span><span><strong>正式执行与回填</strong><small>独立执行授权 · 回执核验</small></span></summary>
+        <dl><dt>输入</dt><dd>已确认占位稿、冻结计划、Harness、代码与数据</dd><dt>输出</dt><dd>verified receipt、绑定清单、filled_unpublished 工作稿</dd><dt>阻断与边界</dt><dd>缺失、重复、错单位、版本漂移拒绝回填；负结果照填；证据不足则待人工解释。</dd><dt>阶段交接</dt><dd>不自动签 Claim/EA、不自动发布；变更上游时使受影响的确认与产物失效。</dd></dl>
+      </details>
+    </div>
+    <aside class="six-stage-boundary">
+      <strong>确认、执行与科学结论是三件不同的事。</strong>
+      <p>H0/H1/H4/H5 是研究确认，H2 是方案选择；M3 与 M6 各自需要执行授权并核验回执。正式 Claim、Closure 与发布权限不因此放宽。上游变更使依赖的确认与产物过期，历史尝试仍保留。</p>
+      <p>此页为静态展示：不调用模型、不运行代码、不产生实验读数，也不把流程可用性当作跨任务效果。历史工作台与回放可能使用不同阶段编号；下文早期 M1/M2 反馈测量里程碑不是这里的 M1/M2 产品流程。</p>
+      <p>来源：<a href="https://github.com/Yangxc0414/research-agent/blob/4e2fe303b73f2b965fbc8c3fb0b323b7f37231c0/modules/research-flow/SPEC.md">六阶段 SPEC 0.46.0（固定版本）</a> · <a href="https://github.com/Yangxc0414/research-agent/blob/4e2fe303b73f2b965fbc8c3fb0b323b7f37231c0/apps/web/src/features/research-flow/presentation.ts">前端阶段定义</a> · <a href="./demo/">历史真实运行回放</a></p>
+    </aside>
+  </section>
+
   <section class="lp-section" id="demos">
     <div class="lp-sechead">
       <p class="index">DEMOS / 进入智能体</p>
       <h2>介绍在这里，运行在子页。</h2>
-      <p>每个按钮进入一个具体的科研智能体页面；真实执行、模型调用与人工签署只在本地 CLI / runtime。</p>
+      <p>下方保留早期工作台、历史回放及机制演示；当前研究分支的六阶段流程见上方。真实执行、模型调用与人工签署只在本地 CLI / runtime。</p>
     </div>
     <div class="rel-grid">
-      <a class="rel-card" href="./app/"><b>Agent 工作台（构建产物预览）</b><span>Wellspring-Agent 产品的对话式科研工作台：证据、自进化、签署视图；真实执行需本地 runtime。</span><em>./app/</em></a>
+      <a class="rel-card" href="./app/"><b>旧版 Agent 工作台（历史构建预览）</b><span>历史对话式科研工作台：证据、自进化、签署视图；不代表当前研究分支的默认六阶段主线。</span><em>./app/</em></a>
       <a class="rel-card" href="./demo/"><b>真实运行回放 · 输入 → 产物</b><span>只读回放：主版本为 8 篇全文 / 3 候选 / 手稿审计；子页是 24 篇前沿语料 / 6 候选版本；两条运行各有逐阶段产物与门禁的「完整来龙去脉」页。不是模拟控制台。</span><em>./demo/</em></a>
       <a class="rel-card" href="./innovation/"><b>创新点七幕演示</b><span>把创新点变成七个可看见的状态，105 秒 walkthrough。</span><em>./innovation/</em></a>
       <a class="rel-card" href="./qoder/"><b>接入矩阵</b><span>Qoder / Claude Code / Cursor / Cline / Codex CLI … 同一份工具表与门禁。</span><em>./qoder/</em></a>
