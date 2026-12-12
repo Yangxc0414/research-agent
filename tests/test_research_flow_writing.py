@@ -906,6 +906,13 @@ class ResearchFlowPlanTest(unittest.TestCase):
             with self.subTest(selected=selected), self.assertRaises(ValueError):
                 build_experiment_plan(self.matrix, selected, CONFIG)
 
+    def test_high_text_similarity_does_not_approve_a_new_outcome(self):
+        revised = self.matrix["dimensions"][0]["question"] + " after one year?"
+        rid = self.matrix["dimensions"][0]["id"]
+        plan = build_experiment_plan(self.matrix, [rid], dict(CONFIG, rq_questions={rid: revised}))
+        self.assertEqual(plan["status"], "needs_design")
+        self.assertEqual(plan["question_override_audit"][0]["audit_source"], "review_required")
+
     def test_question_override_target_change_requires_review(self):
         matrix = generate_rq_matrix(literature(), PROBLEM, SOLUTION, HARNESS, model=FakeRQModel())
         config = dict(CONFIG, rq_questions={"RQ1": "Does the method improve long-term memory retention after one year?"})

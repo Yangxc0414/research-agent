@@ -1573,7 +1573,7 @@ for cell in plan['cells']:
         self.assertEqual(harvest.call_count, 1)
         self.assertFalse(result["retrieval_adaptation"]["needs_followup"])
 
-    def test_m2_arxiv_skips_gap_audit_for_high_yield_distinct_routes(self):
+    def test_m2_arxiv_reviews_actual_titles_for_high_yield_distinct_routes(self):
         from research_agent.arxiv_harvest import HarvestReceipt
 
         state = self.create()
@@ -1592,7 +1592,8 @@ for cell in plan['cells']:
             with mock.patch("research_agent.arxiv_harvest.harvest", return_value=receipt) as harvest:
                 with mock.patch.object(self.service, "_full_documents", return_value=[]):
                     self.service._retrieve(state, "technology", "statistical methods", self.model)
-        self.assertEqual(complete.call_count, 1)
+        self.assertEqual(complete.call_count, 2)
+        self.assertIn("Paper 9", complete.call_args.args[0][-1]["content"])
         self.assertEqual(harvest.call_count, 1)
 
     def test_paper_reuses_verified_workspace_scan_and_detects_later_file_edit(self):

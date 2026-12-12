@@ -748,13 +748,6 @@ class ResearchFlowService:
             route_stats = [{"query": row.get("query"), "hits": row.get("hits"), "status": row.get("status")}
                            for row in receipt.query_plan]
             zero_hit_routes = [row["query"] for row in route_stats if row["hits"] == 0 and row["status"] == "ok"]
-            stopwords = {"a", "an", "the", "and", "or", "of", "for", "in", "on", "to", "with", "using"}
-            token_sets = [set(re.findall(r"[a-z0-9]+", row["query"].casefold())) - stopwords for row in routes]
-            pair_scores = []
-            for index, left in enumerate(token_sets):
-                for right in token_sets[index + 1:]:
-                    pair_scores.append(len(left & right) / max(1, len(left | right)))
-            lexical_homogeneous = len(routes) >= 2 and bool(pair_scores) and sum(pair_scores) / len(pair_scores) >= 0.45
             search_errors = [detail for detail in receipt.errors if detail.startswith("search failed")]
             forced_reasons = []
             if zero_hit_routes:
@@ -766,8 +759,7 @@ class ResearchFlowService:
             candidate_titles_by_route = {}
             for candidate in receipt.candidates:
                 candidate_titles_by_route.setdefault(candidate.get("query_id", ""), []).append(candidate.get("title", ""))
-            low_yield = bool(receipt.candidates) and len(receipt.candidates) < max(4, count // 2)
-            should_audit = bool(forced_reasons or (len(routes) >= 2 and (lexical_homogeneous or low_yield)))
+            should_audit = bool(forced_reasons or (len(routes) >= 2 and receipt.candidates))
             if should_audit and receipt.status != "blocked" and (not search_errors or receipt.candidates or receipt.downloaded):
                 target.mkdir(parents=True, exist_ok=True)
                 write_json_atomic(target / "harvest-receipt-initial.json", receipt.to_dict())
@@ -779,7 +771,6 @@ class ResearchFlowService:
                                              {"task": "review_search_routes", "routes": routes, "route_stats": route_stats,
                                               "candidate_titles_by_route": candidate_titles_by_route,
                                               "candidate_count": initial_candidate_count, "downloaded_count": initial_downloaded_count,
-                                              "lexical_homogeneous_hint": lexical_homogeneous,
                                               "forced_reasons": forced_reasons,
                                               "previous_candidate_titles": [row.get("title") for row in initial_receipt.get("candidates", [])[:12]]},
                                              strict=True)
@@ -797,7 +788,6 @@ class ResearchFlowService:
                                       previous_receipt=initial_receipt,
                                       sort_by="relevance", **({"on_progress": activity.report} if activity else {}))
                     adaptation = {"reasons": forced_reasons + ["model_gap_audit"], "model_reason": str(reviewed.get("reason") or ""),
-                                  "lexical_homogeneous_hint": lexical_homogeneous,
                                   "initial_route_stats": route_stats,
                                   "initial_candidate_count": initial_candidate_count,
                                   "initial_downloaded_count": initial_downloaded_count,
@@ -814,7 +804,7 @@ class ResearchFlowService:
                                                         for row in receipt.query_plan]}
                 else:
                     adaptation = {"reasons": forced_reasons + ["model_gap_audit"], "model_reason": str(reviewed.get("reason") or ""),
-                                  "needs_followup": False, "lexical_homogeneous_hint": lexical_homogeneous,
+                                  "needs_followup": False,
                                   "initial_route_stats": route_stats}
             write_receipt(receipt, target)
             if receipt.literature is None:

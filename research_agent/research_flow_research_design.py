@@ -132,15 +132,8 @@ def review_question_override(model, original_question, revised_question, design,
 
 
 
-def _function_priority(name):
-    keywords = ("score", "retriev", "rank", "decid", "trigger", "recover", "metric", "evaluat",
-                "load", "read", "data", "calibrat", "classif", "predict", "fit", "signature",
-                "temporal", "policy", "gate", "select", "filter", "fuse", "merge")
-    lowered = name.lower()
-    return sum(1 for keyword in keywords if keyword in lowered)
-
-
-def build_code_evidence_plan(workspace, harness):
+def build_code_evidence_plan(workspace, harness, *, model=None, research_target=None):
+    from .research_flow_reading import json_bytes, model_input_budget
     from .research_flow_execution import _check_python_entries
 
     workspace = Path(workspace)
@@ -170,21 +163,35 @@ def build_code_evidence_plan(workspace, harness):
             end = min(len(lines), getattr(node, "end_lineno", node.lineno))
             excerpt = "\n".join(lines[start - 1:end])
             candidates.append({"path": relative, "start_line": start, "end_line": end,
-                               "text": excerpt, "reason": "function:" + node.name,
-                               "priority": _function_priority(node.name)})
-        header_end = min(len(lines), 80)
-        if header_end:
-            candidates.append({"path": relative, "start_line": 1, "end_line": header_end,
-                               "text": "\n".join(lines[:header_end]), "reason": "module_header", "priority": 0})
-    candidates.sort(key=lambda row: (-row["priority"], row["path"], row["start_line"], row["reason"]))
-    excerpts, used_chars, reviewed = [], 0, set()
+                               "text": excerpt, "reason": "function:" + node.name})
+        if lines:
+            candidates.append({"path": relative, "start_line": 1, "end_line": len(lines),
+                               "text": text, "reason": "module"})
+    budget = model_input_budget(model)
+    # The contrast request carries code in the evidence plan and in implementation_code.
+    limit = budget // 4 if budget is not None else 84000
+    total_candidates = len(candidates)
+    if model is not None and json_bytes(candidates) > limit:
+        catalog = [{"index": i, "path": row["path"], "reason": row["reason"],
+                    "lines": [row["start_line"], row["end_line"]], "bytes": json_bytes(row)}
+                   for i, row in enumerate(candidates)]
+        decision = _complete_json(model, (PROMPT_DIR / "m3-select-code.md").read_text(encoding="utf-8"),
+                                  {"task": "m3_select_code", "target": research_target,
+                                   "entries": entries, "catalog": catalog, "budget_bytes": limit},
+                                  strict=True, max_attempts=1)
+        order = decision.get("indices") if isinstance(decision, dict) else None
+        if not isinstance(order, list) or not order or any(type(i) is not int or not 0 <= i < len(candidates) for i in order):
+            raise ValueError("invalid M3 code evidence selection")
+        candidates = [candidates[i] for i in dict.fromkeys(order)]
+    excerpts, used_bytes, reviewed = [], 0, set()
     for row in candidates:
-        if len(excerpts) >= 10 or used_chars + len(row["text"]) > 28000:
+        size = json_bytes(row)
+        if used_bytes + size > limit:
             continue
         excerpts.append({"path": row["path"], "start_line": row["start_line"], "end_line": row["end_line"],
                          "reason": row["reason"], "text": row["text"],
                          "sha256": hashlib.sha256(row["text"].encode("utf-8")).hexdigest()})
-        used_chars += len(row["text"])
+        used_bytes += size
         reviewed.add(row["path"])
     implementation_code = "\n\n".join("### %s:%d-%d (%s)\n%s" %
         (row["path"], row["start_line"], row["end_line"], row["reason"], row["text"]) for row in excerpts)
@@ -193,7 +200,7 @@ def build_code_evidence_plan(workspace, harness):
     primary_hash = hashlib.sha256(primary_path.read_bytes()).hexdigest() if primary_path.is_file() else ""
     return {"entry_files": entries, "imported_files": imported, "excerpts": excerpts,
             "reviewed_files": sorted(reviewed), "unreviewed_files": sorted(set(checked) - reviewed),
-            "truncated": len(reviewed) < len(checked) or len(excerpts) < len(candidates),
+            "truncated": len(reviewed) < len(checked) or len(excerpts) < total_candidates,
             "implementation_code": implementation_code, "implementation_file_sha256": primary_hash,
             "excerpt_sha256": hashlib.sha256(implementation_code.encode("utf-8")).hexdigest()}
 
@@ -206,7 +213,7 @@ def build_contrast_contract(model, research_judgment, main_rq_draft, problem, so
     for path in sorted(workspace.rglob("*")):
         if path.is_file() and len(files) < 80:
             files.append({"path": path.relative_to(workspace).as_posix(), "bytes": path.stat().st_size})
-    code_evidence_plan = build_code_evidence_plan(workspace, harness)
+    code_evidence_plan = build_code_evidence_plan(workspace, harness, model=model, research_target=main_rq_draft)
     implementation_code = code_evidence_plan["implementation_code"]
     implementation_file_sha256 = code_evidence_plan["implementation_file_sha256"]
     reply = _complete_json(model, prompt, {

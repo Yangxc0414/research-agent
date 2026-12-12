@@ -1246,10 +1246,9 @@ def build_experiment_plan(matrix, selected_ids: list, config: dict) -> dict:
                 ok = audit.get("ok") is True
                 audit_source = audit.get("audit_source", "semantic_review")
             else:
-                similarity = _question_similarity(original, revised)
-                revision_level = "wording" if similarity >= 0.75 else "operationalization" if similarity >= 0.45 else "research_target"
-                ok = revision_level == "wording"
-                audit_source = "similarity_fallback"
+                ok = original == revised
+                revision_level = "wording" if ok else "operationalization"
+                audit_source = "unchanged" if ok else "review_required"
             if revision_level not in ("wording", "operationalization", "research_target"):
                 raise ValueError("invalid question override revision level")
             question_override_audit.append({"rq_id": question["id"], "original_question": original,
