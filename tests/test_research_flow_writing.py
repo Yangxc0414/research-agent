@@ -2015,8 +2015,9 @@ class ResearchFlowFillTest(unittest.TestCase):
         self.assertFalse(result["submission_ready"])
         self.assertIn("-3 (SD", result["markdown"])
         self.assertNotIn("{{RESULT:", result["markdown"])
-        self.assertIn("measured mean", result["result_notes"]["abstract"])
-        self.assertIn("-3", result["result_notes"]["abstract"])
+        self.assertIn("Interpretation pending", result["result_notes"]["abstract"])
+        self.assertNotIn("measured mean", result["result_notes"]["abstract"])
+        self.assertTrue(any("-3" in result["result_notes"][rq] for rq in self.plan["rq_ids"]))
         self.assertTrue(all(rq in result["result_notes"] for rq in self.plan["rq_ids"]))
         self.assertNotIn("result-figure placeholder", result["latex"])
         self.assertIn("representative observations under matched conditions", result["latex"])
@@ -2080,7 +2081,9 @@ class ResearchFlowFillTest(unittest.TestCase):
     def test_result_figures_come_only_from_verified_bindings(self):
         result = fill_working_draft(self.paper, self.plan, self.receipt)
         plots = [figure for figure in result["figures"] if figure["kind"] == "data_result_plot"]
-        self.assertEqual(len(plots), len(self.plan["rq_ids"]))
+        expected = {(cell["rq_id"], cell["metric"], cell["unit"]) for cell in self.plan["cells"]}
+        self.assertEqual(len(plots), len(expected))
+        self.assertEqual({(figure["rq_id"], figure["metric"], figure["unit"]) for figure in plots}, expected)
         self.assertFalse(any(figure["kind"] == "result_placeholder" for figure in result["figures"]))
         for figure in plots:
             self.assertFalse(figure["schematic"])

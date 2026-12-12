@@ -2678,12 +2678,13 @@ def _result_figures(cell_bindings, receipt_hash):
     """Deterministic SVG plots built only from verified cell bindings."""
     grouped = {}
     for binding in cell_bindings:
-        grouped.setdefault(binding["cell"]["rq_id"], []).append(binding)
+        cell = binding["cell"]
+        grouped.setdefault((cell["rq_id"], cell["metric"], cell["unit"]), []).append(binding)
     figures = []
-    for rq_id, rows in grouped.items():
+    for (rq_id, metric, unit), rows in grouped.items():
         rows = sorted(rows, key=lambda row: (
             row["cell"]["method"], row["cell"]["condition"],
-            row["cell"].get("split_id", DEFAULT_SPLIT), row["cell"]["metric"]
+            row["cell"].get("split_id", DEFAULT_SPLIT)
         ))
         values = [float(row["mean"]) for row in rows]
         if not values:
@@ -2697,7 +2698,7 @@ def _result_figures(cell_bindings, receipt_hash):
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d">' % (width, height),
             '<rect x="1" y="1" width="%d" height="%d" fill="#ffffff" stroke="#d3d1c7"/>' % (width - 2, height - 2),
             '<line x1="%.2f" y1="%d" x2="%.2f" y2="%d" stroke="#888780" stroke-width="1"/>' % (baseline, top - 8, baseline, height - 18),
-            '<text x="12" y="20" font-family="sans-serif" font-size="13" fill="#2c2c2a">%s</text>' % escape(str(rq_id))
+            '<text x="12" y="20" font-family="sans-serif" font-size="13" fill="#2c2c2a">%s</text>' % escape("%s · %s (%s)" % (rq_id, metric, unit))
         ]
         for index, row in enumerate(rows):
             cell = row["cell"]
@@ -2715,14 +2716,16 @@ def _result_figures(cell_bindings, receipt_hash):
                 '<text x="%d" y="%d" font-family="sans-serif" font-size="11" fill="#2c2c2a">%.6g</text>' % (right + 4, y + 12, value)
             ])
         parts.append("</svg>")
-        identifier = "FIG-RESULT-" + re.sub(r"[^A-Za-z0-9_-]+", "_", str(rq_id))
+        identifier = "FIG-RESULT-" + re.sub(r"[^A-Za-z0-9_-]+", "_", "%s_%s_%s" % (rq_id, metric, unit))
         figures.append({
             "figure_id": identifier,
             "kind": "data_result_plot",
             "schematic": False,
             "rq_id": rq_id,
+            "metric": metric,
+            "unit": unit,
             "cell_ids": [row["cell_id"] for row in rows],
-            "caption": "Verified receipt data for %s; rendered deterministically, no image model." % rq_id,
+            "caption": "Verified receipt data for %s: %s (%s); rendered deterministically, no image model." % (rq_id, metric, unit),
             "receipt_sha256": receipt_hash,
             "svg": "".join(parts)
         })
@@ -2737,8 +2740,8 @@ def _result_notes(rq_details, cell_bindings, language):
         groups.setdefault(cell["rq_id"], {}).setdefault(key, []).append(binding)
     notes, plot_groups = {}, {}
     for rq_id, by_key in groups.items():
-        # Select by design coverage and registered ordering, independent of observed scores.
-        rows = max(by_key.values(), key=len)[:2]
+        # Preserve registered RQ/method/condition/metric order; never select by observed coverage.
+        rows = list(by_key.values())[0][:2]
         cell = rows[0]["cell"]
         values = ["%s %.6g" % (row["cell"]["method"], row["mean"]) for row in rows]
         if language == "zh":
@@ -2762,6 +2765,35 @@ def _result_notes(rq_details, cell_bindings, language):
     return notes, plot_groups
 
 
+def apply_interpretation_audit(paper, audit):
+    paper_hash = _check_hash(paper, "paper_sha256")
+    if not isinstance(audit, dict) or audit.get("status") not in ("complete", "incomplete"):
+        raise ValueError("invalid interpretation audit")
+    result = copy.deepcopy(paper)
+    result["interpretation_audit"] = copy.deepcopy(audit)
+    needs_input = audit.get("status") != "complete"
+    if not needs_input:
+        rows = audit.get("rqs")
+        if not isinstance(rows, list) or {row.get("rq_id") for row in rows if isinstance(row, dict)} != set(result.get("rq_details", {})):
+            raise ValueError("interpretation audit RQ coverage mismatch")
+        needs_input = any(row.get("status") != "supported" or row.get("claim_revision_needed") is not False for row in rows)
+    result["interpretation_status"] = "needs_input" if needs_input else "ready_for_human_review"
+    result["audit"]["checks"]["interpretation_reviewed"] = not needs_input
+    result["audit"]["checks"]["automatic_conclusion_suppressed"] = result["audit"]["checks"].get("automatic_conclusion_suppressed", False) or needs_input
+    if needs_input:
+        result["audit"]["ok"] = False
+        blocker = "interpretation_incomplete" if audit.get("status") != "complete" else "interpretation_revision_needed"
+        if blocker not in result["audit"].setdefault("readiness_blockers", []):
+            result["audit"]["readiness_blockers"].append(blocker)
+        pending_note = ("结果解释待审：部分 RQ 反证、证据不足或需要收窄主张，暂不自动生成摘要、引言或结论句。"
+                        if result["layout"]["language"] == "zh" else
+                        "Interpretation pending: one or more RQs are contradicted, inconclusive or require claim revision; no automatic summary statement is generated.")
+        for section in ("abstract", "introduction", "conclusion"):
+            result["result_notes"][section] = pending_note
+    result["bindings"]["source_paper_sha256"] = paper_hash
+    return _seal(result, "paper_sha256")
+
+
 def fill_working_draft(paper, experiment_plan, receipt) -> dict:
     paper_hash = _check_hash(paper, "paper_sha256")
     plan_hash = _validate_plan(experiment_plan)
@@ -2769,6 +2801,8 @@ def fill_working_draft(paper, experiment_plan, receipt) -> dict:
         raise ValueError("only a pre-experiment unpublished paper may be filled")
     if paper.get("experiment_plan_sha256") != plan_hash:
         raise ValueError("paper experiment plan hash mismatch")
+    if paper.get("claim_scope", {}) != experiment_plan.get("claim_scope", {}):
+        raise ValueError("paper claim scope does not match the confirmed experiment plan")
     if receipt.get("verified") is not True or receipt.get("purpose") != "confirmatory":
         raise ValueError("a verified confirmatory receipt is required")
     bindings = receipt.get("bindings", {})
@@ -2983,6 +3017,7 @@ def fill_working_draft(paper, experiment_plan, receipt) -> dict:
     result["answerability_pending"] = answerability_pending
     result["phase"] = "observational_working_draft"
     result["status"] = "filled_unpublished"
+    result["interpretation_status"] = "needs_input" if answerability_pending else "ready_for_human_review"
     result["submission_ready"] = False
     result["bindings"] = {"source_paper_sha256": paper_hash, "experiment_plan_sha256": plan_hash,
                           "receipt_sha256": receipt_hash, "cells": cell_bindings,
@@ -2992,8 +3027,19 @@ def fill_working_draft(paper, experiment_plan, receipt) -> dict:
     if "rq_details" in result:
         result["result_notes"], result["latex_plot_groups"] = _result_notes(
             result["rq_details"], cell_bindings, result["layout"]["language"])
+        if answerability_pending:
+            pending_note = ("结果解释待补：answerability 表尚未完整，暂不自动生成摘要、引言或结论句。"
+                            if result["layout"]["language"] == "zh" else
+                            "Interpretation pending: answerability is incomplete, so no automatic abstract, introduction or conclusion statement is generated.")
+            for section in ("abstract", "introduction", "conclusion"):
+                result["result_notes"][section] = pending_note
     result["audit"]["checks"]["verified_complete_cell_seed_bindings"] = True
     result["audit"]["checks"]["data_result_figures_from_receipt"] = True
+    result["audit"]["checks"]["answerability_complete"] = not answerability_pending
+    result["audit"]["checks"]["automatic_conclusion_suppressed"] = bool(answerability_pending)
+    if answerability_pending:
+        result["audit"]["ok"] = False
+        result["audit"].setdefault("readiness_blockers", []).append("answerability_pending")
     result["markdown"] = _render(result)
     result["latex"] = render_working_latex(result)
     if TOKEN_RE.search(result["markdown"]):

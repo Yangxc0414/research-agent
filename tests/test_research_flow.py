@@ -1516,7 +1516,7 @@ for cell in plan['cells']:
         state = self.execute_stage(state, "confirmatory")
         self.assertEqual(state["status"], "completed")
         self.assertEqual([call.args[0] for call in self.service._model.call_args_list],
-                         ["literature", "literature", "idea", "idea", "idea", "experiment", "experiment", "experiment", "experiment", "paper"])
+                         ["literature", "literature", "idea", "idea", "idea", "experiment", "experiment", "experiment", "experiment", "paper", "experiment"])
         self.assertTrue(all(stage["status"] == "completed" for stage in state["stages"]))
         filled = self.artifact(state, "results")["paper"]
         self.assertEqual(filled["status"], "filled_unpublished")

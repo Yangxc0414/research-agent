@@ -130,6 +130,12 @@ export interface PaperAssetRevision {
 }
 export interface WorkingPaper {
   phase: string; status: string;
+  interpretation_status?: "ready_for_human_review" | "needs_input";
+  interpretation_audit?: {
+    status: "complete" | "incomplete"; error?: string; summary?: string;
+    rqs?: Array<{ rq_id: string; status: "supported" | "contradicted" | "inconclusive";
+      claim_revision_needed: boolean; reason: string; safe_statement: string }>;
+  };
   sections: Array<{ id: string; title: string; text: string; word_count: number; budget_min: number; budget_max: number }>;
   writing_inputs?: {
     outline: Record<string, string>; technology_reference_ids: string[]; warnings: string[];

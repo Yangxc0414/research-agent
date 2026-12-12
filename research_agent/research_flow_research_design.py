@@ -247,3 +247,33 @@ def build_contrast_contract(model, research_judgment, main_rq_draft, problem, so
                          "unreviewed_files": code_evidence_plan["unreviewed_files"]}}
     result["sha256"] = canonical_sha256(result)
     return result
+
+
+def audit_result_interpretation(model, paper, experiment_plan):
+    prompt = (PROMPT_DIR / "m6-interpretation-audit.md").read_text(encoding="utf-8")
+    rq_ids = [row["id"] for row in experiment_plan.get("questions", [])]
+    reply = _complete_json(model, prompt, {"task": "m6_interpretation_audit",
+        "rq_details": paper.get("rq_details", {}),
+        "answerability_tables": paper.get("answerability_tables", []),
+        "answerability_bindings": paper.get("answerability_bindings", []),
+        "result_notes": paper.get("result_notes", {}),
+        "claim_scope": experiment_plan.get("claim_scope", {}),
+        "rq_designs": experiment_plan.get("rq_designs", [])}, strict=True, max_attempts=1)
+    rows = reply.get("rqs") if isinstance(reply, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("interpretation audit requires rqs")
+    by_id = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("rq_id") not in rq_ids or row["rq_id"] in by_id:
+            raise ValueError("interpretation audit returned an unknown or duplicate RQ")
+        status = row.get("status")
+        if status not in ("supported", "contradicted", "inconclusive"):
+            raise ValueError("invalid interpretation status")
+        by_id[row["rq_id"]] = {"rq_id": row["rq_id"], "status": status,
+            "claim_revision_needed": row.get("claim_revision_needed") is True,
+            "reason": _text(row.get("reason"), "interpretation reason"),
+            "safe_statement": _text(row.get("safe_statement"), "interpretation safe_statement")}
+    if set(by_id) != set(rq_ids):
+        raise ValueError("interpretation audit must cover every RQ")
+    return {"status": "complete", "rqs": [by_id[rid] for rid in rq_ids],
+            "summary": _text(reply.get("summary"), "interpretation summary")}

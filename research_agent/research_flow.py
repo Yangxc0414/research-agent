@@ -1785,10 +1785,17 @@ class ResearchFlowService:
                         artifact["scientific_readiness"] = "incomplete"
                     next_stage = "experiment"
                 else:
-                    from .research_flow_writing import fill_working_draft
+                    from .research_flow_writing import fill_working_draft, apply_interpretation_audit
+                    from .research_flow_research_design import audit_result_interpretation
                     paper = self._artifact(state, "paper")
                     plan = self._read_ref(state, state["input_refs"]["experiment_plan"])
-                    artifact["paper"] = fill_working_draft(paper, plan, receipt)
+                    filled = fill_working_draft(paper, plan, receipt)
+                    try:
+                        interpretation = audit_result_interpretation(
+                            self._model("experiment", "M6 result interpretation audit"), filled, plan)
+                    except (ModelRequiredError, ValueError) as exc:
+                        interpretation = {"status": "incomplete", "error": str(exc)[:600]}
+                    artifact["paper"] = apply_interpretation_audit(filled, interpretation)
                     state["decisions"].setdefault("paper", {}).update({
                         "result_receipt_sha256": receipt.get("execution_sha256", ""),
                         "result_verified_at": now_iso()

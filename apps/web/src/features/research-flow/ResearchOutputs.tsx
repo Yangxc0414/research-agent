@@ -238,7 +238,18 @@ export function PaperPreview({ paper, downloads, canConfirm = false }: {
       <a href="#rf-paper-body">阅读全文</a>
       {!filled && <a href="#rf-paper-tables">检查表格与占位</a>}
       <a href="#rf-paper-budget">查看篇幅</a>
-      {canConfirm && <a href="#rf-paper-confirm">前往确认区</a>}
+      {filled && paper.interpretation_audit && <section className="rf-source" role={paper.interpretation_status === "needs_input" ? "alert" : "status"}>
+      <strong>结果解释审计 · {paper.interpretation_status === "needs_input" ? "需要人工修订" : "可供人工审阅"}</strong>
+      {paper.interpretation_audit.status === "incomplete" ? <p>{paper.interpretation_audit.error || "解释审计未完成"}</p> : <>
+        {paper.interpretation_audit.summary && <p>{paper.interpretation_audit.summary}</p>}
+        <ul>{(paper.interpretation_audit.rqs ?? []).map((row) => <li key={row.rq_id}>
+          <b>{row.rq_id} · {{ supported: "支持原主张", contradicted: "与注册判据冲突", inconclusive: "证据不足" }[row.status]}</b>
+          {row.claim_revision_needed && <span> · 需要收窄或收回主张</span>}
+          <p>{row.reason}</p><small>安全表述：{row.safe_statement}</small>
+        </li>)}</ul>
+      </>}
+    </section>}
+    {canConfirm && <a href="#rf-paper-confirm">前往确认区</a>}
     </nav>
     {downloads && <div className="rf-actions">{downloads}</div>}
     <p className="rf-muted">{filled ? "数字来自经校验的执行回执，正式科学主张与发布检查仍在高级工具中进行。" : "结果槽位等待正式实验数据；本稿不预先声称效果。"}</p>

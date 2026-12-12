@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.44.0
+version: 0.45.0
 status: pilot
 owner: research-agent
 inputs:
@@ -198,6 +198,8 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 
 ### M6 正式执行与自动回填
 
+- 输出 `phase=observational_working_draft/status=filled_unpublished/submission_ready=false` 的数据工作稿及单元格绑定清单。`interpretation_status=ready_for_human_review|needs_input`：answerability_pending 非空时设为 needs_input、audit.ok=false，并抑制摘要、引言和结论的自动结果句；逐 RQ 读数仍保留供人工核对。回填后调用结果解释审计，逐 RQ 输出 supported/contradicted/inconclusive、claim_revision_needed、reason 和 safe_statement；反证、证据不足或需要收窄主张时保持 needs_input，模型失败时记录 interpretation_incomplete，不伪造解释。该阶段完成不代表科学主张签名或正式发布通过；原正式写作审计/Claim/closure保持不变。
+
 输入：已确认占位稿、实验计划、Harness及固定代码/数据。
 
 - M6 前置只读预检要求占位稿 slots 与结果表 cell_ids 同实验计划 cells 一一对应，无缺失、额外或重复；占位稿记录的计划与代码哈希必须同当前输入一致。预检不启动正式实验。
@@ -254,6 +256,8 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 4. 重导出workspace；CLI新增命令时重导出plugin；同步site/release并运行docs_audit/repo_hygiene。
 
 ## Changelog
+
+- v0.45.0 · M6 增加逐 RQ 结果解释审计与不完整证据时的结论抑制。
 
 - v0.44.0 · M1–M4 研究判断、方法对照和 H4 实验计划审阅。
 
