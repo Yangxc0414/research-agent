@@ -353,6 +353,46 @@ def _harness(value: dict, *, legacy_validation: bool = True) -> dict:
     return value
 
 
+REPLAY_DATASET = "coraza_shadow_replay_v1"
+HOLDOUT_METRICS = {"marginal_fpr", "marginal_coverage", "false_positive_count", "min_stratum_coverage",
+                   "mean_evidence_score", "worst_stratum_fpr", "stratum_fpr_dispersion"}
+
+
+def replay_data_input(harness, experiment, workspace, directory=""):
+    if harness.get("datasets") != [REPLAY_DATASET] or harness.get("data_contracts"):
+        return None
+    if not directory and (workspace / "data" / "datasets.json").is_file():
+        return None
+    metrics = {cell.get("metric") for cell in experiment.get("cells", [])}
+    names = ["train.jsonl", "holdout.jsonl"]
+    if not metrics or not metrics.issubset(HOLDOUT_METRICS):
+        names.append("suite.jsonl")
+    data = {"dataset_id": REPLAY_DATASET, "directory": directory or "",
+            "required_files": names, "missing_files": []}
+    root = Path(directory) if directory else workspace / "data" / REPLAY_DATASET
+    try:
+        if directory and (not root.is_absolute() or workspace.resolve() in (root.resolve(), *root.resolve().parents)):
+            data["error"] = "请选择实验工作副本之外的绝对数据目录"
+            return data
+        data["missing_files"] = [name for name in names if not (root / name).is_file() or not (root / name).stat().st_size]
+        if not data["missing_files"]:
+            data["directory"] = str(root.resolve())
+    except OSError as exc:
+        data["error"] = str(exc)
+    return data
+
+
+def _replay_manifest(data_input):
+    root = Path(data_input["directory"])
+    splits = {Path(name).stem: str(root / name) for name in data_input["required_files"]}
+    return {"datasets": {data_input["dataset_id"]: splits}}
+
+
+def _replay_files(data_input):
+    root = Path(data_input["directory"])
+    return {name: _file_hash(_inside(root, root / name)) for name in data_input["required_files"]}
+
+
 def _data_readiness(workspace: Path, harness: dict) -> dict:
     declared = harness.get("dataset_paths") if isinstance(harness.get("dataset_paths"), dict) else {}
     datasets = []
@@ -650,6 +690,7 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
     repository = {}
     validation = {}
     harness = {}
+    data_input = None
     command = config.get("command") or []
     dsh_files = None
     if static_validation and backend == "dsh-headless" and "dsh" in config:
@@ -737,6 +778,7 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
                                 "both are recorded in the receipts" % (config["python"], validated_python))
             warnings.extend(note for note in previous["warnings"] if note.startswith("environment:"))
             command = harness["experiment_command"]
+            data_input = replay_data_input(harness, task["experiment_plan"], workspace, config.get("data_directory"))
             validation = {"attempt_id": previous["attempt_id"], "plan_sha256": previous["plan_sha256"],
                           "execution_sha256": previous["execution_sha256"], "code_sha256": previous["code_sha256"]}
     variables = {"workspace": str(workspace), "output_dir": str(output), "task_file": str(attempt / "task.json"),
@@ -804,6 +846,18 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
                   "output_dir": output.relative_to(project).as_posix(),
                   "receipt": (attempt / "receipt.json").relative_to(project).as_posix()},
         "warnings": warnings}
+    if data_input:
+        plan["data_input"] = data_input
+        if not data_input["missing_files"] and not data_input.get("error"):
+            try:
+                plan["data_files"] = _replay_files(data_input)
+            except (OSError, ResearchFlowExecutionError) as exc:
+                data_input["error"] = str(exc)
+        if data_input["missing_files"] or data_input.get("error"):
+            plan["status"] = status = "needs_input"
+            warnings.append(data_input.get("error") or "缺少或为空：" + "、".join(data_input["missing_files"]))
+        else:
+            write_json_atomic(attempt / "datasets.json", _replay_manifest(data_input))
     if workspace_root:
         plan["workspace_root"] = str(workspace_root)
     if reuse is not None:
@@ -821,6 +875,8 @@ def prepare_execution(project: Path, run_id: str, purpose: str, config: dict,
             "plan_sha256": plan["plan_sha256"], "plan_path": plan["paths"]["plan"], "timeout_seconds": timeout,
             "executable_available": bool(executable), "command_preview": preview, "warnings": warnings,
             "harness": harness, "paths": plan["paths"], "validation_mode": plan.get("validation_mode", "")}
+    if data_input:
+        preview_result["data_input"] = data_input
     if "baseline" in repository:
         preview_result["baseline"] = repository["baseline"]
     return preview_result
@@ -888,6 +944,12 @@ def _dependencies(project: Path, attempt: Path, plan: dict, *, ingest: bool = Fa
         experimental = _json(_inside(project, attempt / "experiment-plan.json"))
         if _experiment_digest(experimental) != plan["bindings"]["experiment_plan_sha256"]:
             raise ResearchFlowExecutionError("experiment plan drift")
+        data_input = plan.get("data_input")
+        if data_input:
+            if _json(attempt / "datasets.json") != _replay_manifest(data_input):
+                raise ResearchFlowExecutionError("实验数据清单已变化，请重新准备计划")
+            if _replay_files(data_input) != plan["data_files"]:
+                raise ResearchFlowExecutionError("实验数据已变化，请重新准备计划")
     if not ingest and (not plan["executable"] or not Path(plan["executable"]).is_file()):
         raise ResearchFlowExecutionError("executable is unavailable")
 
@@ -1148,6 +1210,8 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
                      "experiment_plan": str(attempt / "experiment-plan.json"), "python": plan["python"]}
         def run_command(argv, label, cwd, headless=False, override_env=None):
             command_env, secrets = _environment(plan, headless)
+            if label == "confirmatory" and plan.get("data_input"):
+                command_env["SHADOWFPR_DATASETS_MANIFEST"] = str(attempt / "datasets.json")
             command_env.update({"RESEARCH_FLOW_TASK_FILE": str(attempt / "task.json"),
                                 "RESEARCH_FLOW_WORKSPACE": str(workspace),
                                 "RESEARCH_FLOW_OUTPUT_DIR": str(attempt / "coding-output" if headless else output),
@@ -1201,7 +1265,15 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
         harness = _harness(_json(_path(workspace, "harness.json")),
                            legacy_validation=purpose == "validation" and not static_validation)
         receipt["harness"] = harness
-        receipt["data_readiness"] = _data_readiness(workspace, harness)
+        if plan.get("data_input"):
+            data_input = plan["data_input"]
+            receipt["data_readiness"] = {
+                "files_present": True, "ready": False, "validation_status": "not_checked",
+                "missing_dataset_ids": [], "experiment_executed": False,
+                "impact": "已绑定本次实验的数据文件，内容由实验程序校验",
+                "datasets": [dict(data_input, path=data_input["directory"], present=True, status="present_unvalidated")]}
+        else:
+            receipt["data_readiness"] = _data_readiness(workspace, harness)
         receipt["harness_executables"] = {}
         for command_key in _harness_command_keys(plan):
             resolved_command = _expand(harness[command_key], variables)
@@ -1239,6 +1311,9 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
         else:
             key = "validation_command" if purpose == "validation" else "experiment_command"
             run_command(_expand(harness[key], variables), purpose, workspace)
+            if plan.get("data_input"):
+                receipt["data_readiness"].update(ready=True, validation_status="passed", experiment_executed=True,
+                                                 impact="实验程序已读取绑定的数据文件")
         if _tree(workspace) != before:
             raise ResearchFlowExecutionError("workspace code/data/harness drift during execution")
         expected = (["static-check.json"] if static_validation else
@@ -1263,6 +1338,22 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
     receipt["execution_sha256"] = _unsigned(receipt, "execution_sha256")
     write_json_atomic(_inside(project, attempt / "receipt.json"), receipt)
     return _ingest(project, run_id, purpose, plan["attempt_id"])
+
+
+def execution_failure(attempt, receipt):
+    for command in reversed(receipt.get("commands", [])):
+        if command.get("status") == "completed":
+            continue
+        for stream in ("stderr", "stdout"):
+            log = command.get("logs", {}).get(stream, {})
+            if not log.get("path"):
+                continue
+            path = _path(attempt, log["path"])
+            if path.is_file() and path.name == command["label"] + "." + stream + ".log":
+                lines = path.read_text(encoding="utf-8").strip().splitlines()
+                if lines:
+                    return "%s（退出码 %s）：%s" % (path.name, command["returncode"], lines[-1][:1200])
+    return (receipt.get("warnings") or ["执行未通过验证，请检查当前计划"])[-1]
 
 
 def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, verified_workspace=None) -> dict:
@@ -1296,6 +1387,7 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
         if "baseline_commit" in receipt:
             result["baseline_commit"] = receipt["baseline_commit"]
         if not receipt["verified"] or receipt["status"] != "verified":
+            result["error"] = execution_failure(attempt, receipt)
             return result
         _dependencies(project, attempt, plan, ingest=True)
         workspace = _plan_workspace(project, plan)

@@ -1007,6 +1007,29 @@ for cell in plan['cells']:
             finally:
                 service.shutdown()
 
+    @mock.patch("research_agent.research_flow_execution.REPLAY_DATASET", "user-corpus")
+    def test_results_retry_prepares_replay_data_only_and_preserves_h5(self):
+        state = self.through_paper()
+        paper = self.artifact(state, "paper")
+        state = self.act(state, "confirm_paper", {"paper_sha256": paper["paper_sha256"]})
+        self.assertEqual(state["stages"][5]["status"], "needs_input")
+        plan = self.artifact(state, "results")["execution_plan"]
+        directory = self.project / plan["paths"]["workspace"] / "data"
+        invalid = self.act(state, "retry", {"data_directory": str(directory)})
+        blocked = self.artifact(invalid, "results")["execution_plan"]
+        self.assertIn("工作副本之外", blocked["data_input"]["error"])
+        directory = self.root / "offline"
+        directory.mkdir()
+        for name in blocked["data_input"]["required_files"]:
+            (directory / name).write_text("fixture", encoding="utf-8")
+        ready = self.act(invalid, "retry", {"data_directory": str(directory)})
+        prepared = self.artifact(ready, "results")["execution_plan"]
+        self.assertEqual(prepared["status"], "prepared")
+        self.assertEqual(prepared["data_input"]["directory"], str(directory))
+        self.assertEqual(ready["decisions"], state["decisions"])
+        self.assertEqual(self.artifact(ready, "paper"), paper)
+        self.assertFalse((self.project / prepared["paths"]["receipt"]).exists())
+
     def test_reopen_paper_preserves_draft_and_rebinds_next_plan_after_relayout(self):
         state = self.legacy_paper_state()
         paper = self.artifact(state, "paper")

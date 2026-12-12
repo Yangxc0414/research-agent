@@ -314,7 +314,8 @@ export function ResearchFlowWorkspace() {
             {viewedStage === "results" && results && (results.paper?.status === "filled_unpublished" ? <PaperPreview paper={results.paper} downloads={draftActions} /> : <ExecutionStep plan={results.execution_plan} session={session} purpose="confirmatory" disabled={disabled} act={act} onBusy={setExecutionBusy} refresh={refresh} />)}
           </div>}
           {stage?.status !== "pending" && <div className="rf-recovery">
-            {viewedStage === "results" && session.current_stage === "results" && stage?.status === "needs_execution" && paper &&
+            {viewedStage === "results" && session.current_stage === "results" && paper &&
+              (stage?.status === "needs_execution" || (stage?.status === "needs_input" && results?.execution_plan?.data_input)) &&
               <button type="button" disabled={disabled || assetJobsActive} onClick={() => {
                 if (window.confirm("保留当前论文、图表和实验设计，撤销本次论文确认与正式实验计划。重新确认论文后将准备新计划。继续返回？")) {
                   void act("reopen_paper");

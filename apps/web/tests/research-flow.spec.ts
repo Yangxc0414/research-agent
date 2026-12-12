@@ -484,6 +484,24 @@ for (const failure of ["changed-plan", "process-failed"] as const) {
   });
 }
 
+test("M6 shows the failed attempt and prepares external data without authorizing execution", async ({ page }) => {
+  const session = sessionAt("results");
+  session.stages[5].artifact = { execution_plan: { ...plan, execution_error: "train split not found",
+    data_input: { dataset_id: "coraza_shadow_replay_v1", directory: "", required_files: ["train.jsonl", "holdout.jsonl"],
+      missing_files: ["train.jsonl", "holdout.jsonl"] } } };
+  const mock = await mockFlow(page, session);
+  const broker = await mockBroker(page);
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toContainText("train split not found");
+  await expect(page.getByRole("button", { name: "授权正式执行并填表" })).toBeDisabled();
+  await expect(page.getByText("缺少或为空：train.jsonl、holdout.jsonl")).toBeVisible();
+  await page.getByLabel("外部数据目录").fill("C:/study/offline");
+  await page.getByRole("button", { name: "检查数据并准备计划" }).click();
+  await expect.poll(() => mock.posts.length).toBe(1);
+  expect(mock.posts[0]).toMatchObject({ action: "retry", payload: { data_directory: "C:/study/offline" } });
+  expect(broker.executions).toHaveLength(0);
+});
+
 test("reopen paper keeps the draft without running the broker or rewriting", async ({ page }) => {
   const mock = await mockFlow(page, sessionAt("results"));
   const broker = await mockBroker(page);

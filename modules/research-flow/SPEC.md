@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.48.0
+version: 0.49.0
 status: pilot
 owner: research-agent
 inputs:
@@ -208,6 +208,9 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 
 输入：已确认占位稿、实验计划、Harness及固定代码/数据。
 
+- 已验收的 `coraza_shadow_replay_v1` 使用离线数据。M6 可通过 `retry` 的 `data_directory` 指定工作副本外的本机绝对目录；仅准备计划，不授权执行。训练与留出文件为 `train.jsonl`、`holdout.jsonl`，只计算良性误报和覆盖率的研究不要求 `suite.jsonl`。缺文件或空文件时停在待补充。按本次计划生成原生数据清单，仅向本次正式实验传递 `SHADOWFPR_DATASETS_MANIFEST`。数据绑定沿用 M6 输入不变约束，执行前后及摄取时核对，不把数据写入 M3 目录。文件齐全不代表记录内容已经通过实验程序校验。
+- 未通过的执行回执返回具体失败原因，优先展示子进程日志中的错误。刷新 M6 仍可查看当前尝试的错误与缺失输入，不修改历史回执。
+
 - M6 前置只读预检要求占位稿 slots 与结果表 cell_ids 同实验计划 cells 一一对应，无缺失、额外或重复；占位稿记录的计划与代码哈希必须同当前输入一致。预检不启动正式实验。
 - 执行单独confirmatory attempt，检查计划hash与代码/data不变；原始结果、stdout/stderr与产物hash持久化。Harness声明data_contracts时，程序在启动实验前核对数据文件、required_fields、split_field与required_splits；不通过则不执行confirmatory命令。
 - 结果文件采用rows：每条含 `rq_id/method/dataset/condition/split_id/metric/unit/seed/value`；`split_id` 缺省为 `default`，value必须为有限数。实际支持的种子/统计由协议决定，不以点估计代替区间。种子必须具有明确协议角色：固定记录上的无变化重复只是确定性回放，不能表述为独立随机重复；若使用 bootstrap，须明确校准记录固定、评估记录有放回重采样及其解释边界。
@@ -262,6 +265,8 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 4. 重导出workspace；CLI新增命令时重导出plugin；同步site/release并运行docs_audit/repo_hygiene。
 
 ## Changelog
+
+- 2026-12-12 · v0.49.0 · status=pilot · M6 支持外部离线回放数据目录、分组文件预检与计划绑定，显示实际执行失败原因。
 
 - 2026-12-12 · v0.48.0 · status=pilot · M6 增加「返回论文并保留当前稿」，复用原稿返回 H5 待确认，保留历史版本并解除旧计划绑定。
 

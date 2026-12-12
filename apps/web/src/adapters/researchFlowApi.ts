@@ -65,6 +65,8 @@ export interface ExecutionConfiguration {
   allow_network: boolean;
 }
 export interface ExecutionPlan {
+  execution_error?: string;
+  data_input?: { dataset_id: string; directory: string; required_files: string[]; missing_files: string[]; error?: string };
   baseline?: { mode: "cached" | "download" | "refresh"; commit?: string };
   status: string;
   plan_sha256: string;

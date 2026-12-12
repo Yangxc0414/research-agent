@@ -39,6 +39,15 @@ export function assertBrokerReceipt(receipt: BrokerReceipt, plan: BrokerPlan): v
     throw new Error("执行回执与授权计划不匹配；未导入结果。");
   }
   if (receipt.status !== "completed" || receipt.returncode !== 0) {
-    throw new Error(`执行未成功（${receipt.status}，退出码 ${receipt.returncode ?? "未知"}）。${receipt.stderr?.text || "请检查执行环境与日志后重试当前步骤。"}`);
+    let detail = receipt.stderr?.text?.trim();
+    if (receipt.stdout?.text && !receipt.stdout.truncated) {
+      try {
+        const report = JSON.parse(receipt.stdout.text);
+        if (report?.verified === false && typeof report.error === "string" && report.error) detail = report.error;
+      } catch {
+        detail ||= receipt.stdout.text.trim().slice(-1200);
+      }
+    }
+    throw new Error(`执行未成功（${receipt.status}，退出码 ${receipt.returncode ?? "未知"}）。${detail || "请检查执行环境与日志后重试当前步骤。"}`);
   }
 }

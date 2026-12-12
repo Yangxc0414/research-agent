@@ -30,6 +30,12 @@ test("process success is necessary and the receipt must match the broker plan", 
   assert.throws(() => assertBrokerReceipt({ ...receipt, plan_sha256: "b".repeat(64) }, plan), /不匹配/);
   assert.throws(() => assertBrokerReceipt({ ...receipt, plan_id: "different" }, plan), /不匹配/);
 });
+test("failed execution shows the experiment error before broker warnings", () => {
+  const stdout = { text: JSON.stringify({ verified: false, error: "train split not found" }), truncated: false, bytes: 60 };
+  const stderr = { text: "Pydantic warning", truncated: false, bytes: 16 };
+  assert.throws(() => assertBrokerReceipt({ ...receipt, status: "failed", returncode: 2, stdout, stderr }, plan), /train split not found/);
+});
+
 test("conflicts require explicit recovery; ordinary form lists are not JSON", () => {
   assert.equal(isConflict(new Error("409 stale revision")), true);
   assert.equal(isConflict(new Error("500 server")), false);

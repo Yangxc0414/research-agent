@@ -170,6 +170,66 @@ print('experiment complete')
         self.assertEqual(receipt["commands"], [])
         self.assertEqual(result["static_checks"]["python_scripts_compiled"], ["experiment.py"])
 
+    def test_replay_data_is_bound_outside_the_validated_workspace(self):
+        self.harness["datasets"] = [execution.REPLAY_DATASET]
+        self.harness["metrics"] = [{"id": "min_stratum_coverage", "unit": "ratio"}]
+        self.save_harness()
+        self.put("experiment.py", """import json, os, pathlib, sys
+manifest = pathlib.Path(os.environ["SHADOWFPR_DATASETS_MANIFEST"])
+splits = json.loads(manifest.read_text(encoding="utf-8"))["datasets"]["coraza_shadow_replay_v1"]
+assert set(splits) == {"train", "holdout"}
+assert all(pathlib.Path(path).read_text() == name for name, path in splits.items())
+plan = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+rows = [dict(plan["cells"][0], seed=seed, value=0) for seed in plan["seeds"]]
+(pathlib.Path(sys.argv[1]) / "metrics.json").write_text(json.dumps({"rows": rows}))
+""")
+        self.experiment_plan = {"seeds": [1], "cells": [
+            dict(rq_id="RQ-1", method="baseline", condition="default", dataset=execution.REPLAY_DATASET,
+                 metric="min_stratum_coverage", unit="ratio")]}
+        self.experiment_plan["plan_sha256"] = execution._hash(self.experiment_plan)
+        _, validation = self.validated()
+        missing = self.prepare("confirmatory")
+        self.assertEqual(missing["status"], "needs_input")
+        self.assertEqual(missing["data_input"]["missing_files"], ["train.jsonl", "holdout.jsonl"])
+        directory = self.root / "external data"
+        directory.mkdir()
+        config = dict(self.config, data_directory=str(directory))
+        (directory / "train.jsonl").write_text("train")
+        holdout = directory / "holdout.jsonl"
+        holdout.touch()
+        partial = self.prepare("confirmatory", config)
+        self.assertEqual(partial["data_input"]["missing_files"], ["holdout.jsonl"])
+        holdout.write_text("holdout")
+        stale = self.prepare("confirmatory", config)
+        self.assertEqual(stale["status"], "prepared")
+        holdout.write_text("changed")
+        with patch.object(execution.subprocess, "Popen") as start:
+            self.assertIn("数据已变化", self.execute(stale)["error"])
+            start.assert_not_called()
+        holdout.write_text("holdout")
+        result = self.execute(self.prepare("confirmatory", config))
+        self.assertTrue(result["verified"], result)
+        self.assertTrue(result["data_readiness"]["files_present"])
+        self.assertEqual(result["code_sha256"], validation["code_sha256"])
+        holdout.write_text("changed")
+        self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "confirmatory")["verified"])
+
+    def test_replay_data_rejects_workspace_and_requires_suite_for_other_metrics(self):
+        harness = {"datasets": [execution.REPLAY_DATASET]}
+        experiment = {"cells": [{"metric": "penalized_score"}]}
+        data = execution.replay_data_input(harness, experiment, self.repo)
+        self.assertIn("suite.jsonl", data["required_files"])
+        inside = execution.replay_data_input(harness, experiment, self.repo, str(self.repo / "data"))
+        self.assertIn("工作副本之外", inside["error"])
+
+    def test_failed_experiment_reports_inner_error_and_its_log(self):
+        self.put("experiment.py", "import sys\nprint('warning', file=sys.stderr)\nsys.exit('missing input file')\n")
+        self.validated()
+        result = self.execute(self.prepare("confirmatory"))
+        self.assertFalse(result["verified"])
+        self.assertIn("confirmatory.stderr.log", result["error"])
+        self.assertIn("missing input file", result["error"])
+
     def test_confirmatory_validates_declared_data_contract(self):
         del self.harness["validation_command"]
         del self.harness["validation_outputs"]

@@ -486,6 +486,8 @@ class ResearchFlowService:
             if stage.get("artifact_ref"):
                 try:
                     stage["artifact"] = self._read_ref(state, stage["artifact_ref"])
+                    if stage["id"] == "results" and stage["status"] in ("needs_input", "needs_execution"):
+                        self._show_execution_inputs(state, stage["artifact"]["execution_plan"])
                 except ResearchFlowError as exc:
                     stage["status"], stage["error"] = "needs_input", str(exc)
             stage.pop("artifact_ref", None)
@@ -505,6 +507,20 @@ class ResearchFlowService:
         public.pop("input_refs", None)
         public.pop("generation_token", None)
         return public
+
+    def _show_execution_inputs(self, state, plan):
+        from .research_flow_execution import REPLAY_DATASET, execution_failure, replay_data_input
+
+        attempt = self._root(state["session_id"]) / "execution" / "confirmatory" / plan["attempt_id"]
+        receipt = read_json(attempt / "receipt.json")
+        if receipt and receipt.get("plan_sha256") == plan["plan_sha256"] and not receipt.get("verified"):
+            plan["execution_error"] = execution_failure(attempt, receipt)
+        if "data_input" not in plan and plan.get("harness", {}).get("datasets") == [REPLAY_DATASET]:
+            experiment = self._read_ref(state, state["input_refs"]["experiment_plan"])
+            workspace = self.project / plan["paths"]["workspace"]
+            data_input = replay_data_input(plan["harness"], experiment, workspace)
+            if data_input and (data_input["missing_files"] or data_input.get("error")):
+                plan["data_input"] = data_input
 
     def _public_asset_jobs(self, state):
         jobs = deepcopy(state.get("paper_asset_jobs") or {})
@@ -1332,6 +1348,7 @@ class ResearchFlowService:
             config["validation_mode"] = "static"
         if purpose == "confirmatory":
             config["timeout_seconds"] = experiment_plan["budget_seconds"]
+            config["data_directory"] = state["config"].get("data_directory", "")
         plan = prepare_execution(self.project, state["session_id"], purpose, config, bindings, task,
                                  source_root=self.source_root)
         relative_project = self.project.relative_to(self.source_root).as_posix()
@@ -1771,7 +1788,9 @@ class ResearchFlowService:
                     experiment_plan_sha256=paper["experiment_plan_sha256"])
                 stage["status"], next_stage = "completed", "results"
             elif action == "reopen_paper":
-                _require(current == "results" and stage["status"] == "needs_execution",
+                _require(current == "results" and (stage["status"] == "needs_execution" or
+                         (stage["status"] == "needs_input" and stage.get("artifact_ref") and
+                          self._artifact(state, "results")["execution_plan"].get("data_input"))),
                          "只能从待执行的正式实验返回当前论文")
                 paper_stage = self._stage(state, "paper")
                 paper = self._artifact(state, "paper")
@@ -1801,7 +1820,7 @@ class ResearchFlowService:
                          and stage["status"] == "needs_execution", "执行回执阶段不匹配或已经摄取")
                 artifact = self._artifact(state, current)
                 receipt = ingest_prepared(self.project, session_id, purpose)
-                _require(receipt.get("verified") is True, "执行尚未通过验证；请查看日志、产物及代码版本")
+                _require(receipt.get("verified") is True, receipt.get("error") or "执行尚未通过验证；请查看日志、产物及代码版本")
                 _require(receipt.get("plan_sha256") == artifact["execution_plan"]["plan_sha256"], "回执不属于当前执行计划")
                 artifact["receipt"] = receipt
                 if current == "method":
@@ -1849,6 +1868,11 @@ class ResearchFlowService:
                 stage["status"] = "completed"
             elif action == "retry":
                 _require(stage["status"] in ("failed", "needs_input", "needs_model", "needs_execution", "running"), "此步骤无需重试；若修改内容请回到相应阶段")
+                if "data_directory" in payload:
+                    directory = payload["data_directory"]
+                    _require(current == "results" and isinstance(directory, str) and Path(directory).is_absolute(),
+                             "请在正式实验阶段填写本机数据目录的绝对路径")
+                    state["config"]["data_directory"] = directory
                 if current == "method":
                     self._set_repository(state, payload)
                 if current == "method" and payload.get("reuse_workspace") is True:
@@ -1926,6 +1950,7 @@ class ResearchFlowService:
                 else:
                     state["config"].pop("problem_repair_base", None)
                 if STAGE_IDS.index(target) <= STAGE_IDS.index("method"):
+                    state["config"].pop("data_directory", None)
                     plan_decision = state["decisions"].get("plan", {})
                     plan_decision.pop("harness_receipt_sha256", None)
                     plan_decision.pop("harness_verified_at", None)
