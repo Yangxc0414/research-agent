@@ -46,6 +46,14 @@ check(
 
 const landing = read("index.html");
 check(landing.includes("./app/"), "landing page does not link to ./app/");
+check(landing.includes('id="six-stage-flow"'), "missing six-stage contract preview");
+check(landing.includes('href="#six-stage-flow"'), "missing six-stage navigation");
+const flowStages = [...landing.matchAll(/data-stage="(M[1-6])"/g)].map(match => match[1]);
+check(flowStages.join(",") === "M1,M2,M3,M4,M5,M6", "six-stage contract order or uniqueness changed");
+for (const contract of ["Research Judgment", "Main RQ Draft", "Scope Contract", "Contrast Contract", "claim_scope", "filled_unpublished"]) {
+  check(landing.includes(contract), "six-stage contract preview missing " + contract);
+}
+
 check(fs.existsSync(path.join(root, "app", "favicon.svg")), "missing app/favicon.svg");
 
 // Every hand-written demo page must carry the shared legibility layer: without it
