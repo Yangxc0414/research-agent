@@ -315,6 +315,41 @@ def _harness(value: dict, *, legacy_validation: bool = True) -> dict:
             raise ResearchFlowExecutionError("each harness metric requires id and unit")
     if len({metric["id"] for metric in metrics}) != len(metrics):
         raise ResearchFlowExecutionError("duplicate harness metric id")
+    analysis = value.get("analysis_capabilities")
+    if analysis is not None:
+        if not isinstance(analysis, dict) or not isinstance(analysis.get("methods", {}), dict):
+            raise ResearchFlowExecutionError("analysis_capabilities.methods must be an object")
+        derived_fields = analysis.get("derived_fields", {})
+        if not isinstance(derived_fields, dict) or any(not isinstance(name, str) or not name
+                or not isinstance(source, str) or not source for name, source in derived_fields.items()):
+            raise ResearchFlowExecutionError("analysis_capabilities.derived_fields must map names to sources")
+        data_fields = set()
+        contracts = value.get("data_contracts") if isinstance(value.get("data_contracts"), dict) else {}
+        for contract in contracts.values():
+            if isinstance(contract, dict) and isinstance(contract.get("required_fields"), list):
+                data_fields.update(field for field in contract["required_fields"] if isinstance(field, str))
+        allowed_fields = data_fields | {row["id"] for row in metrics} | set(derived_fields)
+        for method, spec in analysis.get("methods", {}).items():
+            if method not in value["methods"] or not isinstance(spec, dict):
+                raise ResearchFlowExecutionError("analysis capability references an unknown method")
+            for field in ("features", "outcomes", "covariates"):
+                items = spec.get(field, [])
+                if not isinstance(items, list) or any(not isinstance(item, str) or not item for item in items):
+                    raise ResearchFlowExecutionError("analysis capability %s must be a string list" % field)
+                unknown = sorted(set(items) - allowed_fields)
+                if unknown:
+                    raise ResearchFlowExecutionError("analysis capability references undeclared fields: " + ", ".join(unknown))
+            for field in ("supports_unclassifiable", "requires_fit"):
+                if field in spec and type(spec[field]) is not bool:
+                    raise ResearchFlowExecutionError("analysis capability %s must be boolean" % field)
+        metric_specs = analysis.get("metrics", {})
+        if not isinstance(metric_specs, dict):
+            raise ResearchFlowExecutionError("analysis_capabilities.metrics must be an object")
+        for metric_id, spec in metric_specs.items():
+            if metric_id not in {row["id"] for row in metrics} or not isinstance(spec, dict):
+                raise ResearchFlowExecutionError("analysis capability references an unknown metric")
+            if spec.get("role") not in ("effect", "guardrail", "diagnostic"):
+                raise ResearchFlowExecutionError("analysis metric role must be effect, guardrail or diagnostic")
     return value
 
 
@@ -381,6 +416,31 @@ def _validate_data_contract(workspace: Path, harness: dict) -> dict:
             absent = [split for split in required_splits if split not in seen_splits]
             if absent:
                 errors.append("missing required splits: " + ", ".join(absent))
+        unique_field = contract.get("unique_field")
+        if unique_field is not None:
+            if not isinstance(unique_field, str) or not unique_field:
+                errors.append("unique_field must be a nonempty string")
+            else:
+                values = [row.get(unique_field) for row in rows if isinstance(row, dict)]
+                if any(value in (None, "") for value in values) or len(set(values)) != len(values):
+                    errors.append("unique_field values must be nonempty and unique: " + unique_field)
+        disjoint_field = contract.get("disjoint_field")
+        if disjoint_field is not None:
+            if not isinstance(disjoint_field, str) or not disjoint_field:
+                errors.append("disjoint_field must be a nonempty string")
+            else:
+                values_by_split = {}
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    values_by_split.setdefault(row.get(split_field), set()).add(row.get(disjoint_field))
+                splits = sorted(values_by_split, key=lambda value: str(value))
+                for index, left in enumerate(splits):
+                    for right in splits[index + 1:]:
+                        overlap = values_by_split[left] & values_by_split[right]
+                        if overlap:
+                            errors.append("split overlap on %s between %s and %s: %s" %
+                                          (disjoint_field, left, right, ", ".join(sorted(map(str, overlap)))))
         results.append({"dataset_id": dataset, "status": "invalid" if errors else "validated",
                         "record_count": len(rows), "errors": errors})
     errors = [error for row in results for error in row["errors"]]
@@ -453,11 +513,12 @@ def _check_python_entries(argv, workspace):
     return sorted(checked)
 
 
-def _metrics(path: Path) -> dict:
+def _metrics(path: Path, experiment_plan=None, harness=None) -> dict:
     payload = _json(path)
     rows = payload.get("rows")
     if not isinstance(rows, list) or not rows or len(rows) > 100000:
         raise ResearchFlowExecutionError("metrics requires non-empty bounded rows")
+    base_fields = ("rq_id", "method", "dataset", "condition", "metric", "unit")
     for row in rows:
         if not isinstance(row, dict) or any(key not in row for key in
                 ("rq_id", "method", "dataset", "condition", "metric", "unit", "seed", "value")):
@@ -471,6 +532,36 @@ def _metrics(path: Path) -> dict:
             finite = False
         if not finite:
             raise ResearchFlowExecutionError("metric value must be a finite number")
+    if isinstance(experiment_plan, dict) and experiment_plan.get("cells"):
+        allowed = set()
+        for cell in experiment_plan["cells"]:
+            allowed.add(tuple(cell.get(field, "default" if field == "split_id" else "") for field in
+                              ("rq_id", "method", "dataset", "condition", "split_id", "metric", "unit")))
+        seeds = set(experiment_plan.get("seeds") or [])
+        extra_by_rq = {}
+        for design in experiment_plan.get("rq_designs", []):
+            table = ((design.get("answerability") or {}).get("result_table") or {})
+            extra_by_rq[design.get("rq_id")] = [key for key in table.get("row_key", [])
+                                                if key not in base_fields and key not in ("split_id", "seed")]
+        seen = set()
+        for row in rows:
+            key = tuple(row.get(field, "default" if field == "split_id" else "") for field in
+                        ("rq_id", "method", "dataset", "condition", "split_id", "metric", "unit"))
+            if key not in allowed:
+                raise ResearchFlowExecutionError("metric row is outside the confirmed experiment plan: " + str(key))
+            if type(row.get("seed")) is not int or row["seed"] not in seeds:
+                raise ResearchFlowExecutionError("metric row seed is outside the confirmed experiment plan")
+            extra = extra_by_rq.get(row["rq_id"], [])
+            duplicate_key = key + (row["seed"],) + tuple(row.get(field) for field in extra)
+            if duplicate_key in seen:
+                raise ResearchFlowExecutionError("duplicate metric row for cell/seed/group")
+            seen.add(duplicate_key)
+    if isinstance(harness, dict):
+        declared = set(harness.get("output_columns") or [])
+        actual = {key for row in rows for key in row}
+        missing = sorted(declared - actual)
+        if missing:
+            raise ResearchFlowExecutionError("declared output_columns are missing from metric rows: " + ", ".join(missing))
     return {"rows": rows}
 
 
@@ -765,11 +856,6 @@ def _load(project: Path, run_id: str, purpose: str, attempt_id: str = ""):
 
 
 def _dependencies(project: Path, attempt: Path, plan: dict, *, ingest: bool = False) -> None:
-    """Check content dependencies. Interpreter/tool binaries are recorded, never compared.
-
-    During ingest the original source repository is not revisited: the verified copy in the
-    workspace carries the code fingerprint, so a receipt stays valid on another machine.
-    """
     if plan["purpose"] == "validation" and ingest:
         if plan["repository"].get("kind") not in ("reused", "local", "github"):
             raise ResearchFlowExecutionError("repository input is missing")
@@ -807,13 +893,12 @@ def _dependencies(project: Path, attempt: Path, plan: dict, *, ingest: bool = Fa
 
 
 def _environment_record() -> dict:
-    """Describe the broker host; stored for reproduction notes, never used as a gate."""
+    """Describe the broker host for reproduction notes; never used as a gate."""
     return {"platform": platform.platform(), "system": platform.system(), "machine": platform.machine(),
             "broker_python": platform.python_version()}
 
 
 def _environment_notes(receipt: dict, harness: dict, variables: dict, keys) -> List[str]:
-    """Compare recorded interpreter/tool paths and hashes with this host and describe differences."""
     notes = []
     for key in keys:
         recorded = receipt.get("harness_executables", {}).get(key, {})
@@ -821,16 +906,16 @@ def _environment_notes(receipt: dict, harness: dict, variables: dict, keys) -> L
             current = _expand(harness[key], variables)[0]
             digest = _file_hash(Path(current), allow_hardlinks=True)
         except (OSError, ValueError, KeyError) as exc:
-            notes.append("environment: %s interpreter unavailable on this host (%s); recorded %s" % (
-                key, exc, recorded.get("path", "")))
+            notes.append("environment: %s interpreter unavailable on this host (%s); recorded %s" %
+                         (key, exc, recorded.get("path", "")))
             continue
         if current != recorded.get("path") or digest != recorded.get("sha256"):
-            notes.append("environment: %s interpreter differs from the recorded run (recorded %s, current %s)" % (
-                key, recorded.get("path", ""), current))
+            notes.append("environment: %s interpreter differs from the recorded run (recorded %s, current %s)" %
+                         (key, recorded.get("path", ""), current))
     recorded_platform = receipt.get("environment", {}).get("platform")
     if recorded_platform and recorded_platform != platform.platform():
-        notes.append("environment: host platform differs (recorded %s, current %s)" % (
-            recorded_platform, platform.platform()))
+        notes.append("environment: host platform differs (recorded %s, current %s)" %
+                     (recorded_platform, platform.platform()))
     return notes
 
 
@@ -1166,7 +1251,8 @@ def execute_prepared(project: Path, run_id: str, purpose: str, plan_sha256: str,
         output_snapshot = _tree(output, exclude_caches=False)
         receipt["outputs"] = output_snapshot["files"]
         if purpose == "confirmatory":
-            _metrics(_path(output, harness["result_file"]))
+            task = _json(attempt / "task.json")
+            _metrics(_path(output, harness["result_file"]), task.get("experiment_plan"), harness)
         _load(project, run_id, purpose, plan["attempt_id"])
         _dependencies(project, attempt, plan)
         receipt["status"] = "verified"
@@ -1250,7 +1336,8 @@ def _ingest(project: Path, run_id: str, purpose: str, attempt_id: str = "", *, v
         if static_validation:
             result["static_checks"] = _json(_path(output, "static-check.json"))
         if purpose == "confirmatory":
-            result["metrics"] = _metrics(_path(output, harness["result_file"]))
+            task = _json(attempt / "task.json")
+            result["metrics"] = _metrics(_path(output, harness["result_file"]), task.get("experiment_plan"), harness)
         if verified_workspace is not None:
             verified_workspace.update(root=workspace, snapshot=workspace_snapshot, repository=plan["repository"])
         result["warnings"] = list(result["warnings"]) + environment_notes

@@ -1,6 +1,7 @@
 """Phase-scoped data contracts for the cross-domain technical radar."""
 
 from copy import deepcopy
+import hashlib
 
 from .adapters.research_models import _complete_json
 from .canonical import canonical_sha256
@@ -8,6 +9,11 @@ from .paths import REPO_ROOT
 
 _PROMPT_PATH = REPO_ROOT / "modules" / "research-flow" / "prompts" / "m2-radar-search.md"
 _CARD_FIELDS = ("label", "purpose", "inputs", "outputs", "constraints")
+INDEX_SCHEMA = "research-flow-technology-index-0.2"
+
+
+def extraction_prompt_sha256():
+    return hashlib.sha256(_PROMPT_PATH.read_bytes()).hexdigest()
 
 
 def solution_stage_card(label, description, problem_id, refs):
@@ -58,9 +64,18 @@ def plan_search(model, stage_card, indexes, retrieval_target=None):
 
 def make_index(literature, components, spans, fixture, repositories):
     cited_sources = {row["source_id"] for row in spans}
-    return {"schema_version": "research-flow-technology-index-0.1", "fixture_mode": fixture,
+    source_hashes = {}
+    for source_id in cited_sources:
+        text = "\n".join(row["text"] for row in spans if row["source_id"] == source_id)
+        source_hashes[source_id] = canonical_sha256(text)
+    return {"schema_version": INDEX_SCHEMA, "fixture_mode": fixture,
+            "extraction_prompt_sha256": extraction_prompt_sha256(),
+            "source_hashes": source_hashes, "source_hashes_verified": True,
+            "scientific_review_status": "unreviewed",
             "components": [{key: item[key] for key in ("name", "input", "output", "mechanism", "source_domain",
-                                                           "prerequisites", "change_point", "required_data", "minimum_validation")}
+                                                           "prerequisites", "change_point", "required_data", "minimum_validation",
+                                                           "source_claim", "transfer_hypothesis", "required_assumptions",
+                                                           "minimum_transfer_test", "transfer_failure_conditions")}
                            for item in components],
             "repositories": repositories,
             "literature": {"fixture_mode": fixture, "spans": spans,

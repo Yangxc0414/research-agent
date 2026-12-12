@@ -2,7 +2,7 @@
 id: research-flow
 name: 六阶段科研主流程
 stage: M1-M6
-version: 0.44.0
+version: 0.47.0
 status: pilot
 owner: research-agent
 inputs:
@@ -76,6 +76,8 @@ invariants:
 
 M1 在按实际模型配置计算的预算内递交整篇可解析正文，提示重点读方法、实验和讨论。程序把可读正文按页或章节切分为带稳定 span_id 的证据段；模型通过 span_id 选择证据，不再逐字复制引文。预算外的论文记录为省略，片段来源标为不完整。指定本地仓库时，DeepSeek 逐轮选择列目录、读代码范围或回查论文范围。程序约束读取权限和预算，不按研究相关词或文件类型预筛。报告保留已读文件范围、论文回查、内容哈希及核对引句。GitHub URL 继续作为线索。
 
+M1 的论文阅读采用分层管线：程序先建立阅读计划，按 full/structured/section_map/lead_only 分配阅读范围，长论文不得因总上下文超限而整篇静默跳过；随后逐篇生成 PaperReadingNote，记录研究问题、设置、方法、评估、作者局限、有效性威胁、问题候选与证据候选，并区分 author_reported 与 model_inferred。阅读笔记必须分别回答 13 项科研问题：论文解决什么问题、为何重要、难点、前人方案、前人局限、本文方案、优势、技术细节、实验设计、结果、分析、结论、有效性与不足；每项附可定位证据，未涉及则明确说明。证据候选必须引用该篇论文的稳定 span_id，程序校验身份、来源和角色。跨论文综合阶段读取阅读笔记、证据候选和 Span 索引生成问题地图，不再从零阅读全部长文。阅读计划、笔记、证据候选和未读章节均进入产物与阅读回执。逐篇阅读以最多 4 个有限并发执行，并按论文内容哈希、阅读层级、模型供给与 Prompt 哈希缓存；修订或重试复用未变化论文的笔记，避免重复等待。缓存键不含密钥，失败笔记不写入完成缓存。M1 定向修订保留原筛选决定、文献与阅读笔记，只重生成问题地图并消费上一轮 validation issues，禁止重新筛选导致纳入集合漂移。
+
 M1 筛选表记录候选文献的纳入、排除或待核查理由、实际阅读覆盖、发表记录和原文中的仓库线索。模型给出覆盖缺口与可选补搜词。问题卡和后续 RQ 的文献材料只采用纳入的来源。
 
 问题地图包含问题方向、具体问题、原论文流程阶段和介入阶段。每个方向记录去重论文数，不声称论文之间数据或实验独立。论文已实现阶段和文献报告局限必须定位到对应 span；推测介入位置记录启发证据与模型理由。阶段保存功能、输入、输出和约束；问题与阶段的关系单独记录介入理由、预期观察和支持该关系的证据，允许同一阶段服务不同问题。
@@ -90,6 +92,8 @@ M1 输出契约由 JSON Schema 定义。模型校验者检查字段类型、证�
 
 H1 使用 problem_id + stage_id 定位问题地图中的具体关系，并保存本次 problem_map 的 SHA-256 指纹。调用方可传 stage_id，也可用 problem_stage 传 STG-xx ID 或阶段标签；程序解析到同一关系。H1 页面展示所选路线的可定位支持论文数、反证论文数、所属方向去重来源数，并明确标出模型推测和单篇覆盖提醒。介入理由、预期观察和选择证据从该关系读取，后续阶段可以还原当时为什么选择这条路线。未选方向和阶段保留在地图中，第一版每次只推进一条主线。旧会话兼容只有阶段名称和问题依据的交接；缺少问题地图时按历史路线只读展示，不重写旧产物。
 
+H1 确认时只对选中路线生成 Research Judgment：记录现象、适用条件、支持证据、至少两种竞争解释、区分解释会改变的设计决策，以及最小区分观察。研究判断绑定 H1 内容哈希，M2 必须读取；它不定义方法、结果表或数值阈值。Research Judgment 的 SHA-256 必须加入 H1 dependency_sha256。
+
 ### M2 技术雷达
 
 输入：H1 选定的主问题、介入阶段关系、领域baseline 和地图版本指纹；独立技术来源策略。
@@ -98,13 +102,15 @@ H1 使用 problem_id + stage_id 定位问题地图中的具体关系，并保存
 
 会话接口通过 M2 阶段的 `activity` 返回按执行次数分组的记录。每组包含子步骤、开始时间、执行结果和结束原因。检索记录包含实际查询、候选数量以及 PDF 下载与解析进度。模型调用开始时记录任务、输入摘要和模型标识，返回时追加本次调用的公开回复和结束时间。页面随会话轮询更新，刷新和重试后仍可查看已有记录。
 
-输出：按解决阶段归属的方案，含机制、跨域适配、实施步骤、领域baseline仓库及技术仓库出处。复用已采集语料/技术雷达；网络需要明确许可。缺仓库可让人补本地仓库路径，不能猜链接。
+输出：按解决阶段归属的方案，含机制、跨域适配、实施步骤、领域baseline仓库及技术仓库出处。方案卡同时记录 strongest simple alternative、transfer_assumptions、validation_status（direct/proxy/deferred）、complexity_cost、abandoned_requirements 和 failure_conditions，明确跨域相似不等于迁移成立。复用已采集语料/技术雷达；网络需要明确许可。缺仓库可让人补本地仓库路径，不能猜链接。
 
-DeepSeek 按机制去重，技术卡给出适配前提、原方法改动点、所需数据和最低验证方式。方案选择前展示所选问题的基线仓库线索及其核验限制。
+技术卡必须区分 source_claim（原文实际结论）与 transfer_hypothesis（目标域迁移假设），并显式给出 required_assumptions、minimum_transfer_test 和 transfer_failure_conditions；仅有原文引文不足以证明迁移成立。方案卡必须包含非空 simple_alternative、transfer_assumptions、complexity_cost、failure_conditions 与 blocking_gaps。validation_status 不由模型自报直接作为结论：程序仅在有目标领域证据且非 fixture 时判 direct，有 blocking_gaps 时判 deferred，其余判 proxy；M3/M4 可进一步降级，不得升级。
+
+H2 选择方案时同步生成 Main RQ Draft：以 H1 Research Judgment 和所选机制为中心，记录主问题草案、机制假设、最强简单替代方案、迁移假设、失效条件和削弱机制解释的结果。Main RQ Draft 不定义表格、种子、预算或数值阈值，绑定 H2 决定，M3/M4 必须读取。H2 同时生成 Scope Contract，记录 domain/subproblem、纳入与排除范围、domain_challenge、预期贡献和非目标；M4a 候选与 Judge 必须检查范围一致性，拒绝纯实现调参或漂移到其他领域子问题。Scope Contract 与 RQ 机制不得硬编码 agent memory 等领域名称，领域挑战由当次 H1/H2 输入生成。Main RQ Draft 与 Scope Contract 的 SHA-256 必须加入 H2 dependency_sha256。
 
 技术卡逐条核验。字段或引文校验失败的卡片记录原因；只有通过原文核验的卡片进入索引与方案生成。没有通过的卡片时停止并显示证据缺口。
 
-检索结果记录阶段卡哈希、复用索引版本和补查状态。最后用原领域问题和跨域证据共同生成适配方案。演练索引与真实索引分开。
+检索结果记录阶段卡哈希、复用索引版本和补查状态。技术索引记录 schema_version、提取 Prompt 哈希、来源哈希与 scientific_review_status；版本或来源哈希不匹配、未审阅或过期索引只作为线索，不能直接支撑 H2。最后用原领域问题和跨域证据共同生成适配方案。演练索引与真实索引分开。
 
 选择方案后进入方法准备。M3 页面选择原论文仓库，方法执行器在「模型与环境设置 → M3」配置。既有调用方仍可在选择方案时提交仓库和执行配置。
 
@@ -122,9 +128,11 @@ GitHub 基线按仓库缓存在实验工作目录（未设置时存于项目目�
 
 输出：独立工作副本、代码指纹、Harness manifest 和静态验收回执。headless 执行器可为 OpenCode 或用户配置的命令。源码改动仅保存在工作副本。
 
-方法阶段要求实现方案并登记 `experiment_command`、`result_file`、方法、数据集、指标及条件。静态验收检查 manifest 和实验命令路径，对作为命令参数的 Python 入口及其可解析的本地 Python 导入模块（含相对导入）做语法编译检查。若代码已生成且工作副本指纹可核对，可通过 reuse_workspace 复用该副本，只重跑静态验收，不再次调用编码代理；指纹漂移仍拒绝。验收器无需模型 API，也不启动 Harness 的验证或实验命令，不产生样例指标。回执的 verified 仅代表静态检查通过。数据就绪单独记录：文件存在只标 `present_unvalidated`，字段、标签和切分在 confirmatory 前仍需核对，不能把“文件到了”写成“数据就绪”；每个数据集同时标记数据契约 `declared/not_declared`。M4/M5读取并展示同一数据状态。此前的已生成回执仍可读取。正式实验入口在 M6 首次由主流程调用。
+方法阶段要求实现方案并登记 `experiment_command`、`result_file`、方法、数据集、指标及条件。Harness 可声明结构化 `analysis_capabilities`：按方法记录 features/outcomes/covariates、supports_unclassifiable、requires_fit，并按指标记录 effect/guardrail/diagnostic 角色；程序校验引用必须在已声明方法和指标内，features/outcomes/covariates 必须来自数据契约 required_fields、已声明指标或显式 derived_fields；未知“幽灵字段”直接拒绝。M4 优先使用该契约核对分类器、时序模型和护栏能力，减少从方法名或代码片段猜测造成的误读。静态验收检查 manifest、实验命令路径和执行程序指纹，对作为命令参数的 Python 入口及其可解析的本地 Python 导入模块（含相对导入）做语法编译检查。若代码已生成且工作副本指纹可核对，可通过 reuse_workspace 复用该副本，只重跑静态验收，不再次调用编码代理；指纹漂移仍拒绝。验收器无需模型 API，也不启动 Harness 的验证或实验命令，不产生样例指标。回执的 verified 仅代表静态检查通过。数据就绪单独记录：文件存在只标 `present_unvalidated`，字段、标签和切分在 confirmatory 前仍需核对，不能把“文件到了”写成“数据就绪”；每个数据集同时标记数据契约 `declared/not_declared`。旧回执或缺数组时 `datasets` 可为空，前端按空列表展示，不因缺数组崩溃。M4 接收 `data_contract_summary`：契约已声明且字段覆盖时，`present_unvalidated` 只表示 M6 待校验，不单独构成 design gap；契约缺失或必需观测字段未声明才是设计缺口。M4/M5读取并展示同一数据状态。此前的已生成回执仍可读取。正式实验入口在 M6 首次由主流程调用。
 
-回执只用内容哈希把关：执行计划、任务、工作副本代码树、harness、输出文件和执行日志。运行环境只记录，不比对：回执的 `environment` 记录主机平台和调度端 Python 版本，`harness_executables` 与每条命令记录解释器或工具的路径和 SHA-256。M4、M5、M6 读取回执时不再回查原始源仓库（工作副本已计入代码指纹），也不要求解释器路径或哈希与原机器一致；环境差异以 `environment:` 开头写入 warnings。因此带回执的运行目录可以整体迁到另一台机器或另一个项目路径继续后续阶段。M6 可使用与 M3 不同的 Python，差异同样写入 warnings。准备与执行之间仍核对源码快照、任务与计划哈希，以及 DSH 入口和覆盖文件。
+数据契约可声明 `unique_field` 与 `disjoint_field`：前者要求字段非空且唯一，后者要求不同 split 在该字段上完全不相交，用于阻止 calibration/evaluation 查询或文档泄漏。M6 只能回填执行回执实际包含的 output_columns；Harness 不得声明尚未纳入 receipt 的分组或事件字段。
+
+M3 静态验收通过后，结合已核验工作副本、Harness、H1 Research Judgment、H2 Main RQ Draft 和选定方案生成 Contrast Contract。契约记录主比较的实际差异、保持不变的实验条件、方法决策时可见输入、仅用于离线评估的输入、当前实现支持的主张、不支持的主张及 mock 限制，并附带代码证据阅读计划：从声明的实验入口及本地导入出发，优先读取策略、指标、数据访问、校准、分类和时序函数，记录文件/行号/哈希、已覆盖与未覆盖文件；不再只读取 experiment.py 前 12000 字符。未覆盖或截断部分必须列为限制，不能假定与已读代码一致。程序核对引用文件和决策输入边界，模型判断对照是否能区分 H2 的竞争解释；M3 仍不运行正式实验。缺少契约时 M4 可以生成候选，但必须标记 scientific_readiness=incomplete，H4 不得确认 ready 计划。
 
 GitHub baseline 优先使用 `git clone`；在已授权网络且 Git 通道失败时，自动回退到 GitHub 官方 `codeload` ZIP（依次尝试 main/master），校验 ZIP 路径安全、大小和哈希后在回执记录 `repository_download.mode`。工作目录应优先放在当前仓库的 `runtime_data/work` 等短路径下，避免 Windows MAX_PATH 导致深层仓库文件复制失败；外部短路径仅作为兼容选项。
 
@@ -132,7 +140,9 @@ M3 选择原论文仓库，显示新计划将使用的执行器和预算。默�
 
 ### M4 实验方案与频次表
 
-输入：同一仓库/Harness、问题与计划、文献实验及讨论上下文。
+输入：同一仓库/Harness、H1 Research Judgment、H2 Main RQ Draft、M3 Contrast Contract、问题与计划、文献实验及讨论上下文。
+
+M4 先形成问题集合，再编译实验。M4a 复用实验性 RQ 候选路径，并读取 H1/H2/H3 契约；M4b 以确定性方式组装固定 RQ、证据和类型，只让模型补充实验设计，不再重写问题或重建整张维度表。候选 RQ 证据与领域实验频次必须分开：M4a 只提供支持文献时，M4b 标记未判定论文数，`domain_frequency=null`，前端显示“候选证据”，不得把 1/1 解释为领域 100%。领域频次仍只来自逐篇明确判定。问题修订分为 wording、operationalization、research_target 三级：wording 可自动修订；operationalization 在 H4 并列展示原问题、可回答子问题和缺失观测；research_target 禁止自动替换，必须回到人工确认。design_status 非 ready 时阶段进入 needs_input，H4 不得确认。
 
 M4 优先使用 M1 保存的正文页段，证据引用保留正文页码。阅读预算有限时优先保留方法、结果与诊断段落。只有材料覆盖完整、且模型明确判断缺席的论文可以计作 `absent`。仅有部分正文的来源仍可支持 `present`。
 
@@ -141,13 +151,15 @@ M4 优先使用 M1 保存的正文页段，证据引用保留正文页码。阅�
 - `papers`：规范paper_id、source_ids、阅读覆盖；DOI/arXiv优先，缺身份不得臆造跨论文等价。
 - `dimensions`：`id/question/kind/paper_ids/evidence_refs/count/denominator/frequency/selected/reason`；kind为overall、diagnostic、ablation。每维另含模型建议 `design:{methods:[],datasets:[],metrics:[{id,unit}],conditions:[],rationale:string,decision_criteria?,answerability?}`（缺建议为null）、`design_status`与结构化`design_gaps`。rationale须结合本维已核对的evidence_refs解释比较、变因或移除组件对照，语义审计检查其来源与方案一致性，不通过方法名字猜消融身份；同时利用method_facts/Harness notes区分方法依赖结果与固定记录上的共享诊断，禁止把共享指标变化归因于方法。Harness声明method_invariant_metrics时，overall/ablation只有把这些指标绑定为purpose:effect列才产生确定性design gap；标记为background的共享指标允许与准入率等效果列同表，正文是否过强归因仍由模型审阅。诊断RQ仍可将其作为共享诊断。
 - `matrix`：逐paper×dimension的present/absent/unknown；缺全文不算absent，重复切片不增加票数。矩阵的`status=ready_for_confirmation`仅代表统计表可审阅；另含`harness_capabilities`（methods/datasets/metrics/conditions/output_columns白名单，以及可选method_dependent_metrics/method_invariant_metrics）、默认所选维度的`design_status=ready|needs_design`和所有维度的`design_gaps`。能力不足仍保留真实统计，不虚构可执行性。
-- `experiment_plan`：已选RQ、global methods/datasets/metrics/conditions允许集合、seeds、budget_seconds及`rq_designs:[{rq_id,methods,datasets,metrics,conditions,rationale,decision_criteria?,answerability?}]`。`config.rq_designs`可逐RQ覆盖，未覆盖项消费matrix中模型建议；`config.rq_questions`可在确认时修订已选RQ的问题句，程序只校验ID、非空、去重和计划一致性，不重新生成证据。`decision_criteria` 是可选的结构化判定语句列表，只有其中的数值可作为已确认设计数值在稿件中复述；rationale 中的来源数字不自动放行。不要求UI先手填大JSON。每维设计必须同时落在Harness及global允许集合内，未声明harness.conditions时只允许default；额外方法、数据、条件或指标/单位直接拒绝。
+- `experiment_plan`：已选RQ、global methods/datasets/metrics/conditions允许集合、seeds、budget_seconds及`rq_designs:[{rq_id,methods,datasets,metrics,conditions,rationale,decision_criteria?,answerability?}]`。`config.rq_designs`可逐RQ覆盖，未覆盖项消费matrix中模型建议；`config.rq_questions`可在确认时修订已选RQ的问题句，程序只校验ID、非空、去重和计划一致性，不重新生成证据。题目改写由语义审阅绑定原题、新题、最终设计和 Harness 指纹；计划构建只核对绑定，不再用字符相似度二次否决。research_target 或语义审阅判定设计不可回答时，计划保持 needs_design，H4 同页展示原题、新题和缺口；用户在同意图下补好设计后可在同一阶段重新提交。H4 在调用任何语义审阅模型前，先校验 config 为对象、selected_ids 为非空唯一且存在、rq_questions 仅修改所选 RQ、rq_designs 的 RQ ID 合法且唯一。H4 前端允许在受影响的 RQ 旁修改问题范围以及补充方法、数据、条件和对照说明，重提时携带 `rq_questions/rq_designs`，不要求编辑大段 JSON。原矩阵为 needs_design 但用户已提交有效修订的 RQ 可进入复核，最终放行仍由服务端决定。`decision_criteria` 是可选的结构化判定语句列表，只有其中的数值可作为已确认设计数值在稿件中复述；rationale 中的来源数字不自动放行。不要求UI先手填大JSON。每维设计必须同时落在Harness及global允许集合内，未声明harness.conditions时只允许default；额外方法、数据、条件或未知指标直接拒绝。指标 ID 唯一但单位写错时，程序按 Harness 声明纠正并记录 `metric_unit_corrections`，不把清晰可修的字段错误升级为整阶段失败。
 - 整体比较回答完整方法与参照的差异，消融回答移除指定组件的影响，两者至少两个方法；诊断回答条件或数据变化下的行为，至少两个条件或数据集；若answerability.result_table含Harness支持的组内维度（如group_name/stratum），单个留出集也可以ready。单组件方法可用baseline作removed-component对照，但rationale须说明保留项与移除项；模型审计发现无根据的消融或诊断设计时记可检查缺口，来源/README中的效果不是本次结果。
-- 每条RQ另须声明`answerability:{expected_observation,disconfirming_observation,result_table}`：模型说明什么结果支持问题、什么结果会削弱问题，并只交付一张结果表定义；程序从表列派生required_columns，不再要求模型重复维护两套字段。常见表可使用`{template:mean|count|value,dimensions:[],source:{metric?,unit?,field?}}`，特殊表才使用`columns`声明`{key,label,role,unit?,binding?}`，role为dimension/count/metric/value。`row_key`声明一行由哪些表列唯一确定，必须覆盖全部dimension列；程序再结合dataset、split与seed形成回执唯一键。分组表可用expected_coverage:{seeds:all_planned|observed,allow_empty_groups:boolean,groups?:[]}声明预期覆盖：all_planned要求每个已出现组覆盖全部计划种子，observed允许组自然缺席，groups可列出预期组名；没有额外row_key维度时groups不适用，程序忽略而不阻断。每个非维度列必须显式声明binding：metric列绑定metric/unit/aggregation，count/value列绑定field/aggregation，conditions可限定比较条件；可用purpose:effect|background说明该列回答方法效果还是提供背景。禁止跨指标或跨单位汇总。程序核对绑定是否属于当前RQ选中的指标、单位和条件，并检查Harness output_columns；需要组名、分母、误报计数或独立时段却未声明输出时，记录缺口并保持needs_design。只有汇总最值的表不能冒充能回答“哪个群体失败”。
+- 每条RQ另须声明`answerability:{expected_observation,disconfirming_observation,result_table}`：模型说明什么结果支持问题、什么结果会削弱问题，并只交付一张结果表定义；程序从表列派生required_columns，不再要求模型重复维护两套字段。选中但未绑定的指标由程序补为 `purpose:background` 的 mean 列，并记录 `answerability_metric_completions`，防止护栏或诊断指标在设计中列出却在结果表中消失。常见表可使用`{template:mean|count|value,dimensions:[],source:{metric?,unit?,field?}}`，特殊表才使用`columns`声明`{key,label,role,unit?,binding?}`，role为dimension/count/metric/value。`row_key`声明一行由哪些表列唯一确定，必须覆盖全部dimension列；程序再结合dataset、split与seed形成回执唯一键。分组表可用expected_coverage:{seeds:all_planned|observed,allow_empty_groups:boolean,groups?:[]}声明预期覆盖：all_planned要求每个已出现组覆盖全部计划种子，observed允许组自然缺席，groups可列出预期组名；没有额外row_key维度时groups不适用，程序忽略而不阻断。每个非维度列必须显式声明binding：metric列绑定metric/unit/aggregation，count/value列绑定field/aggregation，conditions可限定比较条件；可用purpose:effect|background说明该列回答方法效果还是提供背景。禁止跨指标或跨单位汇总。程序核对绑定是否属于当前RQ选中的指标、单位和条件，并检查Harness output_columns；需要组名、分母、误报计数或独立时段却未声明输出时，记录缺口并保持needs_design。只有汇总最值的表不能冒充能回答“哪个群体失败”。
 - 计划含`status=ready|needs_design/design_gaps/warnings/fixture_mode/harness_capabilities`；缺建议或能力不足时`needs_design`且cells为空，不提供隐式global/default伪实验回退。新session只可确认ready计划；调用方须展示缺口，补Harness后重新验证/生成或显式修订有依据的设计，不能把统计表ready当执行ready。
 - ready计划的cells由各自rq_designs的methods×datasets×conditions×metrics推导，总数上限120；每个cell保持rq_id/method/dataset/condition/metric/unit/statistic与稳定cell_id。rq_designs及能力集合均参与plan_sha256；验证、slot、表格、论文与回填共用同一推导函数，拒绝重封hash后仍不匹配的格子。result rows协议、paper/receipt哈希口径和未发表权限不变，schema_version仍为初始0.1。
 
-模型抽取每篇实验目的并归并语义，同时给每维有出处的设计建议；代码算次数/分母和能力缺口，至少选择overall、diagnostic、ablation各一条，不能编造计数或把三个同义问句凑数。RQ结构校验失败时允许一次模型修复，要求返回三类互不重复的问题并保留有效证据与设计。确认表展示每条RQ的预期结果、反证结果、必需列和可执行性缺口，用户只确认研究决策。确认表与ready实验计划的hash绑定，一次确认后进入M5；needs_design不得进入占位稿或正式取数。
+模型抽取每篇实验目的并归并语义，同时给每维有出处的设计建议；代码算次数/分母和能力缺口。RQ 数量契约为 0–3 条：0 条表示 M4a 明确未形成合格问题，阶段停在 needs_input 并保留候选与拒绝理由；1–2 条只要覆盖主问题、证据充分且设计可回答，允许进入 H4；3 条也不强制类型齐全。kind 由实际比较决定，只有确实移除指定组件时才标记 ablation，禁止从 candidate_type 强行映射或为凑类型改标签。确认表展示每条RQ的预期结果、反证结果、必需列和可执行性缺口，用户只确认研究决策。确认表与ready实验计划的hash绑定，一次确认后进入M5；needs_design不得进入占位稿或正式取数。
+
+实验性 RQ 候选筛选与主流程解耦：`research_agent.research_flow_rq_lab` 从同一 M1–M3 输入生成候选池，按 gap/tension/mechanism/evaluation/transfer 五类来源形成 RQ Candidate Card，再经独立 Judge Prompt 做证据准入、价值评分（含 specificity 单一性/聚焦度）和 accept/revise/reject/uncertain 筛选。revise 候选在保留证据引用的前提下按 required_changes 修订并重新 Judge；所选集合由集合级 Judge 判断是否能排除主问题中的关键替代解释，并保存实际审过的 RQ ID、问题指纹与最终设计指纹。补生成后集合变化时重新评审；只有集合存在明确缺失比较且不足 3 条时才补生成一次，不因数量不足自动凑题。若集合已有 3 条但缺少主主张必需比较，集合评审可指出一个较次要的 `replace_candidate_id`；系统针对缺失比较生成替代候选，仅在替代候选通过 Judge 后替换原 RQ，并重新评审最终集合。没有合理替换依据时保持阻断。M4a 保存 `set_review_history`，记录 initial、after_topup、replacement_requested 和 after_replacement 各阶段的实际评审内容，供后续评估替换是否改善集合。answerability 自动补全记录 `answerability_metric_completions` 并随 Plan 保留。H4 最终选择、改题或对照/观测变化后，按最终提交的问题和设计指纹决定复用或重审。无论缓存还是新调用，H4 都必须消费评审结论：缺少主主张必需对照时阻断，仅缺次要诊断时允许以 narrowed 范围继续。程序归一化 coherent/affects_main_claim/allowed_scope 的一致性：affects_main_claim=true 强制 coherent=false、allowed_scope=none；coherent=true 强制 allowed_scope=main_claim；其余不 coherent 情况按 narrowed 处理。最终 `allowed_scope/missing_comparison/summary` 随已确认计划交给 M5，提纲、分节写作和最终审阅都必须读取，禁止写出超出批准范围的机制归因。最终集合评审封装为带 SHA-256 的 `claim_scope`，绑定实际 RQ ID、问题指纹和设计指纹，进入 Experiment Plan、H4 dependency 与 Paper artifact；M5/M6 必须核对同一 claim_scope，不能只依赖会话配置或 Prompt 输入。Plan 构建与 round-trip 校验必须重算最终问题/设计指纹，与 claim_scope 不一致时拒绝，旧评审结论不能绑定到新问题或新设计。最终按类型多样性与 H1 覆盖选择最多 3 条 RQ Brief，只有证据仍不足时才允许少于 3 条并记录原因；无 accepted 或无 direct H1 覆盖时返回空 Brief 和明确 shortfall，不抛出伪成功。M4b 收到空 Brief 时必须停在 M4a，不能回退到旧 RQ 生成路径。该路径作为 M4a 候选形成与筛选层，读取 H1 Research Judgment、H2 Main RQ Draft 和 M3 Contrast Contract；其 RQ Brief 交给 M4b 生成正式设计与计划，不直接进入 M5。Judge 同模型分角色调用只表示提示词隔离，不证明模型独立性。
 
 ### M5 全篇预实验稿
 
@@ -189,6 +201,8 @@ M5 拟定大纲、分节写稿并完成语义审查，然后装配图表。大�
 M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../paper-tables/SPEC.md)排版，单元格显示值保留原结果槽引用。方法图与框架图由[DSH + AstraDraw 绘图入口](../figure/DSH-COMPOSE.md)生成，平台负责渲染、审阅与收尾。
 
 ### M6 正式执行与自动回填
+
+- 输出 `phase=observational_working_draft/status=filled_unpublished/submission_ready=false` 的数据工作稿及单元格绑定清单。`interpretation_status=ready_for_human_review|needs_input`：answerability_pending 非空时设为 needs_input、audit.ok=false，并抑制摘要、引言和结论的自动结果句；逐 RQ 读数仍保留供人工核对。回填后调用结果解释审计，逐 RQ 输出 supported/contradicted/inconclusive、claim_revision_needed、reason 和 safe_statement；反证、证据不足或需要收窄主张时保持 needs_input，模型失败时记录 interpretation_incomplete，不伪造解释。该阶段完成不代表科学主张签名或正式发布通过；原正式写作审计/Claim/closure保持不变。
 
 输入：已确认占位稿、实验计划、Harness及固定代码/数据。
 
@@ -247,7 +261,12 @@ M5 占位稿和 M6 数据工作稿的实验表格可由[独立表格模块](../p
 
 ## Changelog
 
-- 2026-12-12 · v0.44.0 · status=pilot · 按 [design/198](../../../design/198-M5双栏稿表格去重与浮动体排版.md) 修复双栏成稿大块空白：answerability 表改为每 RQ 默认结果表，优化表成功后替换重复呈现（额外分组维度仍保留）；短表按估算文本宽度使用单栏，调整双栏浮动参数并只在参考文献前清空浮动体；新稿写 `asset_rendering.float_layout=v1`，无标记旧稿字节兼容。新增同步 `relayout_paper` 动作与前端「按新版式重排」入口，SHA 过期或任一资产任务活动返回 409，成功 attempt+1 且正文、slots、M4/M6 数据契约不变。
+- 2026-12-12 · v0.47.0 · status=pilot · 按 [design/198](../../../design/198-M5双栏稿表格去重与浮动体排版.md) 修复双栏成稿大块空白：answerability 表改为每 RQ 默认结果表，优化表成功后替换重复呈现（额外分组维度仍保留）；短表按估算文本宽度使用单栏，调整双栏浮动参数并只在参考文献前清空浮动体；新稿写 `asset_rendering.float_layout=v1`，无标记旧稿字节兼容。新增同步 `relayout_paper` 动作与前端「按新版式重排」入口，SHA 过期或任一资产任务活动返回 409，成功 attempt+1 且正文、slots、M4/M6 数据契约不变。
+- v0.46.0: Bind H4 review to dataset splits, preserve a direct RQ, and pass H1/H2 research contracts into M3 preparation.
+
+- v0.45.0 · M6 增加逐 RQ 结果解释审计与不完整证据时的结论抑制。
+
+- v0.44.0 · M1–M4 研究判断、方法对照和 H4 实验计划审阅。
 
 - 2026-12-11 · v0.43.1 · 随仓库收录 M5 图表素材库，图表优化默认读取 `assets/paper-artwork/catalog.json`，克隆后无需额外复制仓库外素材目录。
 

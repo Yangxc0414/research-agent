@@ -1423,6 +1423,13 @@ export interface SolutionSpaceResult {
     implementation_steps: string[];
     problem_evidence_refs: string[];
     technology_evidence_refs: string[];
+    simple_alternative?: string;
+    abandoned_requirements?: string[];
+    transfer_assumptions?: string[];
+    complexity_cost?: string;
+    failure_conditions?: string[];
+    blocking_gaps?: string[];
+    validation_status?: string;
   }>;
   warnings: string[];
   fixture_mode: boolean;

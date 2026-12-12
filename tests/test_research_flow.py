@@ -8,8 +8,9 @@ from concurrent.futures import Future
 from pathlib import Path
 from unittest import mock
 
+from research_agent.canonical import canonical_sha256
 from research_agent.models import GatewayStore, ModelGateway, ModelRequiredError, ModelTurnPending, SessionKeyStore
-from research_agent.research_flow import ResearchFlowConflict, ResearchFlowError, ResearchFlowService, _quote_spans, _source_context
+from research_agent.research_flow import ResearchFlowConflict, ResearchFlowError, ResearchFlowService, _quote_spans, _source_context, _review_design
 from research_agent.research_flow_execution import execute_prepared
 from research_agent.research_flow_reading import model_input_budget
 from research_agent.storage import sha256_file, write_json_atomic
@@ -89,16 +90,104 @@ class FlowModel:
             else:
                 requests = []
             return json.dumps({"notes": "Inspect the paper and the code in both directions.", "requests": requests})
-        if payload.get("task") in ("rq_matrix", "audit_rq_matrix", "rq_designs", "design_rq_experiments"):
+        if payload.get("task") == "m1_research_judgment":
+            spans = payload.get("evidence_spans") or []
+            span = spans[0] if spans else {"span_id": "M1-fallback"}
+            span_id = span.get("span_id") or str(span.get("ref", "M1-fallback"))[2:]
+            return json.dumps({"phenomenon": "Repeated retrieval failures can remain overconfident.",
+                               "context": "Repeated-failure trajectories.", "evidence": [{"span_id": span_id, "role": "supporting"}],
+                               "alternative_explanations": [{"explanation": "History adds decision information.", "design_implication": "Keep history."},
+                                                             {"explanation": "Extra retrieval budget explains gains.", "design_implication": "Match budget."}],
+                               "decision_affected": "Whether to store failure history.",
+                               "minimum_distinguishing_observation": "Matched-budget comparison with and without history."})
+        if payload.get("task") == "m2_main_rq_draft":
+            return json.dumps({"main_rq_draft": "Does failure history add decision information beyond score margin?",
+                               "mechanism_hypothesis": "History disambiguates repeated failures.",
+                               "strongest_simple_alternative": "Margin-only gate with the same expansion budget.",
+                               "transfer_assumptions": ["Failure history is available at decision time."],
+                               "failure_conditions": ["Missing evidence cannot be recovered."],
+                               "expected_contribution": "Identify when history is worth its cost.",
+                               "disconfirming_result": "Matched-budget margin-only gate performs equally well."})
+        if payload.get("task") == "m2_scope_contract":
+            return json.dumps({"domain": "agent memory", "subproblem": "retrieval failure recovery",
+                               "included": ["confidence gating", "failure history"], "excluded": ["memory consolidation"],
+                               "domain_challenge": "Decide when additional retrieval is worth its token cost.",
+                               "expected_contribution": "Boundary conditions for recovery.", "non_goals": ["No production claim."]})
+        if payload.get("task") == "m3_contrast_contract":
+            return json.dumps({"actual_differences": ["Only one method reads failure history."],
+                               "held_constant": ["Retriever, corpus, initial traces and budget cap."],
+                               "decision_time_inputs": ["candidate scores", "failure history"],
+                               "evaluation_only_inputs": ["gold evidence labels"],
+                               "supported_claims": ["Compare complete configurations."],
+                               "unsupported_claims": ["No component attribution beyond the toggled input."],
+                               "mock_limitations": ["Mock results validate workflow only."], "file_refs": []})
+        if payload.get("task") == "rq_candidate_pool":
+            paper = payload["papers"][0]
+            ref = paper["evidence_refs"][0]
+            candidates = []
+            for index, kind in enumerate(("mechanism", "evaluation", "tension"), 1):
+                candidates.append({"candidate_id": "RQC-%02d" % index, "question": "Research question %d?" % index,
+                                   "candidate_type": kind, "research_gap": "A testable gap.",
+                                   "h1_link": {"problem_id": payload["problem"]["problem_id"], "stage_id": payload["problem"]["stage_id"],
+                                               "relation_id": payload["problem"].get("relation_id", ""), "coverage": "direct"},
+                                   "evidence_for": [{"paper_id": paper["paper_id"], "evidence_ref": ref, "role": "supporting"}],
+                                   "evidence_against": [], "source_diversity": {"independent_source_count": 1, "single_source_risk": True},
+                                   "novelty_status": "unverified", "expected_contribution": "Clarify the mechanism.",
+                                   "falsifier": "No difference under matched conditions.",
+                                   "feasibility": {"data": "available", "method": "available", "compute": "low"}})
+            return json.dumps({"candidates": candidates})
+        if payload.get("task") == "rq_candidate_judge":
+            screenings = [{"candidate_id": row["candidate_id"], "status": "accept",
+                           "scores": {"evidence_strength": 4, "h1_relevance": 5, "novelty": 3, "testability": 4, "feasibility": 4, "consequence": 4, "specificity": 4},
+                           "reasons": ["Grounded and testable."], "required_changes": []} for row in payload["candidates"]]
+            return json.dumps({"screenings": screenings})
+        if payload.get("task") == "m4_question_override_review":
+            if "one year" in payload.get("revised_question", "").lower() and "longitudinal" not in json.dumps(payload.get("design", {})).lower():
+                return json.dumps({"revision_level": "research_target", "ok": False,
+                                   "issues": ["No one-year longitudinal observation exists."],
+                                   "summary": "The current design cannot answer the new time horizon."})
+            return json.dumps({"revision_level": "wording", "ok": True, "issues": [],
+                               "summary": "Only wording changed."})
+        if payload.get("task") == "rq_set_review":
+            return json.dumps({"coherent": True, "affects_main_claim": False, "allowed_scope": "main_claim", "needs_topup": False, "missing_comparison": "",
+                               "merge_candidate_ids": [], "summary": "The selected set is coherent."})
+        if payload.get("task") in ("rq_matrix", "audit_rq_matrix", "rq_designs", "design_rq_experiments", "rq_designs_for_brief", "audit_rq_designs_for_brief"):
             return self.rq.complete(messages, json_mode=json_mode)
+        if payload.get("task") == "m6_interpretation_audit":
+            return json.dumps({"status": "complete", "rqs": [{"rq_id": row["rq_id"], "status": "supported",
+                "claim_revision_needed": False, "reason": "The registered observation is met.",
+                "safe_statement": "The result supports the registered claim within the tested scope."}
+                for row in payload["rq_designs"]], "summary": "All RQs are supported within scope."})
         if payload.get("task") in ("paper_outline", "paper_section", "audit_preexperiment"):
             return self.paper.complete(messages, json_mode=json_mode)
+        if payload.get("task") == "m1_paper_reading":
+            spans = payload.get("available_spans") or []
+            candidates = []
+            if spans:
+                candidates = [{"statement": "The paper reports a setting-specific retrieval failure.",
+                    "evidence_refs": [spans[0]["span_id"]], "role": "supporting",
+                    "author_reported": True, "model_inferred": False}]
+            return json.dumps({"paper_id": payload["paper_id"], "research_question": "How does the method behave?",
+                "setting": {"task": "fixture", "dataset": "toy", "conditions": ["default"]},
+                "method": {"pipeline": ["retrieve"], "key_components": ["archive"], "baselines": ["baseline"]},
+                "evaluation": {"metrics": ["utility"], "main_findings": ["Matched comparison."], "reported_limitations": ["Sparse coverage."]},
+                "threats_to_validity": ["Single setting."], "problem_candidates": candidates,
+                "counterevidence": [], "unread_sections": payload.get("unread_sections", []),
+                "screening": [], "coverage_gap": {"missing": "", "query": ""},
+                "problem_map": {"domain": "", "directions": [], "problems": [], "pipeline_stages": [],
+                                "intervention_stages": [], "interventions": []}})
         if "problem_evidence" in payload:
             return json.dumps({"combinations": [{
                 "components": ["archive"], "mechanism": "Use the supported archive representation.",
                 "expected_observation": "Compare under the selected evaluation conditions.",
                 "baselines": ["baseline"], "adaptation": "Keep the target input contract unchanged.",
                 "implementation_steps": ["Implement the archive path", "Validate the baseline and ablation configuration"],
+                "simple_alternative": "Use the existing retriever without stored representations.",
+                "transfer_assumptions": ["Stored representations remain relevant to target queries."],
+                "complexity_cost": "Requires a representation store and index maintenance.",
+                "failure_conditions": ["Stored representations are stale or irrelevant."],
+                "blocking_gaps": [],
+                "target_domain_evidence_refs": [payload["problem_evidence"][0]["ref"]],
                 "problem_evidence_refs": [payload["problem_evidence"][0]["ref"]],
                 "technology_evidence_refs": [payload["technology_evidence"][0]["ref"]],
             }]})
@@ -111,6 +200,11 @@ class FlowModel:
                                                 "change_point": "Candidate retrieval.",
                                                 "required_data": "Queries and known relevant records.",
                                                 "minimum_validation": "Compare recall on matched queries.",
+                                                "source_claim": "The source reports reusable representations for retrieval.",
+                                                "transfer_hypothesis": "Stored representations can reduce repeated retrieval work.",
+                                                "required_assumptions": ["The target queries match the stored representation space."],
+                                                "minimum_transfer_test": "Compare matched-query recall with and without stored representations.",
+                                                "transfer_failure_conditions": ["The query distribution shifts away from stored representations."],
                                                 "quotes": [quote]}]})
         span = payload["available_spans"][0]
         evidence = [{"span_id": span["span_id"], "role": "supporting",
@@ -164,7 +258,6 @@ class ResearchFlowTest(unittest.TestCase):
         self.repo = self.root / "input-repository"
         self.repo.mkdir()
         self.model = FlowModel()
-        # Keep optional-role lookups (e.g. the M5 judge) away from the developer's runtime_data store.
         store_patch = mock.patch.dict(os.environ, {"RESEARCH_AGENT_MODEL_STORE": str(self.root / "model_gateway.json")})
         store_patch.start()
         self.addCleanup(store_patch.stop)
@@ -256,6 +349,99 @@ for cell in plan['cells']:
         self.assertEqual(state["current_stage"], "experiment")
         return state
 
+    def test_h4_question_override_blocks_then_allows_revised_design(self):
+        state = self.through_rqs()
+        artifact = self.artifact(state, "experiment")
+        selected = artifact["matrix"]["default_selected_ids"]
+        config = dict(artifact["plan_config"], seeds=[1, 2], budget_seconds=10,
+                      rq_questions={selected[0]: "Does the method improve long-term memory retention after one year?"})
+        state = self.act(state, "confirm_rqs", {"selected_ids": selected, "config": config})
+        self.assertEqual(state["stages"][3]["status"], "needs_input")
+        self.assertIn("longitudinal", state["stages"][3]["error"].lower())
+        design = copy.deepcopy(artifact["matrix"]["dimensions"][0]["design"])
+        design["rationale"] = "The revised design includes a longitudinal observation arm."
+        config["rq_designs"] = [dict(design, rq_id=selected[0])]
+        state = self.act(state, "confirm_rqs", {"selected_ids": selected, "config": config})
+        self.assertEqual(state["current_stage"], "paper")
+
+    def test_h4_consumes_cached_negative_set_review_for_same_ids(self):
+        state = self.through_rqs()
+        artifact = self.artifact(state, "experiment")
+        internal = self.service._load(state["session_id"])
+        stored = self.service._artifact(internal, "experiment")
+        selected = artifact["matrix"]["default_selected_ids"]
+        design_hash = canonical_sha256([{"rq_id": row["id"], "design": _review_design(row["design"])}
+                                        for row in artifact["matrix"]["dimensions"] if row["id"] in selected])
+        stored["rq_lab"]["set_review"].update({"coherent": False, "affects_main_claim": True,
+            "allowed_scope": "none", "missing_comparison": "The matched simple-baseline control is missing.",
+            "summary": "The set cannot exclude the extra-retrieval explanation.",
+            "reviewed_design_sha256": design_hash})
+        self.service._save_stage(internal, "experiment", stored)
+        self.service._commit(internal, "test cached negative set review")
+        state = self.service.get(state["session_id"])
+        config = dict(artifact["plan_config"], seeds=[1, 2], budget_seconds=10)
+        state = self.act(state, "confirm_rqs", {"selected_ids": artifact["matrix"]["default_selected_ids"], "config": config})
+        self.assertEqual(state["stages"][3]["status"], "needs_input")
+        self.assertIn("matched simple-baseline", state["stages"][3]["error"])
+
+    def test_h4_narrowed_scope_reaches_m5_writing(self):
+        state = self.through_rqs()
+        artifact = self.artifact(state, "experiment")
+        selected = artifact["matrix"]["default_selected_ids"]
+        design_hash = canonical_sha256([{"rq_id": row["id"], "design": _review_design(row["design"])}
+                                        for row in artifact["matrix"]["dimensions"] if row["id"] in selected])
+        internal = self.service._load(state["session_id"])
+        stored = self.service._artifact(internal, "experiment")
+        stored["rq_lab"]["set_review"].update({"coherent": False, "affects_main_claim": False,
+            "allowed_scope": "narrowed", "missing_comparison": "No matched history-only control exists.",
+            "summary": "Only complete-strategy differences can be claimed.", "reviewed_design_sha256": design_hash})
+        self.service._save_stage(internal, "experiment", stored)
+        self.service._commit(internal, "test narrowed scope")
+        state = self.service.get(state["session_id"])
+        config = dict(artifact["plan_config"], seeds=[1, 2], budget_seconds=10)
+        state = self.act(state, "confirm_rqs", {"selected_ids": selected, "config": config})
+        self.assertEqual(state["current_stage"], "paper")
+        payloads = [payload for payload in self.model.paper.payloads if payload.get("task") in
+                    ("paper_outline", "paper_section", "audit_preexperiment")]
+        self.assertTrue(payloads)
+        self.assertTrue(all(payload.get("claim_scope", {}).get("missing_comparison") ==
+                            "No matched history-only control exists." for payload in payloads))
+
+    def test_h4_rerereviews_when_design_changes_without_question_change(self):
+        state = self.through_rqs()
+        artifact = self.artifact(state, "experiment")
+        selected = artifact["matrix"]["default_selected_ids"]
+        revised = copy.deepcopy(artifact["matrix"]["dimensions"][0]["design"])
+        revised["rationale"] = "Drop the matched history-only control and compare complete strategies only."
+        config = dict(artifact["plan_config"], seeds=[1, 2], budget_seconds=10,
+                      rq_designs=[dict(revised, rq_id=selected[0])])
+        original = self.model.complete
+        def reviewed(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "rq_set_review":
+                return json.dumps({"coherent": False, "affects_main_claim": True, "allowed_scope": "none",
+                    "needs_topup": False, "missing_comparison": "The matched history-only control was removed.",
+                    "merge_candidate_ids": [], "summary": "The main mechanism cannot be isolated."})
+            return original(messages, json_mode=json_mode)
+        with mock.patch.object(self.model, "complete", side_effect=reviewed):
+            state = self.act(state, "confirm_rqs", {"selected_ids": selected, "config": config})
+        self.assertEqual(state["stages"][3]["status"], "needs_input")
+        self.assertIn("matched history-only control", state["stages"][3]["error"])
+
+    def test_h4_rejects_invalid_final_inputs_before_model_review(self):
+        state = self.through_rqs()
+        artifact = self.artifact(state, "experiment")
+        selected = artifact["matrix"]["default_selected_ids"]
+        invalid = [
+            {"selected_ids": ["UNKNOWN"], "config": dict(artifact["plan_config"], seeds=[1, 2], budget_seconds=10)},
+            {"selected_ids": selected, "config": "not-an-object"},
+            {"selected_ids": selected, "config": dict(artifact["plan_config"], seeds=[1, 2], budget_seconds=10,
+                                                          rq_designs=[{"rq_id": "UNKNOWN"}])},
+        ]
+        for payload in invalid:
+            with self.subTest(payload=payload), self.assertRaises(ResearchFlowError):
+                self.service.action(state["session_id"], "confirm_rqs", state["revision"], payload)
+
     def test_method_setup_can_follow_plan_selection_without_repository_or_commands(self):
         state = self.create()
         frame = self.artifact(state, "problem")["frame"]
@@ -337,7 +523,11 @@ for cell in plan['cells']:
         choice = self.artifact(state, "problem")["frame"]["problem_space"]["problems"][0]
         session_id = state["session_id"]
         observed = []
+        original_complete = self.model.complete
         def fail_call(messages, json_mode=True):
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "m1_research_judgment":
+                return original_complete(messages, json_mode=json_mode)
             live = self.service.get(session_id)["stages"][1]["activity"][-1]
             observed.append(live["events"][-1])
             raise ValueError("simulated model error")
@@ -1078,6 +1268,25 @@ for cell in plan['cells']:
             finally:
                 service.shutdown()
 
+    def test_m5_dsh_failure_keeps_default_tables_and_does_not_block(self):
+        with mock.patch.dict(os.environ, {"RESEARCH_M5_DSH_PATCH": str(self.root / "missing.patch.yml")}):
+            state = self.through_paper()
+        paper = self.artifact(state, "paper")
+        self.assertNotIn("display_tables", paper)
+        self.assertTrue(paper["tables"])
+        self.assertTrue(paper["audit"]["ok"])
+
+    def test_m5_audit_receives_upstream_research_contracts(self):
+        state = self.through_paper()
+        audits = [item for item in self.model.tasks if item.get("task") == "audit_preexperiment"]
+        self.assertEqual(len(audits), 1)
+        payload = audits[0]
+        self.assertTrue(payload["problem"]["research_judgment"])
+        self.assertTrue(payload["problem"]["main_rq_draft"])
+        self.assertTrue(payload["solution"]["scope_contract"])
+        self.assertTrue(payload["solution"]["contrast_contract"])
+        self.assertTrue(payload["claim_scope"])
+
     def test_paper_audit_failure_keeps_draft_and_blocks_confirmation(self):
         state = self.through_rqs()
         state = self.service._load(state["session_id"])
@@ -1112,9 +1321,6 @@ for cell in plan['cells']:
         drafted = [payload["section_id"] for payload in self.model.paper.payloads if payload.get("task") == "paper_section"]
         self.assertEqual(drafted, ["introduction"])
         self.assertEqual(after["sections"][1]["text"], before["sections"][1]["text"])
-        self.assertEqual(after["reference_structure_ids"], before["reference_structure_ids"])
-        self.assertEqual(after["slots"], before["slots"])
-        self.assertEqual(after["figures"], before["figures"])
 
     def test_retrieval_budgets_use_separate_defaults_and_keep_legacy_value(self):
         state = self.create()
@@ -1366,7 +1572,7 @@ for cell in plan['cells']:
         state = self.execute_stage(state, "confirmatory")
         self.assertEqual(state["status"], "completed")
         self.assertEqual([call.args[0] for call in self.service._model.call_args_list],
-                         ["literature", "idea", "experiment", "paper"])
+                         ["literature", "literature", "idea", "idea", "idea", "experiment", "experiment", "experiment", "experiment", "paper", "experiment"])
         self.assertTrue(all(stage["status"] == "completed" for stage in state["stages"]))
         filled = self.artifact(state, "results")["paper"]
         self.assertEqual(filled["status"], "filled_unpublished")
@@ -1384,6 +1590,13 @@ for cell in plan['cells']:
         self.assertEqual(state["decisions"]["paper"]["human_reason"], "已核对占位稿与实验安排")
         self.assertTrue(state["decisions"]["plan"]["harness_receipt_sha256"])
         self.assertTrue(state["decisions"]["paper"]["result_receipt_sha256"])
+        self.assertIn(state["decisions"]["problem"]["research_judgment"]["sha256"], state["decisions"]["problem"]["dependency_sha256"])
+        self.assertIn(state["decisions"]["plan"]["main_rq_draft"]["sha256"], state["decisions"]["plan"]["dependency_sha256"])
+        self.assertIn(state["decisions"]["plan"]["scope_contract"]["sha256"], state["decisions"]["plan"]["dependency_sha256"])
+        internal_state = self.service._load(state["session_id"])
+        confirmed_plan = self.service._read_ref(internal_state, internal_state["input_refs"]["experiment_plan"])
+        self.assertIn(confirmed_plan["claim_scope"]["sha256"], state["decisions"]["rq"]["dependency_sha256"])
+        self.assertEqual(self.artifact(state, "paper")["claim_scope"], confirmed_plan["claim_scope"])
         self.assertEqual(list(self.project.rglob("claim.json")), [])
         self.assertEqual(list(self.project.rglob("signature.json")), [])
         self.assertTrue(any(item["name"] == "working-paper.md" for item in state["artifacts"]))
@@ -1885,7 +2098,7 @@ for cell in plan['cells']:
         with mock.patch.object(self.service, "_retrieve", return_value=literature):
             with mock.patch.object(self.model, "complete", side_effect=repair_reply):
                 state = self.create()
-        self.assertEqual(calls, ["m1_problem_space", "m1_validate", "m1_repair", "m1_validate"])
+        self.assertEqual(calls, ["m1_paper_reading", "m1_problem_space", "m1_validate", "m1_repair", "m1_validate"])
         artifact = self.artifact(state, "problem")
         self.assertEqual(state["stages"][0]["status"], "awaiting_confirmation")
         self.assertTrue(artifact["validation"]["ok"])

@@ -1,5 +1,6 @@
 """Execution contract tests: only temporary repositories and controlled Python scripts."""
 
+import copy
 import io
 import json
 import os
@@ -172,12 +173,13 @@ print('experiment complete')
     def test_confirmatory_validates_declared_data_contract(self):
         del self.harness["validation_command"]
         del self.harness["validation_outputs"]
-        self.harness["data_contracts"] = {"toy": {"path": "data/toy.json", "required_fields": ["x", "split_id"],
-                                                     "split_field": "split_id", "required_splits": ["calibration", "evaluation"]}}
+        self.harness["data_contracts"] = {"toy": {"path": "data/toy.json", "required_fields": ["x", "query_id", "split_id"],
+                                                     "split_field": "split_id", "required_splits": ["calibration", "evaluation"],
+                                                     "unique_field": "x", "disjoint_field": "query_id"}}
         self.save_harness()
         (self.repo / "data").mkdir()
         (self.repo / "data" / "toy.json").write_text(json.dumps({"records": [
-            {"x": 1, "split_id": "calibration"}, {"x": 2, "split_id": "evaluation"}]}), encoding="utf-8")
+            {"x": 1, "query_id": "C1", "split_id": "calibration"}, {"x": 2, "query_id": "Q1", "split_id": "evaluation"}]}), encoding="utf-8")
         static = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
         self.assertTrue(static["verified"], static)
         formal = self.execute(self.prepare("confirmatory"))
@@ -201,6 +203,24 @@ print('experiment complete')
         receipt = execution._json(self.project / formal["paths"]["receipt"])
         self.assertFalse(receipt["data_validation"]["ok"])
         self.assertEqual(receipt["commands"], [])
+
+    def test_confirmatory_rejects_split_overlap_before_execution(self):
+        del self.harness["validation_command"]
+        del self.harness["validation_outputs"]
+        self.harness["data_contracts"] = {"toy": {"path": "data/toy.json", "required_fields": ["x", "query_id", "split_id"],
+                                                     "split_field": "split_id", "required_splits": ["calibration", "evaluation"],
+                                                     "disjoint_field": "query_id"}}
+        self.save_harness()
+        (self.repo / "data").mkdir()
+        (self.repo / "data" / "toy.json").write_text(json.dumps({"records": [
+            {"x": 1, "query_id": "Q1", "split_id": "calibration"}, {"x": 2, "query_id": "Q1", "split_id": "evaluation"}]}), encoding="utf-8")
+        static = self.execute(self.prepare(config=dict(self.config, validation_mode="static")))
+        self.assertTrue(static["verified"], static)
+        formal = self.execute(self.prepare("confirmatory"))
+        self.assertFalse(formal["verified"])
+        receipt = execution._json(self.project / formal["paths"]["receipt"])
+        self.assertFalse(receipt["data_validation"]["ok"])
+        self.assertTrue(any("split overlap" in error for error in receipt["data_validation"]["errors"]))
 
     def test_static_validation_rejects_an_invalid_python_entry(self):
         self.put("experiment.py", "def incomplete(")
@@ -492,24 +512,27 @@ out=pathlib.Path(request['_execution']['output_dir']); out.mkdir()
         self.assertEqual(result["status"], "timeout")
         self.assertEqual(result["metrics"], {"rows": []})
 
+    def test_harness_validates_analysis_capability_references(self):
+        harness = copy.deepcopy(self.harness)
+        harness["analysis_capabilities"] = {"methods": {"baseline": {"features": ["x"], "outcomes": ["score"],
+            "covariates": [], "supports_unclassifiable": False, "requires_fit": True}},
+            "metrics": {"score": {"role": "effect"}}}
+        harness["data_contracts"] = {"toy": {"required_fields": ["x"]}}
+        self.assertEqual(execution._harness(harness, legacy_validation=False)["analysis_capabilities"], harness["analysis_capabilities"])
+        harness["analysis_capabilities"]["methods"]["baseline"]["features"] = ["ghost_field"]
+        with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "undeclared fields"):
+            execution._harness(harness, legacy_validation=False)
+        harness["analysis_capabilities"]["methods"]["baseline"]["features"] = ["x"]
+        harness["analysis_capabilities"]["methods"]["invented"] = {"features": [], "outcomes": [], "covariates": []}
+        with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "unknown method"):
+            execution._harness(harness, legacy_validation=False)
+
     def test_harness_requires_measurable_metrics(self):
         self.harness["metrics"] = [{"id": "score"}]
         self.save_harness()
         result = self.execute(self.prepare())
         self.assertFalse(result["verified"])
         self.assertIn("id and unit", " ".join(result["warnings"]))
-
-    def test_code_drift_invalidates_validation_and_confirmatory(self):
-        _, validation = self.validated()
-        plan = self.prepare("confirmatory")
-        workspace = self.project / validation["paths"]["workspace"]
-        (workspace / "data.csv").write_bytes(b"different data")
-        self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
-        with patch.object(execution.subprocess, "Popen") as start:
-            result = self.execute(plan)
-            start.assert_not_called()
-        self.assertFalse(result["verified"])
-        self.assertIn("dependency drift", " ".join(result["warnings"]))
 
     def test_verified_receipt_moves_with_project_without_source_repository(self):
         _, validation = self.validated()
@@ -550,6 +573,18 @@ out=pathlib.Path(request['_execution']['output_dir']); out.mkdir()
                           side_effect=lambda raw: raw if raw == "other-python" else sys.executable):
             plan = self.prepare("confirmatory", dict(self.config, python="other-python"))
         self.assertIn("differs from validation python", " ".join(plan["warnings"]))
+
+    def test_code_drift_invalidates_validation_and_confirmatory(self):
+        _, validation = self.validated()
+        plan = self.prepare("confirmatory")
+        workspace = self.project / validation["paths"]["workspace"]
+        (workspace / "data.csv").write_bytes(b"different data")
+        self.assertFalse(execution.ingest_prepared(self.project, self.run_id, "validation")["verified"])
+        with patch.object(execution.subprocess, "Popen") as start:
+            result = self.execute(plan)
+            start.assert_not_called()
+        self.assertFalse(result["verified"])
+        self.assertIn("dependency drift", " ".join(result["warnings"]))
 
     def test_confirmatory_cannot_modify_workspace(self):
         with (self.repo / "experiment.py").open("a", encoding="utf-8") as handle:
@@ -612,6 +647,32 @@ out=pathlib.Path(request['_execution']['output_dir']); out.mkdir()
                 result = self.execute(self.prepare("confirmatory"))
                 self.assertFalse(result["verified"])
                 self.assertEqual(result["metrics"], {"rows": []})
+
+    def test_metrics_rejects_plan_outside_rows_and_duplicates(self):
+        plan = {"seeds": [1], "cells": [{"rq_id": "RQ-1", "method": "baseline", "dataset": "toy",
+                "condition": "default", "split_id": "default", "metric": "score", "unit": "ratio"}],
+                "rq_designs": [{"rq_id": "RQ-1", "answerability": {"result_table": {"row_key": ["method"]}}}]}
+        row = {"rq_id": "RQ-1", "method": "baseline", "dataset": "toy", "condition": "default",
+               "metric": "score", "unit": "ratio", "seed": 1, "value": 0.5}
+        path = self.root / "metrics.json"
+        for rows in ([dict(row, method="invented")], [row, dict(row)], [dict(row, seed=2)]):
+            with self.subTest(rows=rows):
+                write_json_atomic(path, {"rows": rows})
+                with self.assertRaises(execution.ResearchFlowExecutionError):
+                    execution._metrics(path, plan, {})
+
+    def test_metrics_allows_distinct_group_rows_and_requires_declared_columns(self):
+        plan = {"seeds": [1], "cells": [{"rq_id": "RQ-1", "method": "baseline", "dataset": "toy",
+                "condition": "default", "split_id": "default", "metric": "score", "unit": "ratio"}],
+                "rq_designs": [{"rq_id": "RQ-1", "answerability": {"result_table": {"row_key": ["method", "group_name"]}}}]}
+        row = {"rq_id": "RQ-1", "method": "baseline", "dataset": "toy", "condition": "default",
+               "metric": "score", "unit": "ratio", "seed": 1, "value": 0.5}
+        path = self.root / "metrics.json"
+        write_json_atomic(path, {"rows": [dict(row, group_name="A"), dict(row, group_name="B")]})
+        self.assertEqual(len(execution._metrics(path, plan, {"output_columns": ["group_name"]})["rows"]), 2)
+        write_json_atomic(path, {"rows": [row]})
+        with self.assertRaisesRegex(execution.ResearchFlowExecutionError, "output_columns"):
+            execution._metrics(path, plan, {"output_columns": ["group_name"]})
 
     def test_missing_backends_and_repository_are_honest_and_never_probed_by_process(self):
         with patch.object(execution.subprocess, "Popen") as start:

@@ -1,0 +1,44 @@
+{
+  "experiment_command": ["{python}", "experiment.py", "{experiment_plan}", "{output_dir}"],
+  "result_file": "results.json",
+  "methods": ["fixed_topk", "fixed_round_expansion", "failure_count_trigger", "fixed_score_trigger", "confidence_margin", "confidence_margin_no_history", "coverage_only", "coverage_stop"],
+  "datasets": ["synthetic_memory_v1"],
+  "metrics": [
+    {"id": "evidence_recall_at_10", "unit": "ratio"},
+    {"id": "new_evidence_recall", "unit": "ratio"},
+    {"id": "recovery_steps", "unit": "count"},
+    {"id": "token_cost", "unit": "tokens"},
+    {"id": "irrelevant_evidence_rate", "unit": "ratio"},
+    {"id": "unnecessary_recovery_rate", "unit": "ratio"},
+    {"id": "recoverable_detection_auroc", "unit": "ratio"},
+    {"id": "trigger_true_positive_rate", "unit": "ratio"},
+    {"id": "trigger_false_positive_rate", "unit": "ratio"},
+    {"id": "trigger_precision", "unit": "ratio"}
+  ],
+  "conditions": ["recoverable_miss", "recoverable_miss_with_history", "recoverable_miss_no_history", "already_covered", "already_covered_with_history", "already_covered_no_history", "no_evidence", "no_evidence_with_history", "high_margin_irrelevant", "repeated_failure", "sparse_evidence", "intent_drift"],
+  "output_columns": ["rq_id", "method", "dataset", "condition", "metric", "unit", "split_id", "seed", "value"],
+  "method_dependent_metrics": ["evidence_recall_at_10", "new_evidence_recall", "recovery_steps", "token_cost", "irrelevant_evidence_rate", "unnecessary_recovery_rate", "trigger_true_positive_rate", "trigger_false_positive_rate", "trigger_precision"],
+  "method_invariant_metrics": ["recoverable_detection_auroc"],
+  "method_descriptions": {
+    "fixed_topk": "No-recovery reference: one fixed top-k retrieval.",
+    "fixed_round_expansion": "Unconditional fixed-round expansion; not a coverage-driven or confidence-gated control.",
+    "failure_count_trigger": "Recovery triggered by repeated-failure count; does not use candidate-score margin.",
+    "fixed_score_trigger": "Recovery triggered only by an absolute highest-score threshold; no margin, distribution or failure-history signal.",
+    "confidence_margin": "Recovery triggered by candidate-score margin together with repeated-failure history.",
+    "confidence_margin_no_history": "Recovery triggered by candidate-score margin only; matched no-history control for confidence_margin.",
+    "coverage_only": "Coverage-only recovery: stop when all evidence is covered, otherwise expand without using confidence or failure history.",
+    "coverage_stop": "Hybrid coverage-plus-confidence recovery: stop when covered, otherwise expand on low confidence; not a pure coverage-only control."
+  },
+  "data_contracts": {
+    "synthetic_memory_v1": {
+      "path": "data/synthetic_memory_v1.json",
+      "required_fields": ["memory_id", "query_id", "query_tokens", "memory_tokens", "modality", "timestamp", "utility", "is_evidence", "split_id"],
+      "split_field": "split_id",
+      "required_splits": ["calibration", "evaluation"],
+      "unique_field": "memory_id",
+      "disjoint_field": "query_id"
+    }
+  },
+  "validation_outputs": [],
+  "notes": "Mock adaptive retrieval harness for agent memory workflow validation. token_cost is a retrieval/agent-overhead proxy, not a full production token ledger. coverage_only is an oracle upper bound and not a deployable baseline. Diagnostic events/cases are top-level outputs and are not yet ingested by M6."
+}

@@ -11,3 +11,5 @@ Use the section outline to organize the argument. When a storyline is supplied, 
 Keep evidence-status statements concise and non-repetitive. State the pre-experiment status and the boundary of the current implementation once where each is first needed; do not restate the same caveat in every paragraph. In related work, give most space to the closest mechanisms and group more distant work briefly. For diagnostic and ablation RQs, make the distinct role of each result table explicit so similar metrics do not read as duplicate research questions.
 
 When a repair is requested, return the complete section JSON within its budget. Resolve the reported issue and preserve supported text. For a numeric error, retain the quantity only with its valid source or registered design role. Rewrite unsupported quantities and any claims of measured outcomes as planned evaluation.
+
+Use the confirmed claim_scope to limit scientific attribution.

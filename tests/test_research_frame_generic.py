@@ -55,6 +55,11 @@ def _proposal(**kwargs):
         "implementation_steps": ["Construct a call graph.", "Propagate state on its edges."],
         "expected_observation": "Previously disconnected contexts become reachable in the held-out call graph.",
         "baselines": ["Existing single-file static analysis"],
+        "simple_alternative": "Use the existing single-file analysis without graph propagation.",
+        "transfer_assumptions": ["Remote calls form a stable graph."],
+        "complexity_cost": "Requires call-graph construction and typed edges.",
+        "failure_conditions": ["No stable call graph"],
+        "blocking_gaps": [], "target_domain_evidence_refs": ["P:S1"],
         "problem_evidence_refs": ["P:S1"], "technology_evidence_refs": ["T:S1"],
     }, **kwargs)
 
@@ -258,7 +263,7 @@ class SolutionSpaceTest(unittest.TestCase):
         self.assertEqual(result["schema_version"], "research-solution-space-0.1")
         self.assertEqual(result["problem_frame_sha256"], frame["frame_sha256"])
         row = result["technical_combinations"][0]
-        self.assertEqual(set(row), set(_proposal()) | {"proposal_id"})
+        self.assertEqual(set(row), set(_proposal()) | {"proposal_id", "validation_status"})
         self.assertEqual(len(row["components"]), 1)
         self.assertNotIn("repository", json.dumps(result))
         self.assertEqual(calls[0]["language"], "zh")
@@ -282,6 +287,29 @@ class SolutionSpaceTest(unittest.TestCase):
         self.assertEqual(result["source_pools"]["problem"]["source_count"], 1)
         self.assertEqual(result["source_pools"]["technology"]["source_count"], 1)
         self.assertIn("overlap", str(result["warnings"]))
+
+    def test_cross_domain_proposal_preserves_transfer_and_simple_alternative_contract(self):
+        proposal = _proposal(simple_alternative="Use the existing single-file analysis without graph propagation.",
+            transfer_assumptions=["Remote calls form a stable graph."], validation_status="proxy",
+            complexity_cost="Requires call-graph construction and typed edges.",
+            abandoned_requirements=["Dynamic reflection"], failure_conditions=["No stable call graph"])
+        result = _solve(technology=_technology(), solution_proposer=Mock(return_value=[proposal]))
+        row = result["technical_combinations"][0]
+        self.assertEqual(row["simple_alternative"], proposal["simple_alternative"])
+        self.assertEqual(row["transfer_assumptions"], proposal["transfer_assumptions"])
+        self.assertEqual(row["validation_status"], "direct")
+        self.assertEqual(row["abandoned_requirements"], ["Dynamic reflection"])
+        self.assertEqual(row["failure_conditions"], ["No stable call graph"])
+
+    def test_validation_status_is_derived_from_evidence_and_blocking_gaps(self):
+        fixture_frame = compile_generic_research_frame("remote calls", _literature(fixture=True), "RUN-T")
+        fixture_result = _solve(frame=fixture_frame, technology=_technology(fixture=True),
+                                solution_proposer=Mock(return_value=[_proposal()]))
+        self.assertEqual(fixture_result["technical_combinations"][0]["validation_status"], "proxy")
+        direct_result = _solve(technology=_technology(), solution_proposer=Mock(return_value=[_proposal()]))
+        self.assertEqual(direct_result["technical_combinations"][0]["validation_status"], "direct")
+        deferred_result = _solve(technology=_technology(), solution_proposer=Mock(return_value=[_proposal(blocking_gaps=["Missing target data"])]))
+        self.assertEqual(deferred_result["technical_combinations"][0]["validation_status"], "deferred")
 
     def test_missing_problem_stage_and_technology_fail_before_model(self):
         proposer = Mock(return_value=[_proposal()])

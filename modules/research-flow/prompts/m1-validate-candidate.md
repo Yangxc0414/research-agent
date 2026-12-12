@@ -35,3 +35,5 @@ Rules:
 - Do not rewrite the candidate. Do not create new span_id values. Do not treat repository_matches as article evidence.
 - screening decisions and coverage_gap must also be checked for consistency with the supplied contexts.
 - Return JSON only.
+
+Distinguish directly observed failures from author hypotheses, agent hypotheses and unsearched coverage. A genuine citation cannot establish an inference merely by discussing the same topic. Seek counterevidence for the claimed failure and state the limits of the available excerpts.
